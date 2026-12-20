@@ -296,7 +296,7 @@ def prepare(home: Path, story: Dict[str, Any]) -> Script:
     """Point this process at the demo home with the mock driver, install the story's agents and a short watch gap."""
     os.environ["YMIR_HOME"] = str(home)
     os.environ["YMIR_DRIVER"] = "mock"
-    os.environ["YMIR_USER"] = story.get("user") or "Maya"
+    os.environ["YMIR_USER"] = story.get("user") or "Steve"
     os.environ["YMIR_KEYBOX_ROOT"] = str(home / "config")   # a demo key box never writes to your ~/.config
     os.environ.setdefault("YMIR_MOCK_SPEED", str(NORMAL))
     from . import llm, store, worker

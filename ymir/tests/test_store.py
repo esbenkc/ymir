@@ -36,12 +36,12 @@ class Seed(StoreCase):
 
     def test_names_come_from_the_environment(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {
-                "YMIR_HOME": d, "YMIR_USER": "Maya", "YMIR_CEO_NAME": "Raven"}):
+                "YMIR_HOME": d, "YMIR_USER": "Steve", "YMIR_CEO_NAME": "Raven"}):
             c = store.connect()
             try:
                 self.assertEqual(store.get_agent(c, store.ODIN)["name"], "Raven")
                 m = store.post(c, text="hello", author=store.USER, author_kind="human")
-                self.assertEqual(m["author_name"], "Maya")
+                self.assertEqual(m["author_name"], "Steve")
             finally:
                 c.close()
 
@@ -53,19 +53,19 @@ class Seed(StoreCase):
 
 class Mentions(StoreCase):
     def test_at_you_or_the_user_name_tags_the_user_and_queues_a_notification(self):
-        with mock.patch.dict(os.environ, {"YMIR_USER": "Maya"}):
+        with mock.patch.dict(os.environ, {"YMIR_USER": "Steve"}):
             root = self.post("start")
-            for text in ("@you please decide", "@maya please decide", "@Maya: decide"):
+            for text in ("@you please decide", "@steve please decide", "@Steve: decide"):
                 m = store.post(self.c, text=text, author="odin", author_kind="agent", parent_id=root["id"],
                                route_jobs=False)
                 self.assertEqual(m["meta"]["mentions"], [{"kind": "user"}], text)
             self.assertEqual(len(store.pending_notifications(self.c)), 3)
-            self.assertEqual(store.parse_mentions(self.c, "mail maya@example.com or @mayan"), [])
+            self.assertEqual(store.parse_mentions(self.c, "mail steve@example.com or @steven"), [])
 
     def test_an_agent_name_wins_over_the_user_name(self):
-        with mock.patch.dict(os.environ, {"YMIR_USER": "Wren"}):
-            store.create_agent(self.c, handle="wren", name="Wren", title="mechanics", charter="", home_msg_id=None)
-            self.assertEqual(store.parse_mentions(self.c, "@Wren"), [{"kind": "agent", "handle": "wren"}])
+        with mock.patch.dict(os.environ, {"YMIR_USER": "Ken"}):
+            store.create_agent(self.c, handle="ken", name="Ken", title="engineers", charter="", home_msg_id=None)
+            self.assertEqual(store.parse_mentions(self.c, "@Ken"), [{"kind": "agent", "handle": "ken"}])
 
     def test_user_mention_counts_as_unread_mention(self):
         root = self.post("start")
@@ -77,7 +77,7 @@ class Mentions(StoreCase):
 
 class ClaimParallel(StoreCase):
     def test_odin_runs_turns_in_different_trees_at_once(self):
-        a, b = self.post("draft the mechanic onboarding guide"), self.post("is Porto live yet")
+        a, b = self.post("draft the engineer onboarding guide"), self.post("is Austin live yet")
         self.assertEqual(store.claim(self.c)["msg_id"], a["id"])
         self.assertEqual(store.claim(self.c)["msg_id"], b["id"])
 
@@ -95,8 +95,8 @@ class ClaimParallel(StoreCase):
 
     def test_other_agents_run_in_parallel_in_different_trees(self):
         a, b = self.post("x"), self.post("y")
-        store.enqueue(self.c, "pip", a["id"])
-        store.enqueue(self.c, "pip", b["id"])
+        store.enqueue(self.c, "scott", a["id"])
+        store.enqueue(self.c, "scott", b["id"])
         ex = ["odin"]
         self.assertIsNotNone(store.claim(self.c, exclude=ex))
         self.assertIsNotNone(store.claim(self.c, exclude=ex))
@@ -104,17 +104,17 @@ class ClaimParallel(StoreCase):
     def test_other_agents_never_two_in_the_same_tree(self):
         a = self.post("x")
         r = self.post("two more jobs", parent=a["id"])
-        store.enqueue(self.c, "pip", a["id"])
-        store.enqueue(self.c, "pip", r["id"])
+        store.enqueue(self.c, "scott", a["id"])
+        store.enqueue(self.c, "scott", r["id"])
         self.assertIsNotNone(store.claim(self.c, exclude=["odin"]))
         self.assertIsNone(store.claim(self.c, exclude=["odin"]))
 
     def test_one_scheduled_run_at_a_time(self):
-        store.enqueue(self.c, "pip", None, "scheduled")
+        store.enqueue(self.c, "scott", None, "scheduled")
         self.c.execute("INSERT INTO jobs(agent,msg_id,kind,payload,status,created) "
-                       "VALUES('pip',NULL,'scheduled','{}','queued',0)")
-        self.assertIsNotNone(store.claim(self.c, agents=["pip"]))
-        self.assertIsNone(store.claim(self.c, agents=["pip"]))
+                       "VALUES('scott',NULL,'scheduled','{}','queued',0)")
+        self.assertIsNotNone(store.claim(self.c, agents=["scott"]))
+        self.assertIsNone(store.claim(self.c, agents=["scott"]))
 
     def test_bridge_agents_stay_serial(self):
         self.c.execute("INSERT INTO agents(handle,name,title,model,kind,last_activity,created) "
@@ -130,7 +130,7 @@ class Steer(StoreCase):
     """The user writes in a thread while the agent's turn runs: the new message goes into that turn (steer)."""
 
     def test_followup_in_the_same_thread_is_a_candidate_and_taken_once(self):
-        a = self.post("price tune-ups at 23")
+        a = self.post("price demo-units at 23")
         job = store.claim(self.c)
         f = self.post("no, make it 26", parent=a["id"])
         cands = store.steer_candidates(self.c, job, store.get(self.c, a["id"]))
@@ -147,18 +147,18 @@ class Steer(StoreCase):
         self.assertIsNone(store.claim(self.c))  # no second turn for the steered message
 
     def test_other_threads_and_other_agents_are_not_candidates(self):
-        a, b = self.post("price tune-ups at 23"), self.post("support backlog")
+        a, b = self.post("price demo-units at 23"), self.post("support backlog")
         job = store.claim(self.c)
         self.post("sort by oldest first", parent=b["id"])
-        n = store.post(self.c, text="for wren", author=store.USER, author_kind="human", parent_id=a["id"],
+        n = store.post(self.c, text="for ken", author=store.USER, author_kind="human", parent_id=a["id"],
                        route_jobs=False)
-        store.enqueue(self.c, "pip", n["id"])  # another agent's job: its own turn
+        store.enqueue(self.c, "scott", n["id"])  # another agent's job: its own turn
         self.assertEqual(store.steer_candidates(self.c, job, store.get(self.c, a["id"])), [])
 
     def test_unread_followup_still_runs_after_the_turn(self):
-        a = self.post("price tune-ups at 23")
+        a = self.post("price demo-units at 23")
         job = store.claim(self.c)
-        f = self.post("and test it in Porto", parent=a["id"])
+        f = self.post("and test it in Austin", parent=a["id"])
         store.finish(self.c, job["id"])
         self.assertEqual(store.claim(self.c)["msg_id"], f["id"])
 
@@ -186,7 +186,7 @@ class ChannelInfo(StoreCase):
 class TitleTags(StoreCase):
     def setUp(self):
         super().setUp()
-        for h, n, t, m in (("juno", "Juno", "CMO", "opus"), ("ledger", "Ledger", "CFO", "opus"),
+        for h, n, t, m in (("tim", "Tim", "CMO", "opus"), ("ledger", "Ledger", "CFO", "opus"),
                            ("a1", "Fern", "scout", "opus"), ("a2", "Moss", "scout", "opus"),
                            ("relay", "Relay", "bridge", "bridge"), ("tess", "Tess", "tune ups", "opus")):
             self.c.execute("INSERT INTO agents(handle,name,title,model,kind,last_activity,created) "
@@ -196,8 +196,8 @@ class TitleTags(StoreCase):
         return [m.get("handle") for m in store.parse_mentions(self.c, text)]
 
     def test_a_title_tags_its_agent(self):
-        self.assertEqual(self.handles("@CMO and @cfo: is the promo budget set?"), ["juno", "ledger"])
-        self.assertEqual(self.handles("@Juno"), ["juno"])
+        self.assertEqual(self.handles("@CMO and @cfo: is the promo budget set?"), ["tim", "ledger"])
+        self.assertEqual(self.handles("@Tim"), ["tim"])
 
     def test_shared_bridge_and_two_word_titles_do_not_tag(self):
         self.assertEqual(self.handles("@scout @bridge @tune mail to cmo@example.com"), [])
@@ -234,7 +234,7 @@ class Reactions(StoreCase):
         store.react(self.c, self.ans["id"], "👎", note="missing totals")
         got = store.reacted(self.c, "odin")
         self.assertEqual([(r["emoji"], r["note"], r["ask"]) for r in got], [("👎", "missing totals", "summarise the payout batch")])
-        self.assertEqual(store.reacted(self.c, "quill"), [])
+        self.assertEqual(store.reacted(self.c, "phil"), [])
 
     def test_agent_reads_its_feedback(self):
         from ymir import agents
@@ -244,13 +244,13 @@ class Reactions(StoreCase):
         self.assertIn("missing totals", t)
         self.assertIn("summarise the payout batch", t)
         self.assertNotIn("ACROSS THE OFFICE", t)          # own 👎 is not repeated in the office list
-        store.create_agent(self.c, handle="quill", name="Quill", title="newsletter", charter="x", home_msg_id=None)
-        self.assertEqual(agents.feedback_text(self.c, store.get_agent(self.c, "quill")), "")
-        n = store.post(self.c, text="Issue draft is up.", author="quill", author_kind="agent", parent_id=self.ask["id"],
+        store.create_agent(self.c, handle="phil", name="Phil", title="newsletter", charter="x", home_msg_id=None)
+        self.assertEqual(agents.feedback_text(self.c, store.get_agent(self.c, "phil")), "")
+        n = store.post(self.c, text="Issue draft is up.", author="phil", author_kind="agent", parent_id=self.ask["id"],
                        route_jobs=False)
         store.react(self.c, n["id"], "👎", note="typo in the subject")
         self.assertIn("ACROSS THE OFFICE", agents.feedback_text(self.c, odin))    # the CEO sees the office pattern
-        self.assertNotIn("ACROSS THE OFFICE", agents.feedback_text(self.c, store.get_agent(self.c, "quill")))
+        self.assertNotIn("ACROSS THE OFFICE", agents.feedback_text(self.c, store.get_agent(self.c, "phil")))
         self.assertIn("reacted: 👎", agents.render(store.get(self.c, self.ans["id"])))
 
 

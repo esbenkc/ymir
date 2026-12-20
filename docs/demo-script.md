@@ -19,10 +19,10 @@ More flags: `--home DIR` (keep the demo office in a folder), `--port N`, `--host
 
 ```json
 {
-  "title": "From nothing to an office",
-  "user": "Maya",
-  "about": "Maya Ortiz runs Spokewise alone ... Every person, company and number in this story is invented.",
-  "focus_names": {"signups go last week": "Signup report", ...},
+  "title": "Steve builds the phone",
+  "user": "Steve",
+  "about": "Steve, 2005: a small team is told to build a phone ...",
+  "focus_names": {"hate about their phones": "Phone complaints", ...},
   "scenes": [ ... ],
   "turns": [ ... ]
 }
@@ -37,7 +37,7 @@ More flags: `--home DIR` (keep the demo office in a folder), `--port N`, `--host
 
 ```json
 {"n": 1, "title": "One question", "caption": "...", "steps": [
-  {"id": "ask", "post": "How did signups go last week?", "open": true, "clip": "01-ask",
+  {"id": "ask", "post": "What do people hate about their phones?", "open": true, "clip": "01-ask",
    "caption": "Odin answers in a thread, with a live trace"},
   {"pause": 2.5}
 ]}
@@ -57,15 +57,16 @@ quiet (no queued or running job).
 | `{"compact": true}` | Compact the shared context now. |
 | `{"pause": seconds}` | Wait (scaled by `--fast`). |
 
-`caption` on a step is the lower-third text the recorder burns into the video. `"clip": "name"` on a scene or a
-step marks where `scripts/record_demo.py` starts a short clip (`assets/clips/<name>.gif` and `.mp4`).
+`caption` on a scene is the line `ymir demo` prints when the scene starts; on a step it says what the step shows.
+The videos carry no captions. `"clip": "name"` on a scene or a step marks where `scripts/record_demo.py` starts a
+short clip (`assets/clips/<name>.gif` and `.mp4`).
 
 ## Turns
 
 ```json
-{"match": {"agent": "odin", "kind": "reply", "contains": "signups go last week"},
- "live": ["Reading data/signups.csv", "Grouping 7 days by city"],
- "reply": {"reply": "**412 new signups** last week ...", "useful": true}}
+{"match": {"agent": "odin", "kind": "reply", "contains": "hate about their phones"},
+ "live": ["Reading notes/interviews.md", "Grouping 40 interviews by complaint"],
+ "reply": {"reply": "**Three complaints** come up in almost every interview ...", "useful": true}}
 ```
 
 In the demo, members look at a channel again after 3 seconds (30 minutes in a real office), and schedules are
@@ -83,5 +84,5 @@ Each turn answers once; the first unused match wins. An unscripted scheduled run
 
 ## Write your own story
 
-Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`. Keep every person,
-company and number invented.
+Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`. The history beats of the
+built-in story and their sources are in [demo-story.md](demo-story.md).

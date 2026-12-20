@@ -66,9 +66,9 @@ class LiveFold(unittest.TestCase):
         self.assertIn("scan the support queue", lv.view()["think"])
         lv.feed({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
         self.assertEqual(lv.view()["think"], "")
-        lv.feed(delta(1, "text_delta", text='{"reply": "Wren handles '))
+        lv.feed(delta(1, "text_delta", text='{"reply": "Ken handles '))
         lv.feed(delta(1, "text_delta", text='it."}'))
-        self.assertEqual(lv.view()["reply"], "Wren handles it.")
+        self.assertEqual(lv.view()["reply"], "Ken handles it.")
 
     def test_result_event_is_kept(self):
         lv = stream.Live()
@@ -112,7 +112,7 @@ class HomeCase(unittest.TestCase):
 
 class TraceTest(HomeCase):
     def test_every_raw_line_is_saved_with_a_header(self):
-        lines = [json.dumps(delta(0, "thinking_delta", thinking="weighing the tune-up price")),
+        lines = [json.dumps(delta(0, "thinking_delta", thinking="weighing the demo-unit price")),
                  json.dumps({"type": "result", "result": "{}"})]
         script = "import sys; sys.stdin.readline(); print(%r)" % "\n".join(lines)
         rc, live, _ = stream._once([sys.executable, "-c", script], "the task text", str(self.d), None, 30, None,
@@ -124,7 +124,7 @@ class TraceTest(HomeCase):
         self.assertEqual(rows[0]["type"], "ymir_trace")
         self.assertEqual(rows[0]["prompt"], "the task text")
         self.assertEqual(rows[0]["meta"]["agent"], "odin")
-        self.assertEqual(rows[1]["event"]["delta"]["thinking"], "weighing the tune-up price")
+        self.assertEqual(rows[1]["event"]["delta"]["thinking"], "weighing the demo-unit price")
         self.assertEqual(rows[-1]["type"], "ymir_trace_end")
 
     def test_no_trace_meta_saves_nothing(self):
@@ -182,14 +182,14 @@ print(json.dumps({"type": "fake_eof", "rest": rest}), flush=True)
             calls[0] += 1
             if sent:
                 return []
-            return [{"text": "#14 Maya: pause, ship the promo first", "sent": lambda: sent.append(1)}]
+            return [{"text": "#14 Steve: pause, ship the promo first", "sent": lambda: sent.append(1)}]
         with tempfile.TemporaryDirectory() as d:
             rc, live, _ = stream._once([sys.executable, "-c", self.SCRIPT], "the task text", d, None, 30, None, None,
                                        steer)
         self.assertEqual(rc, 0)
         self.assertEqual(sent, [1])
         self.assertEqual(live.steered, 1)
-        self.assertEqual(live.result["result"], "saw: #14 Maya: pause, ship the promo first")
+        self.assertEqual(live.result["result"], "saw: #14 Steve: pause, ship the promo first")
         self.assertTrue(any(s["kind"] == "steer" for s in live.steps))
 
     def test_no_steer_closes_stdin_at_once(self):

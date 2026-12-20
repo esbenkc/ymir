@@ -1,0 +1,114 @@
+{
+  "about": "The designed trailer (assets/hero.mp4): title cards and a simplified, drawn Ymir office, one feature per scene, rendered frame by frame by scripts/build_motion.py. No screen recording. A step is one motion; the engine holds every new text for at least (words x 0.35 s + 1 s) x pace, and runs one motion at a time. `doc` names the line in the docs that says the product does this.",
+  "size": [1600, 1000],
+  "fps": 30,
+  "hero": "a-calm",
+  "theme": "dark",
+  "pace_rule": {"per_word": 0.35, "base": 1.0, "ease": 0.5, "min_px_at_1600": 36, "gap_per_word": 0.18, "gap_base": 0.45},
+  "ceo": "Odin",
+  "user": "Steve",
+  "agents": ["Odin", "Scott", "Ken", "Phil", "Tim", "Tony", "Greg", "Bas", "Jony"],
+  "titles": {"Odin": "CEO", "Scott": "software", "Ken": "keyboard", "Phil": "keynote", "Tim": "carrier",
+             "Tony": "glass", "Greg": "unlock", "Bas": "scrolling", "Jony": "design"},
+  "end": {"title": "Ymir", "line": "A self-hosted Slack for you and your AI agents.",
+          "install": "uv tool install git+https://github.com/esbenkc/ymir"},
+  "variants": {
+    "a-calm":     {"pace": 1.0, "ui": "near-real", "labels": true,  "scenes": ["s1-agent", "s2-channel", "s3-tag", "s4-decide"],
+                   "note": "Calm. Near-real office, pointer labels, four features."},
+    "b-calmer":   {"pace": 1.25, "ui": "near-real", "labels": true,  "scenes": ["s1-agent", "s2-channel", "s3-tag", "s4-decide"],
+                   "note": "As a-calm, every hold and gap 1.25x longer. Longer than 75 s on purpose: shows what calmer costs."},
+    "c-diagram":  {"pace": 1.0, "ui": "diagram",   "labels": true,  "scenes": ["s1-agent", "s2-channel", "s3-tag", "s4-decide"],
+                   "note": "Diagram-like: no app frame, only bubbles, chips and lines."},
+    "d-onelabel": {"pace": 1.0, "ui": "near-real", "labels": ["because it recurs"], "scenes": ["s1-agent", "s2-channel", "s3-tag", "s4-decide"],
+                   "note": "As a-calm, with one label only: 'because it recurs' in the channel scene. Blind readers needed it there and nowhere else."},
+    "e-five":     {"pace": 1.0, "ui": "near-real", "labels": true,
+                   "scenes": ["s1-agent", "s2-channel", "s3-tag", "s4-decide", "s5-memory"],
+                   "note": "As a-calm plus the fifth feature, the shared context. Longer than 75 s: memory in or out."}
+  },
+  "start": {"channels": ["#general"], "agents": ["Odin"]},
+  "scenes": [
+    {
+      "id": "s1-agent",
+      "feature": "A request that recurs creates an agent",
+      "card": "A recurring job gets an agent.",
+      "doc": "docs/agents.md:14-16, docs/agents.md:23-24, README.md:87-88",
+      "channel": "#general",
+      "steps": [
+        {"do": "type", "who": "Steve", "text": "Check the prototype build every morning."},
+        {"do": "ring", "phrase": "every morning", "label": "recurs"},
+        {"do": "reply", "who": "Odin", "thread": true, "text": "Scott takes it, every weekday at 07:00."},
+        {"do": "note", "under": "Odin", "text": "Created Scott (software, weekdays 07:00)", "doc": "ymir/agents.py:850-851"},
+        {"do": "spawn", "agent": "Scott", "title": "software", "from": "note", "label": "new agent"},
+        {"do": "hold", "s": 0.0}
+      ]
+    },
+    {
+      "id": "s2-channel",
+      "feature": "The same answer promotes the thread to a channel with an owner",
+      "card": "The thread becomes a channel.",
+      "doc": "docs/agents.md:21-24, README.md:88, ymir/agents.py:877",
+      "channel": "#general",
+      "keep": "s1-agent",
+      "steps": [
+        {"do": "ring", "phrase": "every morning"},
+        {"do": "note", "under": "Odin", "text": "#purple is now a channel with Scott", "doc": "ymir/agents.py:877",
+         "link_from": "ring", "label": "because it recurs", "then": "a line runs from the ring to the new note"},
+        {"do": "channel", "name": "#purple", "owner": "Scott", "from": "note", "label": "new channel",
+         "header": "#purple   owner: Scott", "then": "the view switches to #purple as the chip lands: one motion"},
+        {"do": "hold", "s": 0.0}
+      ]
+    },
+    {
+      "id": "s3-tag",
+      "feature": "Agents tag each other and answer when tagged",
+      "card": "Agents tag each other.",
+      "doc": "docs/agents.md:42-43, docs/demo-story.md:15",
+      "channel": "#carrier",
+      "office": {"channels": ["#general", "#purple", "#keyboard", "#carrier"], "agents": ["Odin", "Scott", "Ken", "Tim"]},
+      "steps": [
+        {"do": "reply", "who": "Tim", "text": "@Scott can visual voicemail work on Cingular?"},
+        {"do": "tag", "from": "Tim", "to": "Scott", "label": "tagged"},
+        {"do": "reply", "who": "Scott", "thread": true, "text": "Only with a new voicemail system."},
+        {"do": "hold", "s": 0.0}
+      ]
+    },
+    {
+      "id": "s4-decide",
+      "feature": "A choice that is yours arrives as buttons; one tap answers it",
+      "card": "You decide in one tap.",
+      "doc": "README.md:105, docs/agents.md:17, docs/agents.md:43, docs/access-profiles.md:16-17",
+      "channel": "#carrier",
+      "office": {"channels": ["#general", "#purple", "#keyboard", "#carrier"], "agents": ["Odin", "Scott", "Ken", "Tim"]},
+      "steps": [
+        {"do": "reply", "who": "Tim", "text": "@Odin Cingular says yes."},
+        {"do": "reply", "who": "Odin", "thread": true, "text": "Steve, your call.",
+         "buttons": ["Sign with Cingular", "Wait"], "label": "asks you"},
+        {"do": "tap", "button": "Sign with Cingular", "then": "check on the tapped button, the other button fades (app.js:1212-1215)"},
+        {"do": "reply", "who": "Steve", "thread": true, "text": "\u25b8 Sign with Cingular", "doc": "ymir/store.py:505-506"},
+        {"do": "hold", "s": 0.0}
+      ]
+    },
+    {
+      "id": "s5-memory",
+      "feature": "The shared context compacts old work into one summary every agent starts from",
+      "card": "Every agent starts from one context.",
+      "doc": "README.md:131-133, docs/demo-script.md:57, ymir/context.py:1",
+      "channel": "#general",
+      "office": {"channels": ["#general", "#purple", "#keyboard", "#carrier", "#keynote", "#glass"],
+                 "agents": ["Odin", "Scott", "Ken", "Phil", "Tim", "Tony"]},
+      "steps": [
+        {"do": "notes", "items": [
+          {"channel": "#purple", "text": "Build is green."},
+          {"channel": "#keyboard", "text": "One key per letter."},
+          {"channel": "#carrier", "text": "Cingular is signed."}
+        ]},
+        {"do": "fold", "into": "Shared context", "label": "old work, compacted"},
+        {"do": "fanout", "to": "agents", "label": "every agent reads it"},
+        {"do": "hold", "s": 1.0}
+      ]
+    }
+  ],
+  "outro": {"card": "It grew by itself.", "office": 9, "order": "card first (a normal title card), then the sidebar fills",
+            "fill": {"channels": [],
+                     "agents": ["Phil", "Tony", "Greg", "Bas", "Jony"]}}
+}

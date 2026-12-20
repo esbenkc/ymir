@@ -12,13 +12,13 @@ class RouteRegex(unittest.TestCase):
 
     def test_named_thread_or_channel(self):
         self.assertEqual(self.name("in the payouts thread, can we retry"), "payouts")
-        self.assertEqual(self.name("Uh, in the tune-up thread, so"), "tune-up")
+        self.assertEqual(self.name("Uh, in the demo-unit thread, so"), "demo-unit")
         self.assertEqual(self.name("In the reviews thread, reply to them"), "reviews")
         self.assertEqual(self.name("in #support channel: backlog"), "#support")
 
     def test_no_route(self):
         self.assertIsNone(self.name("remind Sol about the refund queue"))
-        self.assertIsNone(self.name("Wren found a mechanic in the thread already"))
+        self.assertIsNone(self.name("Ken found a engineer in the thread already"))
 
 
 class Config(unittest.TestCase):
@@ -30,13 +30,13 @@ class Config(unittest.TestCase):
 
     def test_clean_keeps_raw_without_a_cleanup_model(self):
         with mock.patch.dict(os.environ, {"YMIR_VOICE_LLM_URL": ""}):
-            self.assertEqual(voice.clean("uh book a brake check for Friday"), "uh book a brake check for Friday")
+            self.assertEqual(voice.clean("uh book a battery check for Friday"), "uh book a battery check for Friday")
 
     def test_guard_keeps_raw_when_the_model_rewrites(self):
-        raw = "uh so the Porto pilot needs more mechanics"
+        raw = "uh so the Austin pilot needs more engineers"
         self.assertEqual(voice._guard(raw, "ok"), raw)
-        self.assertEqual(voice._guard(raw, "So the Porto pilot needs more mechanics."),
-                         "So the Porto pilot needs more mechanics.")
+        self.assertEqual(voice._guard(raw, "So the Austin pilot needs more engineers."),
+                         "So the Austin pilot needs more engineers.")
 
     def test_subtitle_credits_on_silence_are_dropped(self):
         self.assertEqual(voice._credits("Subtitles by the community"), "")
