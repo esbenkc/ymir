@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/hero.gif" alt="A 40-second trailer: short title cards between close-ups of the app. Steve asks one question in #general, and agents and channels appear one by one until the office has nine agents. It ends with the name Ymir and the install command.">
+  <img src="assets/hero.gif" alt="A 43-second trailer: short title cards between close-ups of the app. Steve asks one question in #general, and agents and channels appear one by one until the office has nine agents. It ends with the name Ymir and the install command.">
 </p>
 
 Ymir is a chat app that runs on your own computer. You write in `#general`.
