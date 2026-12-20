@@ -3,7 +3,7 @@
 trailer. It plays ymir/demo/story.json through the real UI in headless Chromium (Playwright), against
 `ymir demo --no-play` (mock driver, no network), and films it with a virtual camera that follows the action.
 
-    pip install playwright pillow && python -m playwright install chromium     # once; ffmpeg must be on PATH
+    pip install playwright pillow numpy && python -m playwright install chromium     # once; ffmpeg must be on PATH
     python scripts/record_demo.py                       # everything into assets/
     python scripts/record_demo.py --only shots          # screenshots only (fast)
     python scripts/record_demo.py --keep DIR            # also keep the raw recording (frames + session.json) in DIR
@@ -15,11 +15,11 @@ does (the message it taps). The camera cuts between 720 x 450 CSS px windows, th
 borders: sidebar + stream, or stream + thread. So 15 px body text is about 18 px tall in a README column 880 px wide,
 and no line is cut at any edge.
 The recorded UI and the screenshots are set in Inter and IBM Plex Mono (scripts/fonts/, OFL), not the system font.
-The hero trailer is not a recording: scripts/build_motion.py draws it from scripts/motion.json, and this script
+The hero trailer is not a recording: scripts/render_edit.py draws it from scripts/edit.json, and this script
 runs it after the clips.
 
 Outputs (the README links these paths):
-    assets/hero.gif, assets/hero.mp4                    the trailer (scripts/build_motion.py, "hero" in motion.json)
+    assets/hero.gif, assets/hero.mp4                    the trailer (scripts/render_edit.py, edit b)
     assets/clips/<clip>.gif (+ .mp4), one per "clip" mark in story.json: 01-ask ... 10-weeks
     assets/screenshots/light.png, dark.png, phone.png
 """
@@ -609,9 +609,9 @@ def cut_clips(ses: Session, out: Path) -> None:
 
 
 def cut(ses: Session, out: Path) -> None:
-    """Clips into out/clips, then the drawn trailer (scripts/build_motion.py) into out/hero.*."""
+    """Clips into out/clips, then the drawn trailer (scripts/render_edit.py) into out/hero.*."""
     cut_clips(ses, out)
-    subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "build_motion.py"), "--assets", str(out)],
+    subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "render_edit.py"), "b", str(out), "--hero"],
                    check=True)
 
 
