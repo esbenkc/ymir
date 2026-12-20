@@ -259,6 +259,7 @@
   }
 
   function applyState(d) {
+    if (d.cards) cardProviders = d.cards;
     if (d.me) S.me = d.me;
     if (d.user_name) S.meName = d.user_name;
     if (d.ceo) S.ceo = d.ceo;
@@ -824,6 +825,50 @@
     el.classList.add("flash");
   }
 
+  let cardProviders = {};
+  function threadCard(m) {
+    if (m.deleted || m.author_kind !== "agent" || m.depth !== 1) return null;
+    const meta = m.meta || {};
+    for (const [name, spec] of Object.entries(cardProviders)) {
+      if (spec.attachment || spec.view !== "orders" || spec.action !== "reply") continue;
+      if (m.author !== spec.author || meta[spec.flag] !== true || meta[spec.resource] !== String(m.id)) continue;
+      const url = "cards/" + encodeURIComponent(name) + "/" + m.id;
+      const read = () => kapi(url);
+      const reply = text => kapi("messages", { body: { text, parent_id: m.id } });
+      return ordersView(read, reply);
+    }
+    return null;
+  }
+
+  function ordersView(read, reply) {
+    const rows = h("div");
+    const box = h("section", { class: "sw-card" }, rows);
+    async function refresh() {
+      try {
+        const d = await read();
+        rows.replaceChildren(h("strong", { text: d.room + " · " + d.done + "/" + d.orders.length + " done" }));
+        for (const o of d.orders) {
+          const done = o.st === "done";
+          const mark = h("button", { class: "cs-btn sm", type: "button", text: "Mark done", onclick: async () => {
+            mark.disabled = true;
+            try {
+              putMsg(await reply("done #" + o.src));
+              renderAll();
+              if (box.isConnected) await refresh();
+            } catch (e) { mark.disabled = false; toast("Reply failed: " + e.message); }
+          } });
+          rows.append(h("details", { class: "sw-ord" },
+            h("summary", { text: (done ? "Done" : "Open") + " #" + o.src + " · " + o.q }),
+            h("p", { text: o.said }),
+            done ? h("small", { text: o.proof.who + " · " + o.proof.t }) : mark));
+        }
+      } catch (e) { rows.textContent = "Checklist unavailable."; }
+    }
+    box.append(h("button", { type: "button", class: "cs-btn sm", text: "Refresh", onclick: refresh }));
+    refresh();
+    return box;
+  }
+
   function msgEl(m, ctx) {
     const k = m.author_kind;
     const ag = k === "agent" ? S.agents.get(m.author) : null;
@@ -838,7 +883,8 @@
     if (k === "system") cls.push("sys");
     if (m.deleted) cls.push("deleted");
     if (meta.action) cls.push("choice");
-    if (canThread || chanLink) cls.push("clickable");
+    const bodyOpens = (canThread || chanLink) && !m.depth;
+    if (bodyOpens) cls.push("clickable");
     const ms = secMs(m.created);
     const time = h("time", { class: "m-t", title: fullTime(ms), text: clock(new Date(ms)) });
 
@@ -859,18 +905,20 @@
     if (!m.deleted) for (const b of body.querySelectorAll(".sec")) secMark(b, (meta.secrets || {})[b.dataset.name]);
     const trace = !m.deleted && m.status !== "working" && Array.isArray(meta.trace) && meta.trace.length ? traceEl(meta.trace) : null;
 
-    const content = h("div", { class: "m-c" }, head, body, trace, rxEl(m),
+    const content = h("div", { class: "m-c" }, head, body, threadCard(m), trace, rxEl(m),
       k === "system" ? time : null,
       m.deleted ? null : attsEl(m, ctx),
       m.deleted ? null : actsEl(m),
-      canThread || chanLink ? repliesEl(m, chanLink ? chan : null) : null);
+      canThread || chanLink ? repliesEl(m, chanLink ? chan : null) : null,
+      canThread && m.depth && !m.reply_count ? h("button", { type: "button", class: "m-rep m-rep0",
+        onclick: (e) => { e.stopPropagation(); openThreadOf(m); } }, "Reply") : null);
 
     const el = h("div", { class: cls.join(" "), "data-id": String(m.id) }, avatarEl(m), content);
     const tools = !ctx.head && !m.deleted ? toolsEl(m, ctx, canThread) : null;
     if (tools) el.append(tools);
-    if (canThread || chanLink) {
+    if (bodyOpens) {
       el.addEventListener("click", (e) => {
-        if (e.target.closest("a,button,input,textarea,select,summary,details,.att-img,.m-tools,pre,figure.widget")) return;
+        if (e.target.closest("a,button,input,textarea,select,summary,details,.att-img,.m-tools,pre,figure.widget,.sw-card")) return;
         if (String(getSelection() || "").trim()) return;
         openThreadOf(m);
       });
