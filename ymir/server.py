@@ -35,7 +35,7 @@ from urllib.parse import quote, unquote
 
 from aiohttp import web
 
-from ymir import cards, focus, recent, store
+from ymir import cards, focus, hooks, recent, store
 
 log = logging.getLogger("ymir.server")
 
@@ -605,6 +605,20 @@ async def h_children(req: web.Request) -> web.Response:
     return jresp(await db(children_view, parent, before, limit))
 
 
+async def h_hook(req: web.Request) -> web.Response:
+    if req.headers.get("Content-Encoding", "identity") != "identity":
+        raise web.HTTPUnsupportedMediaType()
+    raw = bytearray()
+    async for chunk in req.content.iter_chunked(8192):
+        if len(raw) + len(chunk) > hooks.MAX_BYTES:
+            raise web.HTTPRequestEntityTooLarge(max_size=hooks.MAX_BYTES, actual_size=len(raw) + len(chunk))
+        raw.extend(chunk)
+    status = await db(hooks.deliver, req.match_info["token"], raw,
+                      req.content_type == "application/x-www-form-urlencoded")
+    headers = {"Retry-After": "60"} if status == 429 else {}
+    return web.Response(status=status, text="ok" if status == 200 else "error", headers=headers)
+
+
 async def h_post(req: web.Request) -> web.Response:
     b = await jbody(req)
     text = b.get("text", "")
@@ -906,7 +920,7 @@ async def guard(req: web.Request, handler: Callable) -> web.StreamResponse:
     except ValueError as e:
         resp = jresp({"error": str(e)}, 400)
     except Exception:
-        log.exception("%s %s", req.method, req.path)
+        log.exception("%s %s", req.method, "/hooks/" if req.path.startswith("/hooks/") else req.path)
         resp = jresp({"error": "server error"}, 500)
     if not resp.prepared:
         if isinstance(resp, web.Response) and resp.body is not None and len(resp.body) > 1024 \
@@ -957,6 +971,7 @@ def make_app() -> web.Application:
     if not os.environ.get("YMIR_NO_WARM"):
         app.on_startup.append(_warm_tooluse)
     r = app.router
+    r.add_post("/hooks/{token}", h_hook)
     for path, h, auth in GETS:
         r.add_get(path, authed(h) if auth else h)
     for path, h in POSTS:

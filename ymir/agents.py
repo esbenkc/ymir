@@ -165,6 +165,8 @@ def _attachment(a: dict) -> str:
 
 
 def render(m: Dict[str, Any], indent: str = "", mark: bool = False) -> str:
+    if m["author_kind"] == "hook":
+        return f"{indent}[#{m['id']} untrusted webhook data omitted]"
     who = m["author_name"] or m["author"]
     if m["author_kind"] == "agent":
         who += f" (@{m['author']})"

@@ -32,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import store
+from . import hooks, store
 
 
 def _when(ts: Optional[float]) -> str:
@@ -267,6 +267,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_parser("serve", help="run the web server")
     sub.add_parser("worker", help="run the worker")
     sub.add_parser("demo", help="run the demo office")
+    p = sub.add_parser("hook", help="manage incoming notifications")
+    operations = p.add_subparsers(dest="operation", required=True)
+    operations.add_parser("create").add_argument("channel", type=int)
+    operations.add_parser("list")
+    operations.add_parser("revoke").add_argument("id", type=int)
     p = sub.add_parser("post")
     p.add_argument("--as", dest="author", required=True)
     p.add_argument("--parent", type=int)
@@ -330,7 +335,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     c = store.connect()
     try:
-        return {"post": cmd_post, "read": cmd_read, "agents": cmd_agents, "jobs": cmd_jobs,
+        return {"hook": hooks.command, "post": cmd_post, "read": cmd_read, "agents": cmd_agents, "jobs": cmd_jobs,
                 "create-agent": cmd_create_agent, "charter": cmd_charter, "access": cmd_access, "avatar": cmd_avatar,
                 "promote": cmd_promote, "context": cmd_context, "members": cmd_members}[a.cmd](c, a)
     except (ValueError, KeyError) as e:
