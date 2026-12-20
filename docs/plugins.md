@@ -18,7 +18,7 @@ The card gets no keys. An MCP server gives an agent tools and can hold keys for 
 4. **View.** The provider selects a built-in view in `VIEW`. The host draws the orders
    and their details. No plugin scripts run in the page. If you remove the registration,
    the original message and replies remain.
-5. **Actions.** Open and filter locally. A user click can send a normal reply to the
+5. **Actions.** Expand details locally. Refresh reads the current list. A user click can send a normal reply to the
    bound message through `POST /api/messages`. The host controls this operation.
    There is no plugin POST route. The host ignores unknown actions.
 
