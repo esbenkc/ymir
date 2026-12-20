@@ -10,10 +10,11 @@ phone screenshots. It plays ymir/demo/story.json through the real UI in headless
     python scripts/record_demo.py --from DIR            # cut clips, shots and the trailer again from a kept recording
     python scripts/record_demo.py --from DIR --shots OUT --only video   # also keep the trailer's shots in OUT
 
-How it films: the page is 920 x 575 CSS px at device scale 3. While the story plays, a small poller in the page notes
-where things change (the bottom of a feed that grows, a new row in the sidebar) and the recorder notes what it does
-(the message it taps, a profile it opens). The camera turns those notes into a 720 x 450 CSS px window (640 x 400 on
-the sidebar) that cuts or pans to the action, so 15 px body text is about 18 px tall in a README column 880 px wide.
+How it films: the page is 920 x 450 CSS px at device scale 3. While the story plays, a small poller in the page notes
+where things change (a feed that grows, a new row in the sidebar, a thread that opens) and the recorder notes what it
+does (the message it taps, a profile it opens). The camera cuts between 720 x 450 CSS px windows, the page's full
+height and on column borders: sidebar + stream, stream + thread, or a profile card. So 15 px body text is about 18 px
+tall in a README column 880 px wide, and no line is cut at any edge.
 The recorded UI and the screenshots are set in Inter and IBM Plex Mono (scripts/fonts/, OFL), not the system font.
 The trailer (scripts/build_trailer.py, scripts/trailer.json) puts title cards, set in code, between real-time shots of
 the same recording (s1..s7, profiles, wide; see export_shots).
@@ -50,12 +51,15 @@ PROFILES = (("tim", "carrier"), ("scott", "purple"))          # profile cards op
 SCREENS = {"light": "carrier", "dark": "purple", "phone": "keynote"}   # the channel each screenshot shows
 
 # The page the camera films, and the frame it writes.
-V_W, V_H, DPR = 920, 575, 3        # CSS px; above the 760 px phone layout, so the desktop layout with all three columns
-OUT_W, OUT_H = 1600, 1000          # 16:10, like the viewport, so the one wide shot needs no bars
-ASPECT = OUT_H / OUT_W
-SIDE_W, PANE_W = 200, 420          # slim columns: the camera window (main + thread) is 720 px wide
-COL_W = V_W - SIDE_W               # 720: main and thread pane together; every feed shot shows both, nothing cut
-NAV_W = 640                        # the sidebar shot: the sidebar and the start of the main column
+V_W, V_H, DPR = 920, 450, 3        # CSS px; above the 760 px phone layout, so the desktop layout with all three columns
+OUT_W, OUT_H = 1600, 1000          # 16:10: a 720 x 450 window, the page's full height, so no line is cut at top or bottom
+SIDE_W, PANE_W = 200, 420          # slim columns
+STREAM_W = 520                     # the stream's width while no thread is open (capped, see REC_CSS)
+# Every camera window is the page's full height and starts and ends on a column border, so no line is cut:
+#   no thread open: sidebar + stream    [0, 720]   (the office growing is in every shot)
+#   thread open:    stream + thread     [200, 920]
+COL_W = SIDE_W + STREAM_W          # 720
+assert COL_W == V_W - SIDE_W and abs(COL_W / V_H - OUT_W / OUT_H) < 1e-9
 SHOT_W, SHOT_H, SHOT_DPR = 1280, 800, 2   # the screenshots keep the full desktop size
 
 FPS = 30
@@ -64,18 +68,16 @@ CLIP_MAX_S = 11.5                  # README clips: 5-12 s each, sped up when the
 GIF_MAX = 9_500_000                # GitHub shows a README image up to 10 MB
 CLIP_GIF_MAX = 4 * 1024 * 1024
 
-# Camera timing, in output seconds (so a sped-up clip pans as slowly as a real-time one).
-PAN_S = 0.6                        # an eased pan when the window moves within a column
-HOLD_S = 0.9                       # a shot lasts at least this long before the camera moves again
-LOCK_S = 1.6                       # a new sidebar row or an opened profile holds the camera this long
-MIN_MOVE = 24                      # CSS px: smaller changes of the target are ignored
+HOLD_S = 0.9                       # output seconds: a shot lasts at least this long before the camera cuts again
 
 # Below 1100 px the app slides the thread over the stream; the recording keeps the wide layout's three columns (the
 # stream narrows instead), so no message is half hidden under the thread.
+# Without a thread the stream is capped at STREAM_W, so the camera can show sidebar and stream whole.
 REC_CSS = f"""
 :root{{--side-w:{SIDE_W}px!important;--pane-w:{PANE_W}px!important}}
 body.pane-open .app{{grid-template-columns:var(--side-w) minmax(0,1fr) var(--pane-w)!important}}
 .pane{{position:static!important;width:auto!important;box-shadow:none!important}}
+body:not(.pane-open) .main{{max-width:{STREAM_W}px;border-right:.5px solid var(--line)}}
 ::-webkit-scrollbar{{display:none}}
 """
 WEIGHTS = {"thin": 100, "extralight": 200, "light": 300, "regular": 400, "medium": 500, "semibold": 600, "bold": 700,
@@ -117,7 +119,7 @@ def font_script() -> str:
 
 # Notes where the page changes. A feed "moves" when its last message changes (a new message, or a streamed reply
 # that grows); the inline thread previews in #general are not part of the last message's body, so they do not count.
-# A new row in the sidebar is a new channel or agent: the office growing.
+# A new row in the sidebar is a new channel or agent: the office growing. Every note says whether a thread is open.
 CAM_JS = """() => {
   if (window.__cam) return;
   window.__cam = [];
@@ -134,17 +136,23 @@ CAM_JS = """() => {
   };
   const rows = () => [...document.querySelectorAll('#nav-channels .nav-row, #nav-agents .nav-i')];
   const key = (el) => el.dataset.ch ? 'c' + el.dataset.ch : 'a' + ((el.querySelector('.nav-t') || el).textContent);
-  let known = null;
+  let known = null, wasPane = null;
   setInterval(() => {
     const t = Date.now() / 1000;
+    const pane = document.body.classList.contains('pane-open');
+    if (wasPane !== null && pane !== wasPane) window.__cam.push({t, kind: 'feed', src: 'pane', pane});
+    wasPane = pane;
     for (const id of ['feed', 'pane-feed']) {
       const s = sig(id);
-      if (s !== null && seen[id] !== undefined && s !== seen[id]) window.__cam.push({t, kind: 'feed', src: id});
+      if (s !== null && seen[id] !== undefined && s !== seen[id]) window.__cam.push({t, kind: 'feed', src: id, pane});
       seen[id] = s;
     }
     const now = rows();
     const keys = new Set(now.map(key));
-    if (known) for (const el of now) if (!known.has(key(el))) window.__cam.push({t, kind: 'nav', r: R(el), src: key(el)});
+    if (known) for (const el of now) if (!known.has(key(el))) {
+      el.scrollIntoView({block: 'nearest'});                 // as a user would: the sidebar shows the new row
+      window.__cam.push({t, kind: 'nav', r: R(el), src: key(el), pane});
+    }
     known = keys;
   }, 100);
 }"""
@@ -260,7 +268,8 @@ class Recorder:
             b = (locator if locator is not None else self.page.locator(sel).first).bounding_box()
             if b:
                 r = [b["x"], b["y"], b["width"], b["height"]]
-        self.cam.append({"t": time.time(), "kind": kind, "r": r})
+        pane = self.page.evaluate("() => document.body.classList.contains('pane-open')")
+        self.cam.append({"t": time.time(), "kind": kind, "r": r, "pane": pane})
 
     def park_mouse(self) -> None:
         """Move the pointer onto the stream's title, so no hover toolbar stays up on the message it just tapped."""
@@ -409,8 +418,9 @@ class Recorder:
         self.player.play()
         self.start_clip(None)                            # the last clip ends with the story; the rest is the trailer's
         self.profiles()
-        self.go("#general")                              # the whole office, the sidebar full of what grew
-        self.look("nav", locator=self.page.locator("#nav-agents"))
+        self.go("#general")                              # the whole office: the sidebar scrolled to the agents
+        self.page.locator("#nav-agents").evaluate("el => el.scrollIntoView({block: 'end'})")
+        self.look("feed")
         self.steps.append({"t": time.time(), "kind": "end", "id": None, "scene": 8, "what": ""})
         self.page.wait_for_timeout(3000)
         self.scenes[max(self.scenes)].append(time.time())
@@ -487,124 +497,48 @@ def clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
 
-def window(kind: str, r: Optional[List[float]] = None) -> Rect:
-    """The camera window for one kind of action. Feed shots show the main column and the thread pane together, so
-    no message is cut at the side; they sit at the bottom, where new messages and the composer are."""
-    if kind == "wide":
-        return (0.0, 0.0, float(V_W), float(V_H))
-    if kind == "nav":
-        w = NAV_W
-        h = w * ASPECT
-        cy = r[1] + r[3] / 2 if r else V_H / 2
-        return (0.0, clamp(cy - h / 2, 0, V_H - h), w, h)
-    if kind in ("modal", "modal-end") and r:
-        w = clamp(r[2] + 100, 560, V_W)
-        h = w * ASPECT
-        x = clamp(r[0] + r[2] / 2 - w / 2, 0, V_W - w)
-        y = r[1] - 24 if kind == "modal" else r[1] + r[3] + 24 - h
-        return (x, clamp(y, 0, V_H - h), w, h)
-    w = COL_W
-    h = w * ASPECT
-    if kind == "msg" and r:
-        y = r[1] + r[3] / 2 - h * 0.5 if r[3] < h - 40 else r[1] - 20      # a tall message: show its top
-        return (float(SIDE_W), clamp(y, 0, V_H - h), w, h)
-    return (float(SIDE_W), V_H - h, w, h)
-
-
-def smooth(x: float) -> float:
-    return x * x * (3 - 2 * x)
+def window(kind: str, r: Optional[List[float]] = None, pane: bool = False) -> Rect:
+    """The camera window: the page's full height, on column borders (see COL_W). With a thread open it shows stream
+    and thread, else sidebar and stream; a profile card is centred (the window edges then cut only the dimmed page)."""
+    if kind == "modal" and r:
+        return (clamp(r[0] + r[2] / 2 - COL_W / 2, 0, V_W - COL_W), 0.0, float(COL_W), float(V_H))
+    return (float(SIDE_W) if pane else 0.0, 0.0, float(COL_W), float(V_H))
 
 
 def track(events: List[Dict[str, Any]], times: List[float], fixed: Optional[Rect] = None) -> List[Rect]:
     """One camera window per output frame (times = the wall time each output frame shows). The window follows the
-    newest camera note; a new sidebar row or a profile holds it for LOCK_S, a shot lasts at least HOLD_S, a move within
-    the same column pans (PAN_S, eased) and a move to another column cuts."""
+    newest camera note and cuts when it changes; a shot lasts at least HOLD_S."""
     if fixed:
         return [fixed] * len(times)
-    merged: List[Dict[str, Any]] = []
-    for e in events:                     # a new channel and its agent appear together: frame both rows
-        p = merged[-1] if merged else None
-        if p and e["kind"] == "nav" and p["kind"] == "nav" and e["t"] - p["t"] < 0.6 and e.get("r") and p.get("r"):
-            x0, y0 = min(p["r"][0], e["r"][0]), min(p["r"][1], e["r"][1])
-            x1 = max(p["r"][0] + p["r"][2], e["r"][0] + e["r"][2])
-            y1 = max(p["r"][1] + p["r"][3], e["r"][1] + e["r"][3])
-            merged[-1] = {**p, "r": [x0, y0, x1 - x0, y1 - y0]}
-        else:
-            merged.append(e)
-    events = merged
     ts = [e["t"] for e in events]
 
     def target(e: Optional[Dict[str, Any]]) -> Rect:
-        return window(e["kind"], e.get("r")) if e else window("feed")
+        return window(e["kind"], e.get("r"), bool(e.get("pane"))) if e else window("feed")
 
     i0 = bisect.bisect_right(ts, times[0]) - 1
-    last = events[i0] if i0 >= 0 else None
-    cur = target(last)
-    if last and last["kind"] == "modal":
-        cur = window("modal", last["r"])
-    nxt = i0 + 1
+    cur = want = target(events[i0] if i0 >= 0 else None)
+    nxt, held, hold = i0 + 1, 0, int(HOLD_S * FPS)
     out: List[Rect] = []
-    lock_until, held_from = -1, 0
-    pending: Optional[Dict[str, Any]] = None
-    want = cur
-    pan: Optional[Tuple[Rect, Rect, int]] = None              # from, to, start frame
-    hold, lock, pan_n = int(HOLD_S * FPS), int(LOCK_S * FPS), max(1, int(PAN_S * FPS))
     for i, t in enumerate(times):
         while nxt < len(events) and ts[nxt] <= t:
-            e = events[nxt]
+            want = target(events[nxt])
             nxt += 1
-            if e["kind"] in ("nav", "modal"):
-                want, pending, lock_until = target(e), None, i + lock
-                if e["kind"] == "modal":                         # read the card top to bottom while it is open
-                    pending = {"kind": "modal-end", "r": e["r"], "t": t}
-                    lock_until = i + lock // 2
-            elif i < lock_until:
-                pending = e
-            else:
-                want = target(e)
-        if pending is not None and i >= lock_until:
-            want, pending = target(pending), None
-            if want[0] != SIDE_W or want[2] != COL_W:
-                lock_until = i + lock // 2
-        moved = max(abs(a - b) for a, b in zip(want, pan[1] if pan else cur)) > MIN_MOVE
-        if moved and (i - held_from >= hold or i < lock_until):
-            base = cur
-            if abs(want[0] - base[0]) < 1 and abs(want[2] - base[2]) < 1:       # same column: pan up or down
-                pan = (base, want, i)
-            else:
-                pan, cur = None, want
-            held_from = i
-        if pan:
-            a, z, s = pan
-            k = smooth(min(1.0, (i - s) / pan_n))
-            cur = tuple(p + (q - p) * k for p, q in zip(a, z))     # type: ignore[assignment]
-            if k >= 1:
-                pan = None
+        if want != cur and i - held >= hold:
+            cur, held = want, i
         out.append(cur)
     return out
 
 
 # ---------------------------------------------------------------- frames and encoding
 
-EDGE_FADE = 0.16                   # a window that cuts through the stream fades out over this share of its width
-
-
 def _render_frame(job: Tuple[str, Rect, str]) -> None:
-    """One output frame: the camera window of a recorded frame, scaled to OUT_W x OUT_H. A window whose right edge
-    cuts through the page (the sidebar shot) fades to white there, so no line of text ends in a hard cut."""
+    """One output frame: the camera window of a recorded frame, scaled to OUT_W x OUT_H."""
     from PIL import Image
     src, rect, dest = job
     im = Image.open(src)
     s = im.width / V_W
     x, y, w, h = rect
-    out = im.convert("RGB").resize((OUT_W, OUT_H), Image.LANCZOS, box=(x * s, y * s, (x + w) * s, (y + h) * s))
-    if x + w < V_W - 1 and x < SIDE_W - 1:
-        fw = int(OUT_W * EDGE_FADE)
-        ramp = Image.linear_gradient("L").rotate(-90, expand=True).resize((fw, OUT_H))   # 255 at the left, 0 at the right
-        white = Image.new("RGB", (fw, OUT_H), (255, 255, 255))
-        region = out.crop((OUT_W - fw, 0, OUT_W, OUT_H))
-        out.paste(Image.composite(region, white, ramp), (OUT_W - fw, 0))
-    out.save(dest, quality=95)
+    im.convert("RGB").resize((OUT_W, OUT_H), Image.LANCZOS, box=(x * s, y * s, (x + w) * s, (y + h) * s)).save(dest, quality=95)
 
 
 class Session:
@@ -691,16 +625,16 @@ def cut_clips(ses: Session, out: Path) -> None:
 
 def export_shots(ses: Session, folder: Path) -> None:
     """Real-time camera shots for the trailer (scripts/build_trailer.py): s1..s7 (one per scene), profiles (the
-    org chart at the end), wide (the one establishing shot: the whole office at the end) and wide-start (the empty
-    office), plus shots.json {name: {file, dur, beats: [{t, what, detail}]}}."""
+    org chart at the end), wide (the whole office at the end: every channel and agent in the sidebar) and wide-start
+    (the empty office), plus shots.json {name: {file, dur, beats: [{t, what, detail}]}}."""
     folder.mkdir(parents=True, exist_ok=True)
     prof = next(s["t"] for s in ses.steps if s["kind"] == "profile")
     end = next(s["t"] for s in ses.steps if s["kind"] == "end")
     start = next(s["t"] for s in ses.steps if s["kind"] == "start")
     spans: Dict[str, Tuple[float, float, Optional[Rect]]] = {f"s{n}": (a, min(b, prof), None) for n, (a, b) in sorted(ses.scenes.items())}
     spans["profiles"] = (prof, end, None)
-    spans["wide"] = (end + 0.4, ses.t_end, window("wide"))
-    spans["wide-start"] = (ses.t_start, start, window("wide"))
+    spans["wide"] = (end + 0.4, ses.t_end, window("feed"))
+    spans["wide-start"] = (ses.t_start, start, window("feed"))
     index = {}
     for name, (t0, t1, fixed) in spans.items():
         dur = ses.film(t0, t1, folder / f"{name}.mp4", fixed=fixed)
