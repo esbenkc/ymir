@@ -1,26 +1,25 @@
 #!/usr/bin/env python3
-"""Rebuild every demo asset from scratch: the hero trailer (GIF and MP4), one clip per feature, and light, dark and
-phone screenshots. It plays ymir/demo/story.json through the real UI in headless Chromium (Playwright), against
+"""Rebuild every demo asset from scratch: one clip per feature, light, dark and phone screenshots, and the hero
+trailer. It plays ymir/demo/story.json through the real UI in headless Chromium (Playwright), against
 `ymir demo --no-play` (mock driver, no network), and films it with a virtual camera that follows the action.
 
     pip install playwright pillow && python -m playwright install chromium     # once; ffmpeg must be on PATH
     python scripts/record_demo.py                       # everything into assets/
     python scripts/record_demo.py --only shots          # screenshots only (fast)
     python scripts/record_demo.py --keep DIR            # also keep the raw recording (frames + session.json) in DIR
-    python scripts/record_demo.py --from DIR            # cut clips, shots and the trailer again from a kept recording
-    python scripts/record_demo.py --from DIR --shots OUT --only video   # also keep the trailer's shots in OUT
+    python scripts/record_demo.py --from DIR            # cut the clips again from a kept recording
 
 How it films: the page is 920 x 450 CSS px at device scale 3. While the story plays, a small poller in the page notes
 where things change (a feed that grows, a new row in the sidebar, a thread that opens) and the recorder notes what it
-does (the message it taps, a profile it opens). The camera cuts between 720 x 450 CSS px windows, the page's full
-height and on column borders: sidebar + stream, stream + thread, or a profile card. So 15 px body text is about 18 px
-tall in a README column 880 px wide, and no line is cut at any edge.
+does (the message it taps). The camera cuts between 720 x 450 CSS px windows, the page's full height and on column
+borders: sidebar + stream, or stream + thread. So 15 px body text is about 18 px tall in a README column 880 px wide,
+and no line is cut at any edge.
 The recorded UI and the screenshots are set in Inter and IBM Plex Mono (scripts/fonts/, OFL), not the system font.
-The trailer (scripts/build_trailer.py, scripts/trailer.json) puts title cards, set in code, between real-time shots of
-the same recording (s1..s7, profiles, wide; see export_shots).
+The hero trailer is not a recording: scripts/build_motion.py draws it from scripts/motion.json, and this script
+runs it after the clips.
 
 Outputs (the README links these paths):
-    assets/hero.gif, assets/hero.mp4                    the trailer ("hero" in scripts/trailer.json)
+    assets/hero.gif, assets/hero.mp4                    the trailer (scripts/build_motion.py, "hero" in motion.json)
     assets/clips/<clip>.gif (+ .mp4), one per "clip" mark in story.json: 01-ask ... 10-weeks
     assets/screenshots/light.png, dark.png, phone.png
 """
@@ -48,7 +47,6 @@ from typing import Any, Dict, List, Optional, Tuple
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 FONTS = Path(__file__).resolve().parent / "fonts"
-PROFILES = (("tim", "carrier"), ("scott", "purple"))          # profile cards opened at the end: (agent, its channel)
 SCREENS = {"light": "carrier", "dark": "purple", "phone": "keynote"}   # the channel each screenshot shows
 
 # The page the camera films, and the frame it writes.
@@ -248,8 +246,7 @@ class Recorder:
         self.story = story
         self.cast = cast
         self.marks: Dict[str, List[float]] = {}         # clip name -> [start, end] wall times
-        self.scenes: Dict[int, List[float]] = {}
-        self.steps: List[Dict[str, Any]] = []           # {"t", "kind", "id"?, "scene"}: the trailer's anchors
+        self.steps: List[Dict[str, Any]] = []           # {"t", "kind", "id"?, "scene"}: what the recorder did
         self.cam: List[Dict[str, Any]] = []             # the recorder's own camera notes (the page adds its own)
         self.player = Player(office.url, office.home, story, pace=1.0, log=lambda s: print(s, flush=True), hooks={
             "scene": self.scene, "post": self.post, "run": self.run, "click": self.click, "react": self.react,
@@ -308,11 +305,6 @@ class Recorder:
                            "what": str(st.get(kind, ""))[:80]})
 
     def scene(self, sc: Dict[str, Any]) -> None:
-        now = time.time()
-        for s in self.scenes.values():
-            if len(s) == 1:
-                s.append(now)
-        self.scenes[sc["n"]] = [now]
         self.start_clip(sc.get("clip"))
 
     def step_clip(self, st: Dict[str, Any]) -> None:
@@ -415,32 +407,8 @@ class Recorder:
     def play(self) -> None:
         self.go("#general")
         self.page.wait_for_timeout(1500)
-        self.steps.append({"t": time.time(), "kind": "start", "id": None, "scene": 0, "what": ""})
         self.player.play()
-        self.start_clip(None)                            # the last clip ends with the story; the rest is the trailer's
-        self.profiles()
-        self.go("#general")                              # the whole office: the sidebar scrolled to the agents
-        self.page.locator("#nav-agents").evaluate("el => el.scrollIntoView({block: 'end'})")
-        self.look("feed")
-        self.steps.append({"t": time.time(), "kind": "end", "id": None, "scene": 8, "what": ""})
-        self.page.wait_for_timeout(3000)
-        self.scenes[max(self.scenes)].append(time.time())
-
-    def profiles(self) -> None:
-        """The org chart at the end: profile cards of agents that grew out of use (charter, schedule, access, work)."""
-        for handle, channel in PROFILES:
-            self.go(f"#c{self.player.channel_id(channel)}")
-            av = self.page.locator(f'.msg:not(.cont) .av.pf-open[title^="{handle.capitalize()}"]').last
-            self.steps.append({"t": time.time(), "kind": "profile", "id": handle, "scene": 8, "what": handle})
-            av.click(timeout=10000)
-            self.page.wait_for_selector("#profile:not([hidden]) .pf-name", timeout=10000)
-            self.page.wait_for_timeout(300)
-            self.look("modal", "#profile .pf")
-            self.page.wait_for_timeout(2600)
-            self.page.keyboard.press("Escape")
-            self.park_mouse()
-            self.page.wait_for_timeout(400)
-            self.look("feed")
+        self.start_clip(None)                            # the last clip ends with the story
 
 
 def record(keep: Path) -> Path:
@@ -480,7 +448,7 @@ def record(keep: Path) -> Path:
                   "agents": [{"handle": h, "name": n, "created": t}
                              for h, n, t in c.execute("SELECT handle, name, created FROM agents WHERE handle != 'odin' ORDER BY created")]}
         session = {"viewport": [V_W, V_H, DPR], "t_start": t_start, "t_end": t_end, "frames": sorted(cast.frames),
-                   "marks": rec.marks, "scenes": rec.scenes, "steps": rec.steps, "db": db,
+                   "marks": rec.marks, "steps": rec.steps, "db": db,
                    "cam": sorted(cam + rec.cam, key=lambda e: e["t"])}
         (keep / "session.json").write_text(json.dumps(session, indent=1))
         print(f"recording: {len(cast.frames)} frames, {t_end - t_start:.0f} s -> {keep}", flush=True)
@@ -506,11 +474,9 @@ def window(kind: str, r: Optional[List[float]] = None, pane: bool = False) -> Re
     return (float(SIDE_W) if pane else 0.0, 0.0, float(COL_W), float(V_H))
 
 
-def track(events: List[Dict[str, Any]], times: List[float], fixed: Optional[Rect] = None) -> List[Rect]:
+def track(events: List[Dict[str, Any]], times: List[float]) -> List[Rect]:
     """One camera window per output frame (times = the wall time each output frame shows). The window follows the
     newest camera note and cuts when it changes; a shot lasts at least HOLD_S."""
-    if fixed:
-        return [fixed] * len(times)
     ts = [e["t"] for e in events]
 
     def target(e: Optional[Dict[str, Any]]) -> Rect:
@@ -550,7 +516,6 @@ class Session:
         self.frames = [(t, str(folder / "frames" / n)) for t, n in d["frames"]]
         self.times = [t for t, _ in self.frames]
         self.marks = d["marks"]
-        self.scenes = {int(k): v for k, v in d["scenes"].items()}
         self.steps = d["steps"]
         self.cam = d["cam"]
         self.db = d.get("db", {"messages": [], "agents": []})
@@ -597,13 +562,12 @@ class Session:
             shown = t
         return max(0.0, last[-1] * READ_S[0] + READ_S[1] - (t1 - shown))
 
-    def film(self, t0: float, t1: float, dest: Path, secs: Optional[float] = None, fixed: Optional[Rect] = None,
-             hold: float = 0.0) -> float:
+    def film(self, t0: float, t1: float, dest: Path, secs: Optional[float] = None, hold: float = 0.0) -> float:
         """Wall time [t0, t1] through the camera into an MP4 of `secs` seconds (default: real time), then the last
         frame for `hold` more seconds."""
         n = max(2, int(round((secs if secs else t1 - t0) * FPS)))
         times = [t0 + (t1 - t0) * k / (n - 1) for k in range(n)] + [t1] * int(round(hold * FPS))
-        rects = track(self.cam, times, fixed)
+        rects = track(self.cam, times)
         seq = Path(tempfile.mkdtemp(prefix="seq-"))
         try:
             jobs = [(self.at(t), r, str(seq / f"{i:06d}.jpg")) for i, (t, r) in enumerate(zip(times, rects))]
@@ -614,27 +578,6 @@ class Session:
         finally:
             shutil.rmtree(seq, ignore_errors=True)
         return len(times) / FPS
-
-    def beats(self, t0: float, t1: float) -> List[Dict[str, Any]]:
-        """What happens in [t0, t1], in seconds from t0. Names are unique per shot: a story step's id ("ask"), its
-        kind ("post", "run", "click", ...), "agent" for a new agent in the sidebar, "dropin" for a member's
-        drop-in, "msg" for any message; a repeat gets a number ("agent2", "post3")."""
-        raw = []
-        for s in self.steps:
-            raw.append((s["t"], s["kind"], s.get("what", "")))
-            if s.get("id"):
-                raw.append((s["t"], s["id"], s.get("what", "")))
-        for a in self.db["agents"]:
-            raw.append((a["created"], "agent", a["name"]))
-        for m in self.db["messages"]:
-            raw.append((m["created"], "dropin" if m["watch"] else "msg", m["author_name"]))
-        out, seen = [], {}
-        for t, what, detail in sorted(raw):
-            if t0 <= t <= t1:
-                seen[what] = seen.get(what, 0) + 1
-                name = what if seen[what] == 1 else f"{what}{seen[what]}"
-                out.append({"t": round(t - t0, 3), "what": name, "detail": detail})
-        return out
 
 
 def to_gif(src: Path, dest: Path, width: int = 960, fps: int = 12, limit: int = GIF_MAX) -> None:
@@ -665,39 +608,11 @@ def cut_clips(ses: Session, out: Path) -> None:
         print(f"clip {name}: {secs:.1f} s at 1.0x (end held {hold:.1f} s)", flush=True)
 
 
-def export_shots(ses: Session, folder: Path) -> None:
-    """Real-time camera shots for the trailer (scripts/build_trailer.py): s1..s7 (one per scene), profiles (the
-    org chart at the end), wide (the whole office at the end: every channel and agent in the sidebar) and wide-start
-    (the empty office), plus shots.json {name: {file, dur, beats: [{t, what, detail}]}}."""
-    folder.mkdir(parents=True, exist_ok=True)
-    prof = next(s["t"] for s in ses.steps if s["kind"] == "profile")
-    end = next(s["t"] for s in ses.steps if s["kind"] == "end")
-    start = next(s["t"] for s in ses.steps if s["kind"] == "start")
-    spans: Dict[str, Tuple[float, float, Optional[Rect]]] = {f"s{n}": (a, min(b, prof), None) for n, (a, b) in sorted(ses.scenes.items())}
-    spans["profiles"] = (prof, end, None)
-    spans["wide"] = (end + 0.4, ses.t_end, window("feed"))
-    spans["wide-start"] = (ses.t_start, start, window("feed"))
-    index = {}
-    for name, (t0, t1, fixed) in spans.items():
-        dur = ses.film(t0, t1, folder / f"{name}.mp4", fixed=fixed)
-        index[name] = {"file": f"{name}.mp4", "dur": round(dur, 3), "beats": ses.beats(t0, t1)}
-        print(f"shot {name}: {dur:.1f} s, {len(index[name]['beats'])} beats", flush=True)
-    (folder / "shots.json").write_text(json.dumps(index, indent=1))
-
-
-def cut(ses: Session, out: Path, shots_dir: Optional[Path]) -> None:
-    """Clips into out/clips, shots into shots_dir, then the trailer (scripts/build_trailer.py) into out/hero.*."""
+def cut(ses: Session, out: Path) -> None:
+    """Clips into out/clips, then the drawn trailer (scripts/build_motion.py) into out/hero.*."""
     cut_clips(ses, out)
-    tmp = None if shots_dir else Path(tempfile.mkdtemp(prefix="ymir-shots-"))
-    folder = shots_dir or tmp
-    try:
-        export_shots(ses, folder)
-        hero = ["--out", str(out)] if out != ASSETS else []
-        subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "build_trailer.py"), str(folder), *hero],
-                       check=True)
-    finally:
-        if tmp:
-            shutil.rmtree(tmp, ignore_errors=True)
+    subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "build_motion.py"), "--assets", str(out)],
+                   check=True)
 
 
 def screenshots(out: Path) -> None:
@@ -738,8 +653,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=ASSETS)
     ap.add_argument("--only", choices=("video", "shots"))
     ap.add_argument("--keep", type=Path, help="keep the raw recording (frames + session.json) in this folder")
-    ap.add_argument("--from", dest="src", type=Path, help="cut clips, shots and the trailer from a kept recording; no new recording")
-    ap.add_argument("--shots", type=Path, help="keep the trailer's real-time shots (s1..s7, profiles, wide + shots.json) here")
+    ap.add_argument("--from", dest="src", type=Path, help="cut the clips again from a kept recording; no new recording")
     a = ap.parse_args()
     if not shutil.which("ffmpeg") and a.only != "shots":
         sys.exit("ffmpeg is not on PATH")
@@ -748,11 +662,11 @@ def main() -> int:
         screenshots(a.out)
     if a.only != "shots":
         if a.src:
-            cut(Session(a.src), a.out, a.shots)
+            cut(Session(a.src), a.out)
             return 0
         keep = a.keep or Path(tempfile.mkdtemp(prefix="ymir-raw-"))
         try:
-            cut(Session(record(keep)), a.out, a.shots)
+            cut(Session(record(keep)), a.out)
         finally:
             if not a.keep:
                 shutil.rmtree(keep, ignore_errors=True)
