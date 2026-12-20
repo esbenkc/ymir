@@ -31,6 +31,7 @@ import base64
 import bisect
 import json
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -64,11 +65,11 @@ SHOT_W, SHOT_H, SHOT_DPR = 1280, 800, 2   # the screenshots keep the full deskto
 
 FPS = 30
 TYPE_MS = 32                       # per character: readable, not slow
-CLIP_MAX_S = 11.5                  # README clips: 5-12 s each, sped up when the moment is longer
 GIF_MAX = 9_500_000                # GitHub shows a README image up to 10 MB
 CLIP_GIF_MAX = 4 * 1024 * 1024
 
 HOLD_S = 0.9                       # output seconds: a shot lasts at least this long before the camera cuts again
+READ_S = (0.35, 1.0)               # a new text stays on screen at least words x 0.35 s + 1 s
 
 # Below 1100 px the app slides the thread over the stream; the recording keeps the wide layout's three columns (the
 # stream narrows instead), so no message is half hidden under the thread.
@@ -558,10 +559,50 @@ class Session:
     def at(self, t: float) -> str:
         return self.frames[max(0, bisect.bisect_right(self.times, t) - 1)][1]
 
-    def film(self, t0: float, t1: float, dest: Path, secs: Optional[float] = None, fixed: Optional[Rect] = None) -> float:
-        """Wall time [t0, t1] through the camera into an MP4 of `secs` seconds (default: real time)."""
+    def words(self) -> List[Tuple[float, int]]:
+        """(created, word count) of every message. An agent's k-th message is the k-th reply of that agent in
+        story.json (the story plays in order); the user's message is the newest post step before it."""
+        story = json.loads((ROOT / "ymir" / "demo" / "story.json").read_text())
+        replies: Dict[str, List[str]] = {}
+        for turn in story["turns"]:
+            r = turn.get("reply")
+            if isinstance(r, dict) and r.get("reply"):
+                replies.setdefault(turn["match"]["agent"], []).append(r["reply"])
+        posts = [(s["t"], s.get("what", "")) for s in self.steps if s["kind"] == "post"]
+        seen: Dict[str, int] = {}
+        out = []
+        for m in sorted(self.db["messages"], key=lambda m: m["created"]):
+            if m["author"] in replies:
+                k = seen.get(m["author"], 0)
+                seen[m["author"]] = k + 1
+                text = replies[m["author"]][k]
+            else:
+                text = next((w for t, w in reversed(posts) if t <= m["created"]), "")
+            out.append((m["created"], len(re.sub(r"```.*?```", "", text, flags=re.S).split())))  # a chart or widget is not words
+        return out
+
+    def end_hold(self, t0: float, t1: float) -> float:
+        """Seconds to hold a clip's last frame so its newest message stays on screen long enough to read. The
+        message counts as shown from the last change on screen (it renders a moment after it is created)."""
+        from PIL import Image, ImageChops
+        last = [n for c, n in self.words() if t0 <= c <= t1]
+        if not last:
+            return 0.0
+        inside = [(t, f) for t, f in self.frames if t0 <= t <= t1]
+        final = Image.open(inside[-1][1]).convert("L").resize((400, 250))
+        shown = inside[-1][0]
+        for t, f in reversed(inside[:-1]):
+            if ImageChops.difference(Image.open(f).convert("L").resize((400, 250)), final).getbbox():
+                break
+            shown = t
+        return max(0.0, last[-1] * READ_S[0] + READ_S[1] - (t1 - shown))
+
+    def film(self, t0: float, t1: float, dest: Path, secs: Optional[float] = None, fixed: Optional[Rect] = None,
+             hold: float = 0.0) -> float:
+        """Wall time [t0, t1] through the camera into an MP4 of `secs` seconds (default: real time), then the last
+        frame for `hold` more seconds."""
         n = max(2, int(round((secs if secs else t1 - t0) * FPS)))
-        times = [t0 + (t1 - t0) * k / (n - 1) for k in range(n)]
+        times = [t0 + (t1 - t0) * k / (n - 1) for k in range(n)] + [t1] * int(round(hold * FPS))
         rects = track(self.cam, times, fixed)
         seq = Path(tempfile.mkdtemp(prefix="seq-"))
         try:
@@ -572,7 +613,7 @@ class Session:
                    "-crf", "20", "-preset", "medium", "-movflags", "+faststart", str(dest))
         finally:
             shutil.rmtree(seq, ignore_errors=True)
-        return n / FPS
+        return len(times) / FPS
 
     def beats(self, t0: float, t1: float) -> List[Dict[str, Any]]:
         """What happens in [t0, t1], in seconds from t0. Names are unique per shot: a story step's id ("ask"), its
@@ -612,15 +653,16 @@ def to_gif(src: Path, dest: Path, width: int = 960, fps: int = 12, limit: int = 
 
 
 def cut_clips(ses: Session, out: Path) -> None:
-    """One README clip per clip mark: the camera follows the action, sped up to at most CLIP_MAX_S."""
+    """One README clip per clip mark: the camera follows the action at real speed, so a first-time viewer can
+    follow every step (never sped up), and the last frame holds until its newest message can be read."""
     clips = out / "clips"
     clips.mkdir(parents=True, exist_ok=True)
     for name, (t0, t1) in ses.marks.items():
-        secs = min(CLIP_MAX_S, t1 - t0)
         mp4 = clips / f"{name}.mp4"
-        ses.film(t0, t1, mp4, secs)
+        hold = ses.end_hold(t0, t1)
+        secs = ses.film(t0, t1, mp4, hold=hold)
         to_gif(mp4, clips / f"{name}.gif", width=960, fps=12, limit=CLIP_GIF_MAX)
-        print(f"clip {name}: {t1 - t0:.0f} s at {(t1 - t0) / secs:.1f}x", flush=True)
+        print(f"clip {name}: {secs:.1f} s at 1.0x (end held {hold:.1f} s)", flush=True)
 
 
 def export_shots(ses: Session, folder: Path) -> None:
