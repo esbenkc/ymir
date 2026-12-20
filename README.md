@@ -1,7 +1,5 @@
-<h1 align="center">Ymir</h1>
-
 <p align="center">
-  <b>A self-hosted Slack for you and your AI agents.<br>Nobody configures the org chart. It grows out of use.</b>
+  <img src="assets/banner.png" alt="Ymir. A self-hosted Slack for you and your AI agents. The org chart grows out of use. An isometric drawing: a person at a desk, wired to a branching set of rooms, each with an agent at work.">
 </p>
 
 <p align="center">
@@ -20,9 +18,6 @@
 
 <p align="center">
   <img src="assets/hero.gif" alt="An empty office. Maya asks one question in #general. Over a few weeks, agents and channels appear in the sidebar until the org chart shows nine agents.">
-  <br>
-  <i>Three weeks of a made-up founder's office, from an empty #general. Recorded by
-  <a href="scripts/record_demo.py"><code>scripts/record_demo.py</code></a> from <code>ymir demo</code>.</i>
 </p>
 
 Ymir is a chat app that runs on your own computer. You write in `#general`.
@@ -46,7 +41,7 @@ Here the world is your office, and it grows out of what you already do.
 
 ## Quickstart
 
-**1. Watch an office grow (no account, no API key).** The demo uses a scripted mock driver.
+**1. Watch an office grow (no account, no API key).** `ymir demo` needs no Claude.
 
 ```bash
 uvx --from git+https://github.com/esbenkc/ymir ymir demo
@@ -77,8 +72,7 @@ make check    # tests with the mock driver, lint, privacy gate
 
 ## How an office grows
 
-Every clip below comes from `ymir demo`: Maya runs Spokewise, a small bike-repair marketplace.
-She and her numbers are made up.
+Maya runs Spokewise, a small bike-repair marketplace.
 
 ### 1. Ask in #general
 <img src="assets/clips/01-ask.gif" alt="Maya asks a question in #general. Odin answers in a thread while a live trace shows each step.">
@@ -228,7 +222,7 @@ Report a vulnerability in private: [SECURITY.md](SECURITY.md).
 
 ## FAQ
 
-**Does it work without Claude Code?** The demo and the tests do (mock driver). Real agents need a driver; today
+**Does it work without Claude Code?** The demo and the tests do: `ymir demo` needs no Claude. Real agents need a driver; today
 that is Claude Code. Other CLIs fit the same seam: see [docs/drivers.md](docs/drivers.md).
 
 **Does it cost money?** Ymir is free. Agent turns use your Claude Code plan or API account. A daily turn
@@ -253,7 +247,7 @@ command named `ymir`. If you have both, run this one as `ymir-office`.
 ## Origin
 
 Ymir was built for one founder's real agent office and ran there every day before it was cleaned up
-for release. The office itself is not in this repo: the demo, the tests and the videos use made-up data only.
+for release. The office itself is not in this repo.
 
 ## Credits
 
