@@ -28,6 +28,16 @@ class Cards(ServerCase):
         self.assertEqual([m["id"] for m in rows["messages"]], [proof["id"]])
         self.assertEqual(rev, store.rev(self.c))
 
+    async def test_completion_past_first_page(self):
+        with store.tx(self.c):
+            ids = [store.post(self.c, parent_id=self.mid, author_kind="human", author=store.USER,
+                              text=str(i), route_jobs=False)["id"] for i in range(200)]
+            store.post(self.c, parent_id=self.mid, author_kind="human", author=store.USER,
+                       text=f"done #{ids[0]}", route_jobs=False)
+        card = await self.call("GET", self.path)
+        self.assertEqual(len(card["orders"]), 200)
+        self.assertEqual(card["orders"][0]["st"], "done")
+
     async def test_denied(self):
         await self.call("GET", self.path, 401, headers=PROXIED)
         await self.call("POST", self.path, 405)

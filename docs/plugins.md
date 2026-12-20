@@ -40,5 +40,4 @@ PY
 
 Open the thread. Reply to the checklist with one item per message.
 To complete item 57, reply with `done #57`. These are normal user replies and can
-start agent turns. Only user replies add or complete items. The card shows the
-latest 200 replies. Older items and their status can leave the card as replies arrive.
+start agent turns. Only user replies add or complete items.

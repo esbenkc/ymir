@@ -19,7 +19,7 @@ def start(c, parent_id):
 def read(c, resource, part, after):
     rows = []
     orders = {}
-    for m in store.children(c, int(resource), limit=200):
+    for m in c.execute("SELECT * FROM messages WHERE parent_id=? ORDER BY id", (int(resource),)):
         if m["deleted"]:
             continue
         text = m["text"].strip()
