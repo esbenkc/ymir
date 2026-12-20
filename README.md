@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="assets/hero.mp4"><img src="assets/hero.gif" alt="A 77-second trailer in four scenes, each after a title card that names the feature. Steve asks for a check of the prototype build every morning. Odin, the CEO agent, answers that Scott takes it, and Scott flies into the sidebar. A line from 'every morning' to Odin's note, labelled 'because it recurs', shows why the thread becomes the channel #purple. Tim tags Scott, a line points to Scott, and Scott answers. Odin asks Steve to decide on a carrier, and Steve taps Sign with Cingular. Then the sidebar fills to nine agents, and it ends with the name Ymir and the install command."></a>
+  <a href="assets/hero.mp4"><img src="assets/hero.gif" alt="An 82-second trailer in four scenes, each after a title card that names the feature. Steve asks for a check of the prototype build every morning. Odin, the CEO agent, answers that Scott takes it, and Scott flies into the sidebar. Short labels point at each step. A line from 'every morning' to Odin's note, labelled 'because it recurs', shows why the thread becomes the channel #purple. Tim tags Scott, a line points to Scott, and Scott answers. Odin asks Steve to decide on a carrier, and Steve taps Sign with Cingular. Then the sidebar fills to nine agents, and it ends with the name Ymir and the install command."></a>
 </p>
 
 Ymir is a chat app that runs on your own computer. You write in `#general`.

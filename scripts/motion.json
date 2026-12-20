@@ -2,7 +2,7 @@
   "about": "The designed trailer (assets/hero.mp4): title cards and a simplified, drawn Ymir office, one feature per scene, rendered frame by frame by scripts/build_motion.py. No screen recording. A step is one motion; the engine holds every new text for at least (words x 0.35 s + 1 s) x pace, and runs one motion at a time. `doc` names the line in the docs that says the product does this.",
   "size": [1600, 1000],
   "fps": 30,
-  "hero": "d-onelabel",
+  "hero": "a-calm",
   "theme": "dark",
   "pace_rule": {"per_word": 0.35, "base": 1.0, "ease": 0.5, "min_px_at_1600": 36, "gap_per_word": 0.18, "gap_base": 0.45},
   "ceo": "Odin",
