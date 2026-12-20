@@ -31,3 +31,11 @@ class SlackTests(unittest.TestCase):
         for value in (None, [], {"title": "Native event"}, {"attachments": [None]}, {"blocks": "wrong"}):
             with self.assertRaises(ValueError):
                 normalize(value)
+
+    def test_actions_build_result(self):
+        link = "https://example.org/sample/docs/commit/ea91282"
+        result = "Build passed\n" + link
+        section = {"type": "section", "text": {"type": "mrkdwn", "text": result}}
+        text, card = normalize({"text": "Success", "blocks": [section]})
+        self.assertEqual(text, "Success")
+        self.assertEqual(card["groups"][0]["rows"][1]["text"], result)
