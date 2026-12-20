@@ -1,0 +1,565 @@
+{
+  "fps": 30,
+  "width": 1600,
+  "height": 1000,
+  "variants": [
+    {
+      "id": "a",
+      "beat": 18,
+      "score": "felt",
+      "frames": 1908,
+      "shots": [
+        {
+          "id": "birth",
+          "in": 0,
+          "out": 414,
+          "events": [
+            {
+              "id": "request",
+              "text": "Test the phone every morning.",
+              "sound": "send",
+              "frame": 18
+            },
+            {
+              "id": "repeat",
+              "text": "every morning",
+              "sound": "tick",
+              "frame": 108
+            },
+            {
+              "id": "create",
+              "text": "Created Scott",
+              "sound": "ping",
+              "frame": 198
+            },
+            {
+              "id": "agent",
+              "text": "New agent",
+              "sound": "resolve",
+              "frame": 288
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -6,
+            "vy": -10,
+            "anchor": "Scott",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "channel",
+          "in": 414,
+          "out": 792,
+          "events": [
+            {
+              "id": "thread",
+              "text": "Thread",
+              "sound": "tick",
+              "frame": 450
+            },
+            {
+              "id": "promote",
+              "text": "Daily thread became #purple",
+              "sound": "ping",
+              "frame": 576
+            },
+            {
+              "id": "channel",
+              "text": "#purple",
+              "sound": "resolve",
+              "frame": 684
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -8,
+            "vy": -9,
+            "anchor": "#purple",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "tag",
+          "in": 792,
+          "out": 1152,
+          "events": [
+            {
+              "id": "open",
+              "text": "#purple",
+              "sound": "tick",
+              "frame": 828
+            },
+            {
+              "id": "tag",
+              "text": "@Odin The phone passed. Demo today?",
+              "sound": "send",
+              "frame": 900
+            },
+            {
+              "id": "reply",
+              "text": "I'll ask Steve.",
+              "sound": "ping",
+              "frame": 1044
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -5,
+            "vy": -11,
+            "anchor": "Odin",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "approve",
+          "in": 1152,
+          "out": 1548,
+          "events": [
+            {
+              "id": "ask",
+              "text": "Steve, demo the phone today?",
+              "sound": "send",
+              "frame": 1188
+            },
+            {
+              "id": "options",
+              "text": "Approve",
+              "sound": "tick",
+              "frame": 1314
+            },
+            {
+              "id": "tap",
+              "text": "Approve",
+              "sound": "tap",
+              "frame": 1422
+            },
+            {
+              "id": "confirm",
+              "text": "Approved",
+              "sound": "resolve",
+              "frame": 1440
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -6,
+            "vy": -10,
+            "anchor": "Approved",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "end",
+          "in": 1548,
+          "out": 1908,
+          "events": [
+            {
+              "id": "logo",
+              "text": "Ymir",
+              "sound": "chord",
+              "frame": 1584
+            },
+            {
+              "id": "line",
+              "text": "A self-hosted office for AI agents.",
+              "sound": "soft",
+              "frame": 1638
+            },
+            {
+              "id": "install",
+              "text": "uv tool install git+https://github.com/esbenkc/ymir",
+              "sound": "soft",
+              "frame": 1764
+            }
+          ],
+          "transition": null
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "beat": 15,
+      "score": "drive",
+      "frames": 1725,
+      "shots": [
+        {
+          "id": "birth",
+          "in": 0,
+          "out": 360,
+          "events": [
+            {
+              "id": "request",
+              "text": "Test the phone every morning.",
+              "sound": "send",
+              "frame": 15
+            },
+            {
+              "id": "repeat",
+              "text": "every morning",
+              "sound": "tick",
+              "frame": 105
+            },
+            {
+              "id": "create",
+              "text": "Created Scott",
+              "sound": "ping",
+              "frame": 180
+            },
+            {
+              "id": "agent",
+              "text": "New agent",
+              "sound": "resolve",
+              "frame": 255
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -9,
+            "vy": -13,
+            "anchor": "Scott",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "channel",
+          "in": 360,
+          "out": 705,
+          "events": [
+            {
+              "id": "thread",
+              "text": "Thread",
+              "sound": "tick",
+              "frame": 390
+            },
+            {
+              "id": "promote",
+              "text": "Daily thread became #purple",
+              "sound": "ping",
+              "frame": 510
+            },
+            {
+              "id": "channel",
+              "text": "#purple",
+              "sound": "resolve",
+              "frame": 600
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -10,
+            "vy": -12,
+            "anchor": "#purple",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "tag",
+          "in": 705,
+          "out": 1035,
+          "events": [
+            {
+              "id": "open",
+              "text": "#purple",
+              "sound": "tick",
+              "frame": 735
+            },
+            {
+              "id": "tag",
+              "text": "@Odin The phone passed. Demo today?",
+              "sound": "send",
+              "frame": 810
+            },
+            {
+              "id": "reply",
+              "text": "I'll ask Steve.",
+              "sound": "ping",
+              "frame": 930
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -8,
+            "vy": -13,
+            "anchor": "Odin",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "approve",
+          "in": 1035,
+          "out": 1395,
+          "events": [
+            {
+              "id": "ask",
+              "text": "Steve, demo the phone today?",
+              "sound": "send",
+              "frame": 1065
+            },
+            {
+              "id": "options",
+              "text": "Approve",
+              "sound": "tick",
+              "frame": 1185
+            },
+            {
+              "id": "tap",
+              "text": "Approve",
+              "sound": "tap",
+              "frame": 1275
+            },
+            {
+              "id": "confirm",
+              "text": "Approved",
+              "sound": "resolve",
+              "frame": 1290
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -9,
+            "vy": -12,
+            "anchor": "Approved",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "end",
+          "in": 1395,
+          "out": 1725,
+          "events": [
+            {
+              "id": "logo",
+              "text": "Ymir",
+              "sound": "chord",
+              "frame": 1425
+            },
+            {
+              "id": "line",
+              "text": "A self-hosted office for AI agents.",
+              "sound": "soft",
+              "frame": 1485
+            },
+            {
+              "id": "install",
+              "text": "uv tool install git+https://github.com/esbenkc/ymir",
+              "sound": "soft",
+              "frame": 1605
+            }
+          ],
+          "transition": null
+        }
+      ]
+    },
+    {
+      "id": "c",
+      "beat": 20,
+      "score": "air",
+      "frames": 2120,
+      "shots": [
+        {
+          "id": "birth",
+          "in": 0,
+          "out": 440,
+          "events": [
+            {
+              "id": "request",
+              "text": "Test the phone every morning.",
+              "sound": "send",
+              "frame": 20
+            },
+            {
+              "id": "repeat",
+              "text": "every morning",
+              "sound": "tick",
+              "frame": 120
+            },
+            {
+              "id": "create",
+              "text": "Created Scott",
+              "sound": "ping",
+              "frame": 200
+            },
+            {
+              "id": "agent",
+              "text": "New agent",
+              "sound": "resolve",
+              "frame": 300
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -4,
+            "vy": -7,
+            "anchor": "Scott",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "channel",
+          "in": 440,
+          "out": 860,
+          "events": [
+            {
+              "id": "thread",
+              "text": "Thread",
+              "sound": "tick",
+              "frame": 480
+            },
+            {
+              "id": "promote",
+              "text": "Daily thread became #purple",
+              "sound": "ping",
+              "frame": 640
+            },
+            {
+              "id": "channel",
+              "text": "#purple",
+              "sound": "resolve",
+              "frame": 740
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -3,
+            "vy": -8,
+            "anchor": "#purple",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "tag",
+          "in": 860,
+          "out": 1280,
+          "events": [
+            {
+              "id": "open",
+              "text": "#purple",
+              "sound": "tick",
+              "frame": 900
+            },
+            {
+              "id": "tag",
+              "text": "@Odin The phone passed. Demo today?",
+              "sound": "send",
+              "frame": 980
+            },
+            {
+              "id": "reply",
+              "text": "I'll ask Steve.",
+              "sound": "ping",
+              "frame": 1140
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -5,
+            "vy": -7,
+            "anchor": "Odin",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "approve",
+          "in": 1280,
+          "out": 1740,
+          "events": [
+            {
+              "id": "ask",
+              "text": "Steve, demo the phone today?",
+              "sound": "send",
+              "frame": 1320
+            },
+            {
+              "id": "options",
+              "text": "Approve",
+              "sound": "tick",
+              "frame": 1460
+            },
+            {
+              "id": "tap",
+              "text": "Approve",
+              "sound": "tap",
+              "frame": 1600
+            },
+            {
+              "id": "confirm",
+              "text": "Approved",
+              "sound": "resolve",
+              "frame": 1620
+            }
+          ],
+          "transition": {
+            "kind": "match",
+            "frames": 48,
+            "vx": -4,
+            "vy": -8,
+            "anchor": "Approved",
+            "sound": "bridge",
+            "lead_ms": 400,
+            "tail_ms": 300
+          }
+        },
+        {
+          "id": "end",
+          "in": 1740,
+          "out": 2120,
+          "events": [
+            {
+              "id": "logo",
+              "text": "Ymir",
+              "sound": "chord",
+              "frame": 1780
+            },
+            {
+              "id": "line",
+              "text": "A self-hosted office for AI agents.",
+              "sound": "soft",
+              "frame": 1840
+            },
+            {
+              "id": "install",
+              "text": "uv tool install git+https://github.com/esbenkc/ymir",
+              "sound": "soft",
+              "frame": 1980
+            }
+          ],
+          "transition": null
+        }
+      ]
+    }
+  ]
+}
