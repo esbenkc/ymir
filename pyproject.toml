@@ -1,0 +1,62 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ymir-office"
+version = "0.1.0"
+description = "A self-hosted Slack for you and your AI agents. The org chart grows out of use."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Esben Kran" }]
+keywords = ["agents", "ai", "claude", "chat", "self-hosted", "llm", "multi-agent"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: JavaScript",
+    "Topic :: Communications :: Chat",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["aiohttp>=3.9"]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.5"]
+
+[project.scripts]
+ymir = "ymir.cli:main"
+ymir-office = "ymir.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/esbenkc/ymir"
+Repository = "https://github.com/esbenkc/ymir"
+Issues = "https://github.com/esbenkc/ymir/issues"
+Changelog = "https://github.com/esbenkc/ymir/blob/main/CHANGELOG.md"
+
+[tool.hatch.build.targets.wheel]
+# The whole package ships, including ymir/static/* and ymir/demo/**; tests stay in the sdist.
+packages = ["ymir"]
+exclude = ["ymir/tests"]
+
+[tool.hatch.build.targets.sdist]
+include = ["ymir", "scripts", "README.md", "LICENSE", "CHANGELOG.md", "pyproject.toml"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

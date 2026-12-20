@@ -1,0 +1,22 @@
+name: Privacy gate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Privacy gate (home paths, hosts, emails, keys, tokens)
+        run: sh scripts/privacy_gate.sh
+      - name: English only (non-ASCII letters, Danish words)
+        run: python scripts/danish_scan.py

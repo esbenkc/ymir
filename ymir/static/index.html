@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ymir">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="static/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="static/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="static/apple-touch-icon.png">
+  <script>
+    // Installable app: a no-op service worker (static/sw.js caches nothing).
+    if ("serviceWorker" in navigator)
+      addEventListener("load", function () { navigator.serviceWorker.register("static/sw.js", {scope: "./"}).catch(function () {}); });
+  </script>
+  <link rel="stylesheet" href="static/app.css">
+  <script>
+    // Theme before the first paint: ?theme=dark|light, then the saved one, then the system.
+    (function () {
+      var p = new URLSearchParams(location.search).get("theme");
+      if (p === "dark" || p === "light") { try { localStorage.setItem("ymir-theme", p); } catch (e) {} }
+      var t = p || localStorage.getItem("ymir-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      if (t === "dark") document.documentElement.classList.add("dark");
+      // Column widths you dragged (app.js colResize clamps them to the window).
+      try {
+        var c = JSON.parse(localStorage.getItem("ymir-cols") || "{}"), st = document.documentElement.style;
+        if (c.side > 0) st.setProperty("--side-w", c.side + "px");
+        if (c.side > 0 && c.side <= 56) document.documentElement.classList.add("rail");   // collapsed to icons
+        if (c.pane > 0) st.setProperty("--pane-w", c.pane + "px");
+      } catch (e) {}
+    })();
+  </script>
+  <title>Ymir</title>
+</head>
+<body>
+  <div id="app" class="app">
+    <aside id="side" class="side" aria-label="Channels and agents">
+      <div class="side-head">
+        <span class="brand">Ymir</span>
+      </div>
+      <form id="search" class="side-search" role="search" autocomplete="off">
+        <svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"/><path d="M20 20l-4-4"/></svg>
+        <label class="sr" for="q">Search Ymir</label>
+        <input id="q" class="cs-in" type="search" placeholder="Search" title="Find a thread: ⌘K" maxlength="200" enterkeyhint="search">
+      </form>
+      <nav class="side-nav">
+        <a class="nav-i" data-nav="general" href="#general" title="#general"><span class="nav-hash">#</span><span class="nav-t">general</span><span class="nav-b" hidden></span></a>
+        <div class="nav-h" id="nav-ch-h" hidden>Channels</div>
+        <div id="nav-channels"></div>
+        <div class="nav-h">Agents</div>
+        <div id="nav-agents"></div>
+      </nav>
+    </aside>
+    <div id="scrim" class="scrim"></div>
+    <div id="rz-side" class="rz rz-side" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0" title="Drag to change the width, all the way in for icons only. Double-click resets."></div>
+    <div id="rz-pane" class="rz rz-pane" role="separator" aria-orientation="vertical" aria-label="Thread width" tabindex="0" title="Drag to change the width. Double-click resets."></div>
+
+    <main id="main" class="main" aria-label="Stream">
+      <header class="head">
+        <button id="burger" class="cs-btn icon burger" type="button" aria-label="Channels and agents">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <span id="burger-dot" class="burger-dot" hidden></span>
+        </button>
+        <div class="head-t">
+          <h1 id="main-title">#general</h1>
+          <p id="main-sub" class="head-s"></p>
+        </div>
+
+        <details id="main-menu" class="cs-menu" hidden>
+          <summary class="cs-btn icon" title="More" aria-label="More">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+          </summary>
+          <div class="cs-menu-panel" id="main-menu-panel"></div>
+        </details>
+      </header>
+      <div id="main-desc" class="main-desc" hidden></div>
+      <div id="feed" class="feed" tabindex="-1"></div>
+      <div class="barrow">
+      <div id="focus" class="focus" role="navigation" aria-label="Threads in focus" hidden></div>
+      </div>
+      <div id="main-compose" class="compose-w"></div>
+    </main>
+
+    <section id="pane" class="pane" aria-label="Thread" hidden>
+      <header class="head pane-head">
+        <button id="pane-back" class="cs-btn ghost pane-back" type="button" aria-label="Back">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <nav id="crumbs" class="crumbs" aria-label="Path"></nav>
+        <details id="pane-menu" class="cs-menu" hidden>
+          <summary class="cs-btn icon" title="More" aria-label="More">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+          </summary>
+          <div class="cs-menu-panel" id="pane-menu-panel"></div>
+        </details>
+        <button id="pane-close" class="cs-btn icon pane-close" type="button" title="Close the thread" aria-label="Close the thread">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+      <div id="pane-shelf" class="shelf" role="navigation" aria-label="Files and links in the thread" hidden></div>
+      <div id="pane-feed" class="feed" tabindex="-1"></div>
+      <div id="pane-compose" class="compose-w"></div>
+    </section>
+  </div>
+
+  <div id="unpaired" class="gate" hidden>
+    <div class="gate-p">
+      <h2>Log in first</h2>
+      <p>This office needs a login link. Run <code>ymir serve</code> and open the link it prints, on this device.</p>
+    </div>
+  </div>
+
+  <div id="lightbox" class="lightbox" hidden role="dialog" aria-label="Image">
+    <img id="lightbox-img" alt="">
+    <a id="lightbox-open" class="cs-btn sm lightbox-open" target="_blank" rel="noopener noreferrer">Open original</a>
+  </div>
+
+  <div id="cmdk" class="modal cmdk" hidden>
+    <div class="cmdk-p" role="dialog" aria-modal="true" aria-label="Find a thread">
+      <div class="cmdk-h">
+        <svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z"/><path d="M20 20l-4-4"/></svg>
+        <input id="cmdk-q" type="text" placeholder="Find a thread…" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Find a thread" aria-controls="cmdk-list">
+        <kbd>esc</kbd>
+      </div>
+      <div id="cmdk-list" class="cmdk-l" role="listbox" aria-label="Threads"></div>
+      <div class="cmdk-f"><span><kbd>↑</kbd><kbd>↓</kbd> select</span><span><kbd>↵</kbd> open</span><span><kbd>⌘↵</kbd> search all messages</span></div>
+    </div>
+  </div>
+
+  <div id="profile" class="modal profile" hidden>
+    <div id="profile-p" class="modal-p pf" role="dialog" aria-modal="true" aria-label="Profile"></div>
+  </div>
+
+  <div id="confirm" class="modal" hidden>
+    <div class="modal-p" role="dialog" aria-modal="true" aria-labelledby="confirm-t">
+      <h2 id="confirm-t"></h2>
+      <div id="confirm-b" class="modal-b"></div>
+      <div class="modal-f">
+        <button id="confirm-no" class="cs-btn outline" type="button">Cancel</button>
+        <button id="confirm-alt" class="cs-btn outline" type="button" hidden></button>
+        <button id="confirm-ok" class="cs-btn primary" type="button">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden role="status" aria-live="polite">
+    <span id="toast-t" class="toast-t"></span>
+    <button id="toast-undo" class="cs-btn sm" type="button" hidden>Undo</button>
+    <div id="toast-bar" class="toast-bar"></div>
+  </div>
+
+  <script src="static/lib.js"></script>
+  <script src="static/app.js"></script>
+</body>
+</html>

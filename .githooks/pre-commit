@@ -1,0 +1,13 @@
+#!/bin/sh
+# Pre-commit gates on the staged content. Enable with: git config core.hooksPath .githooks
+set -e
+root=$(git rev-parse --show-toplevel)
+python3 "$root/scripts/privacy_gate.py" --staged
+python3 "$root/scripts/danish_scan.py" --staged
+# Optional extra check kept outside the repo (a maintainer's local word list). Point to it with
+#   git config hooks.denycheck /path/to/deny_check.py
+# Skipped when unset or missing (CI, contributors).
+deny=$(git config --get hooks.denycheck || true)
+if [ -n "$deny" ] && [ -f "$deny" ]; then
+  python3 "$deny" --staged
+fi

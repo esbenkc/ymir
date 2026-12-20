@@ -1,0 +1,144 @@
+"""`ymir demo --seed` end to end: the scripted story grows an office through the real server, worker, parser and
+store (mock driver, no network). It checks what a visitor should see: the agents and channels the story creates, the
+member's drop-in, the decision button, the key box writing only inside the demo home, and a reaction note that changes
+the next answer."""
+import json
+import os
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from ymir import demo
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class StoryFile(unittest.TestCase):
+    def test_every_step_is_known_and_every_turn_names_an_agent(self):
+        story = demo.load_story()
+        kinds = ("post", "run", "click", "react", "secret", "widget_send", "compact", "pause")
+        ids = set()
+        for scene in story["scenes"]:
+            for st in scene["steps"]:
+                self.assertEqual(sum(k in st for k in kinds), 1, st)
+                if "id" in st:
+                    ids.add(st["id"])
+                where = st.get("in")
+                if isinstance(where, dict) and "thread" in where:
+                    self.assertIn(where["thread"], ids, f"thread {where['thread']} is used before it is posted")
+        self.assertEqual([s["n"] for s in story["scenes"]], list(range(1, 8)))
+        for t in story["turns"]:
+            self.assertTrue(t["match"].get("agent"), t)
+            self.assertIn(t["match"].get("kind", "reply"), ("reply", "scheduled", "watch", "action"))
+            self.assertIsInstance(t["reply"], dict)
+            json.dumps(t["reply"])
+
+
+class Responder(unittest.TestCase):
+    def setUp(self):
+        self.s = demo.Script({"turns": [
+            {"match": {"agent": "pip", "kind": "watch"}, "prompt": "312 riders", "reply": {"reply": "fix", "useful": True}},
+            {"match": {"agent": "odin", "kind": "reply", "contains": "budget"}, "reply": {"reply": "ok"}},
+        ], "focus_names": {"launch": "Lisbon launch"}})
+
+    def test_unscripted_watch_is_silent_and_a_turn_answers_once(self):
+        watch = "YOUR TASK: a look at #launch-lisbon\n"
+        self.assertEqual(json.loads(self.s(watch, "ymir.pip"))["useful"], False)
+        got = self.s(watch + "Juno: 312 riders wait", "ymir.pip")
+        self.assertEqual(json.loads(got["reply"])["reply"], "fix")
+        self.assertEqual(json.loads(self.s(watch + "312 riders", "ymir.pip"))["useful"], False)
+
+    def test_helper_calls_fall_through_and_focus_names_come_from_the_story(self):
+        self.assertIsNone(self.s("anything", "ymir.odin.repair"))
+        names = json.loads(self.s('Answer with one JSON object only\n\n[{"id": 7, "first": "We launch soon", "later": []}]',
+                                  "ymir.focus"))
+        self.assertEqual(names, {"7": "Lisbon launch"})
+
+
+@unittest.skipIf(os.environ.get("YMIR_SKIP_SLOW"), "YMIR_SKIP_SLOW is set")
+class SeededOffice(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.home = Path(cls.tmp.name) / "office"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("YMIR_")}
+        env["PYTHONPATH"] = str(ROOT)
+        cls.proc = subprocess.Popen([sys.executable, "-m", "ymir", "demo", "--seed", "--no-open", "--home", str(cls.home),
+                                     "--port", str(free_port())], cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True)
+        cls.out = []
+        end = time.time() + 240
+        while time.time() < end:
+            line = cls.proc.stdout.readline()
+            if not line:
+                break
+            cls.out.append(line)
+            if line.startswith("Seeded") or "demo player stopped" in line:
+                break
+        cls.proc.terminate()
+        cls.proc.wait(10)
+        cls.proc.stdout.close()
+        cls.db = sqlite3.connect(cls.home / "ymir.db")
+        cls.db.row_factory = sqlite3.Row
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+        cls.tmp.cleanup()
+
+    def text_of(self, author):
+        return [r["text"] for r in self.db.execute("SELECT text FROM messages WHERE author=? ORDER BY id", (author,))]
+
+    def test_the_story_played_to_the_end(self):
+        self.assertTrue(any(line.startswith("Seeded") for line in self.out), "".join(self.out[-30:]))
+
+    def test_the_office_grew_from_one_ceo_to_nine_agents_and_eight_channels(self):
+        agents = {r["handle"] for r in self.db.execute("SELECT handle FROM agents WHERE status='active'")}
+        self.assertEqual(agents, {"odin", "pip", "wren", "quill", "juno", "ledger", "atlas", "sol", "echo"})
+        chans = {r["name"] for r in self.db.execute("SELECT name FROM channels WHERE status='active'")}
+        self.assertEqual(chans, {"signups", "mechanics", "newsletter", "launch-lisbon", "payouts", "search", "support",
+                                 "reviews"})
+        members = {r["agent"] for r in self.db.execute(
+            "SELECT cm.agent FROM channel_members cm JOIN channels ch ON ch.msg_id=cm.msg_id WHERE ch.name='launch-lisbon'")}
+        self.assertTrue({"pip", "wren"} <= members, members)
+
+    def test_more_of_the_same_went_to_the_existing_owner(self):
+        self.assertTrue(any("BERLIN10 is now its own line" in t for t in self.text_of("pip")))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM agents WHERE title='signups'").fetchone()[0], 1)
+
+    def test_a_member_dropped_in_with_a_correction(self):
+        row = self.db.execute("SELECT m.meta, ch.name FROM messages m JOIN channels ch ON ch.msg_id=m.root_id "
+                              "WHERE m.author='pip' AND m.text LIKE 'Small correction%'").fetchone()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["name"], "launch-lisbon")
+        self.assertTrue(json.loads(row["meta"]).get("watch"))
+
+    def test_the_decision_came_back_as_buttons_and_the_tap_was_carried_on(self):
+        chosen = [json.loads(r["meta"]).get("chosen") for r in self.db.execute(
+            "SELECT meta FROM messages WHERE author='odin' AND actions!='[]'")]
+        self.assertIn("EUR 1,500", [c and c.get("label") for c in chosen])
+        self.assertTrue(any("Updated: promo EUR 1,500" in t for t in self.text_of("juno")))
+
+    def test_the_key_box_wrote_only_inside_the_demo_home(self):
+        key = self.home / "config" / "spokewise" / "stripe.env"
+        self.assertEqual(key.read_text().strip(), "STRIPE_KEY=sk_test_demo_not_a_real_key_000")
+        self.assertFalse(any("sk_test_demo" in (r[0] or "") for r in self.db.execute("SELECT text FROM messages")))
+        self.assertTrue(any("The key works" in t for t in self.text_of("pip")))
+
+    def test_a_reaction_note_changed_the_next_answer(self):
+        self.assertTrue(any(t.startswith("Shorter, as you asked") for t in self.text_of("quill")))
+
+
+if __name__ == "__main__":
+    unittest.main()

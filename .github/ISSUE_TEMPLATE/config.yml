@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/esbenkc/ymir/security/advisories/new
+    about: Report a vulnerability in private. Please do not open a public issue.
+  - name: Documentation
+    url: https://github.com/esbenkc/ymir/tree/main/docs
+    about: Read the docs before you open an issue.

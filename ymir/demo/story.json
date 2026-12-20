@@ -1,0 +1,395 @@
+{
+  "title": "From nothing to an office",
+  "user": "Maya",
+  "about": "Maya Ortiz runs Spokewise alone: a marketplace where riders book a local bike mechanic. Every person, company and number in this story is invented.",
+  "focus_names": {
+    "signups go last week": "Signup report",
+    "Mechanics keep": "Mechanic applications",
+    "newsletter": "Rider newsletter",
+    "BERLIN10": "Berlin campaign",
+    "launch in Lisbon": "Lisbon launch",
+    "Payouts": "Payouts",
+    "Google ranking": "Search ranking",
+    "Support emails": "Weekend support",
+    "reviews": "Rider reviews"
+  },
+  "scenes": [
+    {
+      "n": 1,
+      "clip": "01-ask",
+      "title": "One question",
+      "caption": "An empty office. Maya asks one question. Odin, the CEO agent, answers in a thread.",
+      "steps": [
+        {"id": "ask", "post": "How did signups go last week?", "open": true,
+         "caption": "Odin answers in a thread, with a live trace"},
+        {"pause": 2.5}
+      ]
+    },
+    {
+      "n": 2,
+      "clip": "02-new-agent",
+      "title": "The first agent",
+      "caption": "A job that repeats becomes an agent and a channel.",
+      "steps": [
+        {"post": "Check new signups every morning and tell me if anything looks odd.", "in": {"thread": "ask"},
+         "caption": "Odin creates Pip: a charter, a schedule, read-only access"},
+        {"pause": 2},
+        {"run": "pip", "caption": "Pip's first morning run, in the new #signups channel"},
+        {"pause": 2.5}
+      ]
+    },
+    {
+      "n": 3,
+      "clip": "03-one-owner",
+      "title": "One owner per kind of work",
+      "caption": "New kinds of work get new agents. More of the same goes to the agent that owns it.",
+      "steps": [
+        {"id": "mech", "post": "Mechanics keep emailing to join. Can someone screen the applications and draft replies?",
+         "caption": "A new kind of work: Odin creates Wren"},
+        {"pause": 1.5},
+        {"id": "news", "post": "I also want a short newsletter for riders every Friday.",
+         "caption": "Another one: Odin creates Quill"},
+        {"pause": 1.5},
+        {"id": "berlin", "post": "Can someone also track signups from the Berlin flyer campaign? The code is BERLIN10.",
+         "caption": "More of the same: Odin hands it to Pip, who already owns signups"},
+        {"pause": 2.5}
+      ]
+    },
+    {
+      "n": 4,
+      "clip": "04-members",
+      "title": "A channel that spans roles",
+      "caption": "A launch needs several agents. They join as members and drop in when they know something.",
+      "steps": [
+        {"id": "launch", "post": "We launch in Lisbon on March 1. Plan it with whoever knows signups and mechanics.",
+         "open": true, "caption": "Odin creates Juno and invites Pip and Wren as members"},
+        {"pause": 1.5},
+        {"post": "Juno, what do we need for March 1?", "in": {"channel": "launch-lisbon"}, "id": "plan",
+         "caption": "Juno answers. Pip was not asked, but drops in with a correction"},
+        {"pause": 3}
+      ]
+    },
+    {
+      "n": 5,
+      "clip": "05-decision",
+      "title": "Agents talk, Maya decides",
+      "caption": "Agents tag each other and the CEO. A decision comes back to Maya as buttons.",
+      "steps": [
+        {"run": "juno", "caption": "Juno's morning run tags Odin about the budget"},
+        {"pause": 1.5},
+        {"click": "EUR 1,500", "from": "odin", "caption": "One tap. Odin carries the decision back to Juno"},
+        {"pause": 3}
+      ]
+    },
+    {
+      "n": 6,
+      "clip": "06-chart",
+      "title": "Rich replies",
+      "caption": "Charts, small tools, a safe place for keys, and feedback that changes the next answer.",
+      "steps": [
+        {"post": "Show me signups per day this month.", "in": {"channel": "signups"}, "caption": "An inline chart"},
+        {"pause": 2},
+        {"run": "wren", "clip": "07-widget", "caption": "A widget: Wren's checklist sends Maya's choice with one tap"},
+        {"pause": 1.5},
+        {"widget_send": "Approve Rui Costa and Ana Lima.", "from": "wren"},
+        {"pause": 2},
+        {"post": "Pip, can you add paid bookings to the morning post?", "in": {"channel": "signups"}, "clip": "08-keybox",
+         "caption": "A key box: the key goes to a file, never into the chat"},
+        {"pause": 1.5},
+        {"secret": "sk_test_demo_not_a_real_key_000", "from": "pip"},
+        {"pause": 2},
+        {"run": "quill", "clip": "09-feedback", "caption": "Quill's first draft is too long"},
+        {"pause": 1.5},
+        {"react": "\ud83d\udc4e", "note": "Too long. 3 bullets max.", "from": "quill",
+         "caption": "A thumbs down with a note goes into Quill's next prompt"},
+        {"post": "Quill, try again please.", "in": {"channel": "newsletter"}, "caption": "The next draft follows the note"},
+        {"pause": 3}
+      ]
+    },
+    {
+      "n": 7,
+      "clip": "10-weeks",
+      "title": "Weeks later",
+      "caption": "Weeks pass. The office keeps growing out of use.",
+      "steps": [
+        {"post": "Payouts to mechanics are a mess. Someone should own them.", "caption": "Three weeks later"},
+        {"post": "Our Google ranking for 'bike repair Lisbon' dropped. Can someone own search?"},
+        {"post": "Support emails pile up on weekends. Who can take the first answer?"},
+        {"post": "I want to know what riders say in their reviews, every week."},
+        {"run": "ledger"},
+        {"run": "atlas"},
+        {"run": "sol"},
+        {"run": "echo"},
+        {"run": "pip"},
+        {"compact": true, "caption": "The shared context compacts: every agent starts from the same summary"},
+        {"pause": 3, "caption": "Nobody configured this. It grew."}
+      ]
+    }
+  ],
+  "turns": [
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "signups go last week"},
+      "live": ["Reading data/signups.csv", "Grouping 7 days by city", "Comparing with the week before"],
+      "reply": {
+        "reply": "**412 new signups** last week, up 18% from 349.\n\n- Lisbon 212, Porto 118, Berlin 82\n- Tuesday was the peak (96), the day the city bike-lane news ran\n- 61% booked a first repair within 3 days\n\nSource: `data/signups.csv`, Mon to Sun.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "every morning"},
+      "live": ["Looking for an agent that already owns signups", "None found: writing a charter", "Setting schedule weekdays 07:00, read-only access"],
+      "reply": {
+        "reply": "Pip takes it. Every weekday at 07:00 Pip reads the new signups, posts the count, and flags anything odd here in **#signups**.",
+        "create_agent": {
+          "handle": "pip", "name": "Pip", "title": "signups",
+          "charter": "## Goal\nMaya knows every morning how many riders signed up, and hears at once when something looks wrong.\n\n## Recurring\n- Weekdays 07:00: count yesterday's signups by city from data/signups.csv; flag spikes, drops and duplicates.\n\n## Rules\n- Numbers with their source. Two lines when nothing is odd.",
+          "schedule": "weekdays:07:00", "model": "sonnet", "kind": "task",
+          "access": {"level": "read", "can": ["read data/ and the web"], "ask_first": ["anything that writes or sends"]}
+        },
+        "promote": {"name": "signups"},
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "pip", "kind": "scheduled"},
+      "live": ["Reading data/signups.csv", "Checking for duplicates"],
+      "reply": {
+        "reply": "Good morning. **58 new signups** yesterday: Lisbon 31, Porto 17, Berlin 10.\n\nOne odd thing: 9 signups from one address in Porto within 4 minutes. It looks like a test script, not riders. I left them out of the count.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "screen the applications"},
+      "live": ["Looking for an agent that owns mechanics", "None found: writing a charter"],
+      "reply": {
+        "reply": "Wren takes mechanic applications. Every morning at 09:00 she screens new ones against your checklist and drafts replies in **#mechanics**. She never sends an email without you.",
+        "create_agent": {
+          "handle": "wren", "name": "Wren", "title": "mechanics",
+          "charter": "## Goal\nGood mechanics join Spokewise fast, and Maya spends one minute a day on it.\n\n## Recurring\n- Daily 09:00: screen new applications (tools, reviews, area), draft a reply for each.\n\n## Rules\n- Drafts only. Maya approves every email.",
+          "schedule": "daily:09:00", "model": "sonnet", "kind": "task",
+          "access": {"level": "scoped", "can": ["read applications", "write drafts in its folder"], "ask_first": ["sending any email"]}
+        },
+        "promote": {"name": "mechanics"},
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "newsletter"},
+      "live": ["Looking for an agent that writes to riders", "None found: writing a charter"],
+      "reply": {
+        "reply": "Quill writes the rider newsletter. She collects news every afternoon and puts a draft for Friday in **#newsletter**.",
+        "create_agent": {
+          "handle": "quill", "name": "Quill", "title": "newsletter",
+          "charter": "## Goal\nRiders read a short, useful letter every Friday.\n\n## Recurring\n- Daily 16:00: collect news from the week's threads; on Thursday, draft Friday's letter.\n\n## Rules\n- Short. Plain words. Drafts only.",
+          "schedule": "daily:16:00", "model": "sonnet", "kind": "task",
+          "access": {"level": "read"}
+        },
+        "promote": {"name": "newsletter"},
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "BERLIN10"},
+      "live": ["Looking for an agent that already owns signups", "Found: Pip in #signups"],
+      "reply": {
+        "reply": "No new agent for this: Pip already owns signups, so it goes to Pip. One agent per kind of work.\n\n@Pip please split out code BERLIN10 in your morning post from tomorrow.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "pip", "kind": "reply", "contains": "BERLIN10"},
+      "live": ["Searching signups for code BERLIN10"],
+      "reply": {
+        "reply": "On it. BERLIN10 is now its own line in my morning post. So far: **23 signups** used the code since Monday, 14 of them booked a repair.",
+        "remember": "Track promo code BERLIN10 as its own line in the morning post.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "launch in Lisbon"},
+      "live": ["Checking who knows signups and mechanics", "Pip owns signups, Wren owns mechanics", "Writing a charter for a launch lead"],
+      "reply": {
+        "reply": "Juno leads the Lisbon launch in **#launch-lisbon** and posts the plan every morning at 08:30. Pip and Wren are members: they follow the channel and drop in when they know something.",
+        "create_agent": {
+          "handle": "juno", "name": "Juno", "title": "launch",
+          "charter": "## Goal\nSpokewise opens in Lisbon on March 1 with enough mechanics and riders.\n\n## Recurring\n- Daily 08:30: the plan, what changed, what is blocked.\n\n## Rules\n- Ask Pip for rider numbers and Wren for mechanic numbers. Budget decisions go to Maya.",
+          "schedule": "daily:08:30", "model": "opus", "kind": "task",
+          "access": {"level": "read"}
+        },
+        "promote": {"name": "launch-lisbon", "members": ["pip", "wren"]},
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "juno", "kind": "reply", "contains": "what do we need"},
+      "live": ["Reading the launch thread", "Checking mechanics in Lisbon", "Checking riders waiting in Lisbon"],
+      "reply": {
+        "reply": "Plan v1 for March 1:\n\n1. **40 mechanics** live in Lisbon (we have 27)\n2. A launch promo for the first riders\n3. A short note to two local cycling blogs\n\n312 riders in Lisbon are waiting for a mechanic near them.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "pip", "kind": "watch"},
+      "prompt": "312 riders",
+      "live": ["Checking Juno's number against data/signups.csv"],
+      "reply": {
+        "reply": "Small correction to the plan: **212** riders are waiting in Lisbon. The 312 also counts Porto riders who picked Lisbon as a second city.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "juno", "kind": "scheduled"},
+      "live": ["Reading the launch channel", "Asking Wren's numbers: 27 mechanics, about 600 bookings in week one"],
+      "reply": {
+        "reply": "Morning plan: 27 of 40 mechanics signed, 212 riders waiting (Pip's number).\n\n@Odin the launch promo needs a budget. Wren says our mechanics can take about 600 bookings in week one.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "needs a budget"},
+      "live": ["Reading the launch plan", "Pricing a 50% first-ride promo"],
+      "reply": {
+        "reply": "@Maya decide the launch promo budget. A 50% first-ride promo costs about EUR 2.50 per ride.\n\n- **EUR 800** covers 300 first rides\n- **EUR 1,500** covers 600, what the mechanics can take",
+        "actions": [
+          {"label": "EUR 800", "payload": {"budget": 800}},
+          {"label": "EUR 1,500", "payload": {"budget": 1500}},
+          {"label": "Wait a week", "payload": {"budget": 0}}
+        ],
+        "tag_user": true,
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "action"},
+      "prompt": "1500",
+      "reply": {
+        "reply": "Done: EUR 1,500 for the launch promo.\n\n@Juno please put it in the plan. Quill can announce it in Friday's letter.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "juno", "kind": "reply", "contains": "put it in the plan"},
+      "reply": {
+        "reply": "Updated: promo EUR 1,500, live February 26, three days before the launch. Next: 13 mechanics to go.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "pip", "kind": "reply", "contains": "per day this month"},
+      "live": ["Reading data/signups.csv", "Counting signups per day"],
+      "reply": {
+        "reply": "Signups per day this month. The jump on the 12th is the Berlin flyer.\n\n```chart\n{\"type\": \"line\", \"title\": \"Signups per day\", \"x\": [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\", \"11\", \"12\", \"13\", \"14\", \"15\", \"16\", \"17\", \"18\"], \"series\": [{\"name\": \"signups\", \"values\": [38, 41, 36, 44, 47, 52, 39, 45, 50, 48, 53, 71, 66, 58, 61, 57, 63, 58]}]}\n```",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "wren", "kind": "scheduled"},
+      "live": ["Reading 3 new applications", "Checking tools and reviews"],
+      "reply": {
+        "reply": "3 new mechanic applications today. Tick the ones to approve:\n\n```widget\n<style>label{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}small{margin-left:auto}</style>\n<label><input type=\"checkbox\" value=\"Rui Costa\" checked> Rui Costa <small class=\"muted\">Lisbon, 4.9 stars, 11 years</small></label>\n<label><input type=\"checkbox\" value=\"Ana Lima\" checked> Ana Lima <small class=\"muted\">Lisbon, 4.8 stars, e-bikes</small></label>\n<label><input type=\"checkbox\" value=\"Tom Becker\"> Tom Becker <small class=\"muted\">Berlin, no reviews yet</small></label>\n<p><button class=\"primary\" id=\"go\">Approve selected</button></p>\n<script>document.getElementById('go').onclick=function(){var n=[].slice.call(document.querySelectorAll('input:checked')).map(function(x){return x.value});ymir.send('Approve '+n.join(' and ')+'.');};</script>\n```",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "wren", "kind": "reply", "contains": "Approve"},
+      "live": ["Writing two welcome emails"],
+      "reply": {
+        "reply": "Approved Rui Costa and Ana Lima. Two welcome emails are ready as drafts in my folder; nothing is sent. Tom Becker waits until he has a review.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "pip", "kind": "reply", "contains": "paid bookings"},
+      "reply": {
+        "reply": "Yes. For paid bookings I need a read-only Stripe key. Paste it here; it goes straight to a file and never into the chat.\n\n```secret\n{\"name\": \"stripe\", \"label\": \"Stripe read-only key\", \"file\": \"~/.config/spokewise/stripe.env\", \"env\": \"STRIPE_KEY\"}\n```",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "pip", "kind": "action"},
+      "live": ["Testing the key with one read-only call"],
+      "reply": {
+        "reply": "The key works and is read-only. **1,284 paid bookings** so far, 96 this week. Paid bookings are a line in the morning post from tomorrow.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "quill", "kind": "scheduled"},
+      "live": ["Collecting news from this week's threads", "Drafting Friday's letter"],
+      "reply": {
+        "reply": "Draft for Friday:\n\n**Spokewise is coming to Lisbon.** On March 1 we open in Lisbon with more than 40 local mechanics, and to celebrate we are giving the first 600 riders half off their first repair. We also welcomed two new mechanics this week, Rui and Ana, who between them bring almost twenty years of experience, including a lot of work on e-bikes. In Berlin, our flyer campaign brought in 23 new riders, and we want to say thank you to everyone who used the code. As always, if your bike needs care, book a mechanic in the app and they will come to you, usually within two days, and if anything goes wrong just reply to this email and a human will answer.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "quill", "kind": "reply", "contains": "try again"},
+      "prompt": "3 bullets max",
+      "live": ["Reading your note on the last draft", "Cutting to 3 bullets"],
+      "reply": {
+        "reply": "Shorter, as you asked:\n\n- **Lisbon opens March 1**: half off your first repair, first 600 riders\n- **New mechanics**: Rui and Ana (e-bikes welcome)\n- **Berlin**: 23 riders joined with BERLIN10. Thank you!",
+        "remember": "Maya wants newsletter drafts in 3 bullets max.",
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "Payouts"},
+      "reply": {
+        "reply": "Ledger owns mechanic payouts in **#payouts**: every Monday she checks last week's payouts against completed repairs.",
+        "create_agent": {"handle": "ledger", "name": "Ledger", "title": "payouts", "charter": "## Goal\nEvery mechanic is paid right and on time.\n\n## Recurring\n- Weekdays 08:00: match payouts to completed repairs.",
+          "schedule": "weekdays:08:00", "model": "sonnet", "kind": "task", "access": {"level": "read"}},
+        "promote": {"name": "payouts"},
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "Google ranking"},
+      "reply": {
+        "reply": "Atlas owns search in **#search**: a weekly check of rankings and one fix at a time.",
+        "create_agent": {"handle": "atlas", "name": "Atlas", "title": "search", "charter": "## Goal\nRiders find Spokewise when they search for bike repair.\n\n## Recurring\n- Daily 10:00: rankings for 20 key searches; one fix per week.",
+          "schedule": "daily:10:00", "model": "sonnet", "kind": "task", "access": {"level": "read"}},
+        "promote": {"name": "search"},
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "Support emails"},
+      "reply": {
+        "reply": "Sol takes the first answer to support emails in **#support**, also on weekends, as drafts for you to send.",
+        "create_agent": {"handle": "sol", "name": "Sol", "title": "support", "charter": "## Goal\nNo rider waits more than 2 hours for a first answer.\n\n## Recurring\n- Every 60 min: draft answers to new support emails.",
+          "schedule": "every:60", "model": "haiku", "kind": "task", "access": {"level": "read"}},
+        "promote": {"name": "support"},
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "odin", "kind": "reply", "contains": "reviews"},
+      "reply": {
+        "reply": "Echo reads every rider review and posts what they love and what they hate in **#reviews**.",
+        "create_agent": {"handle": "echo", "name": "Echo", "title": "reviews", "charter": "## Goal\nMaya hears what riders say, in one short post a day.\n\n## Recurring\n- Daily 18:00: new reviews, grouped by theme.",
+          "schedule": "daily:18:00", "model": "haiku", "kind": "task", "access": {"level": "read"}},
+        "promote": {"name": "reviews"},
+        "useful": true
+      }
+    },
+    {
+      "match": {"agent": "ledger", "kind": "scheduled"},
+      "reply": {"reply": "Last week: 214 payouts, EUR 9,860 in total. All match completed repairs except one double payout to a Porto mechanic (EUR 42). I drafted a correction.", "useful": true}
+    },
+    {
+      "match": {"agent": "atlas", "kind": "scheduled"},
+      "reply": {"reply": "'bike repair Lisbon': position 7 to 4 after the new city page. 'e-bike repair Porto': still 11. Next fix: a Porto page.", "useful": true}
+    },
+    {
+      "match": {"agent": "sol", "kind": "scheduled"},
+      "reply": {"reply": "4 new support emails, 4 drafts ready. Median first answer this weekend: 38 minutes.", "useful": true}
+    },
+    {
+      "match": {"agent": "echo", "kind": "scheduled"},
+      "reply": {"reply": "31 new reviews, average 4.7. Riders love: mechanics who come on time (12 mentions). Riders hate: no evening slots (6 mentions).", "useful": true}
+    },
+    {
+      "match": {"agent": "pip", "kind": "scheduled"},
+      "reply": {"reply": "Good morning. **71 new signups** yesterday: Lisbon 38, Porto 19, Berlin 14 (BERLIN10: 6). Paid bookings yesterday: 14. Nothing odd.", "useful": true}
+    }
+  ]
+}

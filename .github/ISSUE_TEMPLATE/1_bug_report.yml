@@ -1,0 +1,53 @@
+name: Bug report
+description: Something does not work as the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please remove private data (names, paths, messages) from logs before you paste them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If you can, reproduce it with `ymir demo` (the mock driver), so we can run it too.
+      placeholder: |
+        1. ymir demo --fast
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Ymir version
+      description: Output of `ymir --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: driver
+    attributes:
+      label: Driver
+      options:
+        - claude
+        - mock
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS, Python version and browser
+      placeholder: macOS 15, Python 3.12, Safari 19
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      render: text
