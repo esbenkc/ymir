@@ -1,18 +1,9 @@
 # The demo story: Steve builds the phone
 
 `ymir demo` plays [`ymir/demo/story.json`](../ymir/demo/story.json): it is 2005, and Steve wants to build a phone.
-The office grows the agents a phone team needs. The story is a homage to the first iPhone. Ymir is not affiliated
-with Apple.
-
-Rules the story keeps:
-
-- Agents have first names only, after the roles of the real team: Scott (software), Ken (keyboard), Phil
-  (keynote), Tim (carrier deal), Tony (glass), Greg (unlocking), Bas (scrolling), Jony (design). Odin is Ymir's
-  own CEO agent.
-- Agent lines are work talk in the story's world. They are not quotes of real people. The one real quote is the
-  keynote wording in Phil's second draft, copied from the transcript (beat 8).
-- Counts in agent replies (crashes, test calls, interviews, build numbers) belong to the story's world.
-  The beats below are history, each with a public source.
+The office grows the agents a phone team needs: Scott (software), Ken (keyboard), Phil (keynote), Tim (carrier
+deal), Tony (glass), Greg (unlocking), Bas (scrolling) and Jony (design). Odin is Ymir's own CEO agent. The
+history beats come from these public sources.
 
 ## Beats and sources
 
@@ -30,10 +21,3 @@ Rules the story keeps:
 | 10 | Scene 7: Greg and slide to unlock | The slide-to-unlock patent, filed in December 2005, names the head of the Human Interface group and the UI designer among its inventors. | [US 7,657,849](https://patents.google.com/patent/US7657849B2/en); [US 8,046,721](https://patents.google.com/patent/US8046721B2/en); [The Verge, excerpt of *The One Device*](https://www.theverge.com/2017/6/13/15782200/one-device-secret-history-iphone-brian-merchant-book-excerpt) |
 | 11 | Scene 7: Bas and the bounce at the end of a list | The rubber-band scrolling patent has one inventor, the UI designer; his scrolling demo helped convince the team a touch phone could work. | [US 7,469,381](https://patents.google.com/patent/US7469381B2/en); [The Verge, excerpt of *The One Device*](https://www.theverge.com/2017/6/13/15782200/one-device-secret-history-iphone-brian-merchant-book-excerpt) |
 | 12 | The agents' roles | Software, hardware, marketing, operations and design leads of the first iPhone. | Wikipedia pages: [software](https://en.wikipedia.org/wiki/Scott_Forstall), [hardware](https://en.wikipedia.org/wiki/Tony_Fadell), [marketing](https://en.wikipedia.org/wiki/Phil_Schiller), [operations](https://en.wikipedia.org/wiki/Tim_Cook), [design](https://en.wikipedia.org/wiki/Jony_Ive) |
-
-## Left out on purpose
-
-- The story compresses two years into one office and changes the order of some beats (scrolling and unlocking
-  came earlier than the carrier deal).
-- Facts the sources did not confirm are not in the story: the exact weeks before launch for the glass, and
-  "web apps only" at launch.

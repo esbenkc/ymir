@@ -1,7 +1,7 @@
 {
   "title": "Steve builds the phone",
   "user": "Steve",
-  "about": "Steve, 2005: a small team is told to build a phone. A homage to the first iPhone, with first names only. The history beats and their sources are in docs/demo-story.md. Not affiliated with Apple.",
+  "about": "Steve, 2005: a small team is told to build a phone. The history beats and their sources are in docs/demo-story.md.",
   "focus_names": {
     "hate about their phones": "Phone complaints",
     "every morning": "Nightly build",

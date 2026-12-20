@@ -57,8 +57,9 @@ quiet (no queued or running job).
 | `{"compact": true}` | Compact the shared context now. |
 | `{"pause": seconds}` | Wait (scaled by `--fast`). |
 
-`caption` on a step is the lower-third text the recorder burns into the video. `"clip": "name"` on a scene or a
-step marks where `scripts/record_demo.py` starts a short clip (`assets/clips/<name>.gif` and `.mp4`).
+`caption` on a scene is the line `ymir demo` prints when the scene starts; on a step it says what the step shows.
+The videos carry no captions. `"clip": "name"` on a scene or a step marks where `scripts/record_demo.py` starts a
+short clip (`assets/clips/<name>.gif` and `.mp4`).
 
 ## Turns
 
@@ -83,5 +84,5 @@ Each turn answers once; the first unused match wins. An unscripted scheduled run
 
 ## Write your own story
 
-Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`. The built-in story is a
-homage to the first iPhone; its history beats and sources are in [demo-story.md](demo-story.md).
+Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`. The history beats of the
+built-in story and their sources are in [demo-story.md](demo-story.md).

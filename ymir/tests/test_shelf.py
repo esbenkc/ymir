@@ -8,7 +8,7 @@ from unittest import mock
 
 from ymir import shelf, store
 
-DOC = "https://docs.example.com/d/porto-pilot"
+DOC = "https://docs.example.com/d/austin-pilot"
 
 
 class ShelfCase(unittest.TestCase):
@@ -36,15 +36,15 @@ class ShelfCase(unittest.TestCase):
         v = shelf.view(self.c, b)
         self.assertEqual(v["root"], a)
         self.assertEqual([(i["key"], i["n"], i["name"]) for i in v["items"]],
-                         [("url:docs.example.com/d/porto-pilot", 3, "the pilot brief")])
+                         [("url:docs.example.com/d/austin-pilot", 3, "the pilot brief")])
 
     def test_kinds_and_names(self):
         a = self.post("[payout sheet](https://example.com/batch/payouts.pdf) https://example.org/ [jump](#t31) mailto:help@example.com",
                       atts=[{"type": "image", "url": "media/7a1c09e2b4d3f586.png", "name": "bookings.png"},
-                            {"type": "file", "url": "media/8b2d1af3c5e40697.csv", "name": "riders.csv"}])
+                            {"type": "file", "url": "media/8b2d1af3c5e40697.csv", "name": "testers.csv"}])
         got = {i["key"]: (i["kind"], i["name"]) for i in shelf.view(self.c, a)["items"]}
         self.assertEqual(got, {"media:7a1c09e2b4d3f586.png": ("image", "bookings.png"),
-                               "media:8b2d1af3c5e40697.csv": ("file", "riders.csv"),
+                               "media:8b2d1af3c5e40697.csv": ("file", "testers.csv"),
                                "url:example.com/batch/payouts.pdf": ("file", "payout sheet"),
                                "url:example.org": ("link", "example.org")})
 
@@ -76,25 +76,25 @@ class ShelfCase(unittest.TestCase):
         self.post("screens", parent=a, author="odin", kind="agent",
                   atts=[{"type": "image", "url": f"media/{i}e5f0a9c3d2b1478.png", "name": f"shot{i}.png"} for i in range(4)])
         s = self.shown(a)
-        self.assertIn("url:docs.example.com/d/porto-pilot", s)
+        self.assertIn("url:docs.example.com/d/austin-pilot", s)
         self.assertIn("url:example.com/batch/payouts.pdf", s)
         self.assertEqual(len(s), shelf.FILL)
 
     def test_hide_and_click_again(self):
-        a = self.post("https://example.com/tyre/1 https://example.com/tyre/2")
-        shelf.mark(self.c, a, "hide", key="url:example.com/tyre/1")
-        self.assertEqual(self.shown(a), ["url:example.com/tyre/2"])
-        shelf.mark(self.c, a, "click", key="url:example.com/tyre/1")
-        self.assertEqual(self.shown(a), ["url:example.com/tyre/1", "url:example.com/tyre/2"])
+        a = self.post("https://example.com/screen/1 https://example.com/screen/2")
+        shelf.mark(self.c, a, "hide", key="url:example.com/screen/1")
+        self.assertEqual(self.shown(a), ["url:example.com/screen/2"])
+        shelf.mark(self.c, a, "click", key="url:example.com/screen/1")
+        self.assertEqual(self.shown(a), ["url:example.com/screen/1", "url:example.com/screen/2"])
 
     def test_a_click_on_something_outside_the_thread_is_ignored(self):
-        a = self.post("https://example.com/tyre/1")
+        a = self.post("https://example.com/screen/1")
         shelf.mark(self.c, a, "click", url="https://elsewhere.example.com/promo")
         self.assertEqual(self.c.execute("SELECT COUNT(*) FROM shelf").fetchone()[0], 0)
 
     def test_deleted_messages_drop_out(self):
         a = self.post("kickoff")
-        b = self.post("https://example.com/tyre/1", parent=a)
+        b = self.post("https://example.com/screen/1", parent=a)
         store.delete(self.c, b)
         self.assertEqual(shelf.view(self.c, a)["total"], 0)
 

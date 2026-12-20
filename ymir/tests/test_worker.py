@@ -81,8 +81,8 @@ class WorkerCase(unittest.TestCase):
         return [store.row(r) for r in self.c.execute(q, tuple(where.values()))]
 
     def sol(self, home: int, schedule: str = "", **kw) -> dict:
-        return store.create_agent(self.c, handle="sol", name="Sol", title="signups",
-                                  charter="## Goal\nSignups.", home_msg_id=home, schedule=schedule, **kw)
+        return store.create_agent(self.c, handle="sol", name="Sol", title="builds",
+                                  charter="## Goal\nBuilds.", home_msg_id=home, schedule=schedule, **kw)
 
     def flag(self, on: bool) -> None:
         f = store.flag_path(worker.KILL)
@@ -110,15 +110,15 @@ class TurnTest(WorkerCase):
         self.assertEqual(json.loads((self.home / "budget.json").read_text())["turns"], 1)
 
     def test_answer_to_a_subthread_message_stays_in_the_subthread(self):
-        root = self.you("How many flat-tyre jobs came in?")
+        root = self.you("How many cracked-screen jobs came in?")
         self.answer("odin", reply="Thirty-one so far.")
         self.drain()
         first = self.kids(root["id"])[0]
         sub = self.you("Split them by city", parent=first["id"])
-        self.answer("odin", reply="Lisbon 22, Porto 9.")
+        self.answer("odin", reply="Cupertino 22, Austin 9.")
         self.drain()
         under = self.kids(first["id"])
-        self.assertEqual([x["text"] for x in under], ["Split them by city", "Lisbon 22, Porto 9."])
+        self.assertEqual([x["text"] for x in under], ["Split them by city", "Cupertino 22, Austin 9."])
         self.assertEqual(under[1]["depth"], 2)
         self.assertEqual(len(self.kids(root["id"])), 1)
         self.assertEqual(sub["depth"], 2)
@@ -135,7 +135,7 @@ class TurnTest(WorkerCase):
         self.assertEqual([(k["text"], k["status"]) for k in kids], [("Booking count ready.", "done")])
 
     def test_actions_are_capped_and_an_unknown_op_click_becomes_context_for_the_author(self):
-        m = self.you("Which tune-up price do we test?")
+        m = self.you("Which demo-unit price do we test?")
         self.answer("odin", reply="Choose a tier.", actions=[
             {"label": "A", "payload": {"choice": "A"}}, {"label": "B", "payload": "b"}, {"label": ""},
             {"label": "C"}, {"label": "D", "style": "danger"}, {"label": "E"}])
@@ -153,7 +153,7 @@ class TurnTest(WorkerCase):
         self.assertEqual([j["kind"] for j in self.jobs()], ["reply", "action"])
 
     def test_an_agent_tag_in_the_answer_routes_a_job_to_that_agent(self):
-        m = self.you("Check the mechanic applications")
+        m = self.you("Check the engineer applications")
         self.sol(home=None)
         self.answer("odin", reply="@Sol handles the applications.")
         self.drain_one()
@@ -180,7 +180,7 @@ class NotifyTest(WorkerCase):
         self.assertNotIn("@You", p[0]["text"])
         self.assertIn(' in "', p[0]["text"])
         self.assertEqual(worker.notify(self.c, now + 7), 0)  # nothing pending
-        for q in ("What about Porto riders?", "And the referral bonus?"):
+        for q in ("What about Austin testers?", "And the referral bonus?"):
             self.you(q, parent=m["id"])
             self.answer("odin", reply="Needs your sign-off too.", tag_user=True)
             self.drain()
@@ -191,16 +191,16 @@ class NotifyTest(WorkerCase):
         self.assertEqual(store.pending_notifications(self.c), [])
 
     def test_the_notification_starts_at_the_line_addressed_to_you(self):
-        self.assertEqual(worker._for_user("Nice launch copy, Juno.\n\nTweak the hero line.\n\n@You quick check: can I ship the banner?"),
+        self.assertEqual(worker._for_user("Nice launch copy, Tim.\n\nTweak the hero line.\n\n@You quick check: can I ship the banner?"),
                          "@You quick check: can I ship the banner?")
         self.assertEqual(worker._for_user("Promo spend needs approval. @You"), "Promo spend needs approval. @You")
         with mock.patch.dict(os.environ, {"YMIR_USER": "Steve"}):
-            self.assertEqual(worker._for_user("Juno, hold the banner.\n@Steve approve the payout batch.\nCheers."),
+            self.assertEqual(worker._for_user("Tim, hold the banner.\n@Steve approve the payout batch.\nCheers."),
                              "@Steve approve the payout batch.\nCheers.")
 
     def test_tag_user_uses_the_configured_name(self):
         os.environ["YMIR_USER"] = "Steve"
-        m = self.you("Choose a mechanic tier")
+        m = self.you("Choose a engineer tier")
         self.answer("odin", reply="Up to you.", tag_user=True)
         self.drain()
         r = self.kids(m["id"])[0]
@@ -225,37 +225,37 @@ class OfficeTest(WorkerCase):
         self.assertTrue(hb.exists())
 
     def test_odin_creates_an_agent_and_promotes_the_thread_to_a_channel(self):
-        m = self.you("Track mechanic applications each weekday")
+        m = self.you("Track engineer applications each weekday")
         self.answer("odin", reply="Sol takes it.", create_agent={
-            "handle": "Sol", "name": "Sol", "title": "signups", "charter": "## Goal\nSignups.",
-            "schedule": "weekdays:06:45", "model": "haiku", "kind": "task"}, promote={"name": "Mechanic Applications"})
+            "handle": "Sol", "name": "Sol", "title": "builds", "charter": "## Goal\nBuilds.",
+            "schedule": "weekdays:06:45", "model": "haiku", "kind": "task"}, promote={"name": "Engineer Applications"})
         self.drain()
         a = store.get_agent(self.c, "sol")
         self.assertEqual((a["status"], a["home_msg_id"], a["schedule"]), ("active", m["id"], "weekdays:06:45"))
         ch = store.channel_of(self.c, m["id"])
-        self.assertEqual((ch["name"], ch["agent"], ch["status"]), ("mechanic-applications", "sol", "active"))
-        self.assertIn("#mechanic-applications", self.kids(m["id"])[0]["text"])
+        self.assertEqual((ch["name"], ch["agent"], ch["status"]), ("engineer-applications", "sol", "active"))
+        self.assertIn("#engineer-applications", self.kids(m["id"])[0]["text"])
 
     def test_another_agent_cannot_create_agents_but_gets_an_approve_button(self):
         m = self.you("Sol, the application queue keeps growing", route=False)
         self.sol(home=m["id"])
         self.you("@Sol hand some of it off", parent=m["id"])
-        self.answer("sol", reply="Wren could vet the mechanics.", create_agent={
-            "handle": "wren", "name": "Wren", "title": "mechanics", "charter": "## Goal\nVet mechanics."})
+        self.answer("sol", reply="Ken could vet the engineers.", create_agent={
+            "handle": "ken", "name": "Ken", "title": "engineers", "charter": "## Goal\nVet engineers."})
         self.drain()
-        self.assertIsNone(store.get_agent(self.c, "wren"))
+        self.assertIsNone(store.get_agent(self.c, "ken"))
         r = [k for k in self.kids(m["id"]) if k["author"] == "sol"][0]
         self.assertEqual(r["actions"][0]["payload"]["op"], "approve_agent")
         store.click(self.c, r["id"], r["actions"][0]["id"])
         self.drain()  # no mock answer for sol: an LLM call here would fail the job
-        wren = store.get_agent(self.c, "wren")
-        self.assertEqual((wren["status"], wren["created_by"], wren["home_msg_id"]), ("active", store.USER, m["id"]))
+        ken = store.get_agent(self.c, "ken")
+        self.assertEqual((ken["status"], ken["created_by"], ken["home_msg_id"]), ("active", store.USER, m["id"]))
         self.assertTrue(all(j["status"] == "done" for j in self.jobs()))
 
     def test_schedule_empty_stops_the_agent_and_demotes_its_channel(self):
-        m = self.you("Porto pilot recap", route=False)
+        m = self.you("Austin pilot recap", route=False)
         self.sol(home=m["id"], schedule="daily:05:50")
-        store.promote(self.c, m["id"], "porto-pilot", "sol")
+        store.promote(self.c, m["id"], "austin-pilot", "sol")
         self.you("The pilot wrapped up", parent=m["id"])  # channel stream -> the channel's agent
         self.answer("sol", reply="Pausing the recap now.", schedule="")
         self.drain()
@@ -265,7 +265,7 @@ class OfficeTest(WorkerCase):
         self.assertIn("Schedule stopped", self.kids(m["id"])[-1]["text"])
 
     def test_button_ops_run_deterministically_with_a_confirmation(self):
-        m = self.you("Rider signups", route=False)
+        m = self.you("Tester builds", route=False)
         self.sol(home=m["id"])
 
         def odin_button(payload: dict) -> dict:
@@ -273,13 +273,13 @@ class OfficeTest(WorkerCase):
                            actions=[{"label": "Apply", "payload": payload}], route_jobs=False)
             return store.click(self.c, b["id"], "a0")
 
-        odin_button({"op": "promote", "name": "signups", "agent": "sol", "schedule": "daily:10:15"})
+        odin_button({"op": "promote", "name": "purple", "agent": "sol", "schedule": "daily:10:15"})
         self.drain()
         self.assertEqual(store.channel_of(self.c, m["id"])["status"], "active")
         self.assertEqual(store.get_agent(self.c, "sol")["schedule"], "daily:10:15")
         conf = self.kids(m["id"])[-1]
         self.assertEqual(conf["author_kind"], "system")
-        self.assertIn("#signups is now a channel", conf["text"])
+        self.assertIn("#purple is now a channel", conf["text"])
 
         odin_button({"op": "run_now", "agent": "sol"})
         self.drain_until_scheduled()
@@ -306,7 +306,7 @@ class OfficeTest(WorkerCase):
             worker.run_job(job, self.budget)
 
     def test_a_scheduled_run_posts_only_when_useful(self):
-        m = self.you("Rider signups", route=False)
+        m = self.you("Tester builds", route=False)
         self.sol(home=m["id"], schedule="every:75")
         old = time.time() - 4 * 86400
         store.update_agent(self.c, "sol", next_run=time.time() - 1, last_activity=old)
@@ -321,11 +321,11 @@ class OfficeTest(WorkerCase):
 
         store.update_agent(self.c, "sol", next_run=time.time() - 1)
         worker.schedule(self.c, self.budget)
-        self.answer("sol", reply="Rider signup via the spring promo link.", useful=True)
+        self.answer("sol", reply="Tester build via the spring promo link.", useful=True)
         self.drain()
         posted = self.kids(m["id"])
         self.assertEqual([(p["author"], p["text"], p["depth"]) for p in posted],
-                         [("sol", "Rider signup via the spring promo link.", 1)])
+                         [("sol", "Tester build via the spring promo link.", 1)])
         self.assertGreater(store.get_agent(self.c, "sol")["last_activity"], old + 86400)
 
     def test_remember_writes_a_dated_line(self):
@@ -354,16 +354,16 @@ class OfficeTest(WorkerCase):
 
 class UserContextTest(WorkerCase):
     def prompt(self) -> str:
-        q = self.you("Where do repairs stand?", route=False)
+        q = self.you("Where do builds stand?", route=False)
         return agents.build_prompt(self.c, store.get_agent(self.c, "odin"), {"id": 1, "kind": "reply", "payload": {}},
                                    q)
 
     def test_about_me_and_rules_land_in_the_ceo_prompt(self):
         (self.home / "ABOUT_ME.md").write_text("I am building a phone in Cupertino.\n")
-        (self.home / "RULES.md").write_text("Never change mechanic payouts without asking.\n")
+        (self.home / "RULES.md").write_text("Never change engineer payouts without asking.\n")
         p = self.prompt()
         self.assertIn("I am building a phone", p)
-        self.assertIn("Never change mechanic payouts without asking.", p)
+        self.assertIn("Never change engineer payouts without asking.", p)
         self.assertIn("<<< ABOUT_ME.md", p)
         self.assertIn("<<< RULES.md", p)
         self.assertEqual([x.split()[0] for x in agents.user_context()[1]], ["ABOUT_ME.md", "RULES.md"])
@@ -399,14 +399,14 @@ class AccessTest(WorkerCase):
 
     def test_a_scoped_agent_cannot_write_its_own_access_profile(self):
         # Every path a scoped agent may write (its Write/Edit grants) must miss the file that holds its access.
-        home = self.you("Rider signups", route=False)
-        store.create_agent(self.c, handle="wren", name="Wren", title="signups", charter="## Goal\nRead.",
+        home = self.you("Tester builds", route=False)
+        store.create_agent(self.c, handle="ken", name="Ken", title="builds", charter="## Goal\nRead.",
                            home_msg_id=home["id"])
-        agents.set_access("wren", {"level": "scoped", "tools": []})
-        grants = [t[len("Write(/"):-len("/**)")] for t in agents.tools(store.get_agent(self.c, "wren"))
+        agents.set_access("ken", {"level": "scoped", "tools": []})
+        grants = [t[len("Write(/"):-len("/**)")] for t in agents.tools(store.get_agent(self.c, "ken"))
                   if t.startswith("Write(")]
         self.assertEqual(len(grants), 1)
-        prof = agents.access_file("wren").resolve()
+        prof = agents.access_file("ken").resolve()
         self.assertTrue(prof.exists())
         self.assertNotIn(Path(grants[0]).resolve(), prof.parents)
 
@@ -429,52 +429,52 @@ class AccessTest(WorkerCase):
         self.assertEqual(agents.set_access("sol", {"level": "full"}, by=store.USER)["level"], "full")
         self.assertEqual(agents.set_access("sol", {"level": "full", "tools": []})["level"], "full")
         os.environ["YMIR_CEO_ACCESS"] = "full"
-        store.create_agent(self.c, handle="juno", name="Juno", title="launch", charter="## Goal\nLaunch Lisbon.",
+        store.create_agent(self.c, handle="tim", name="Tim", title="launch", charter="## Goal\nLaunch Cupertino.",
                           home_msg_id=None)
-        self.assertEqual(agents.set_access("juno", {"level": "full"}, by="odin")["level"], "full")
+        self.assertEqual(agents.set_access("tim", {"level": "full"}, by="odin")["level"], "full")
 
     def create_turn(self, acc: dict) -> dict:
-        m = self.you("Set up an agent for the Lisbon launch page")
-        self.answer("odin", reply="Juno takes it.", create_agent={
-            "handle": "juno", "name": "Juno", "title": "launch", "charter": "## Goal\nLaunch Lisbon.", "access": acc})
+        m = self.you("Set up an agent for the Cupertino launch page")
+        self.answer("odin", reply="Tim takes it.", create_agent={
+            "handle": "tim", "name": "Tim", "title": "launch", "charter": "## Goal\nLaunch Cupertino.", "access": acc})
         self.drain()
         return self.kids(m["id"])[0]
 
     def test_odin_asking_for_full_access_creates_a_read_agent_and_a_grant_button(self):
         r = self.create_turn({"level": "full", "can": ["publish the launch page"]})
-        self.assertEqual(store.get_agent(self.c, "juno")["status"], "active")
-        self.assertEqual(agents.access("juno")["level"], "read")
-        self.assertEqual(agents.access("juno")["can"], ["publish the launch page"])
+        self.assertEqual(store.get_agent(self.c, "tim")["status"], "active")
+        self.assertEqual(agents.access("tim")["level"], "read")
+        self.assertEqual(agents.access("tim")["can"], ["publish the launch page"])
         grant = [a for a in r["actions"] if a["payload"].get("op") == "grant_access"]
         self.assertEqual(len(grant), 1)
-        self.assertEqual((grant[0]["payload"]["agent"], grant[0]["payload"]["access"]["level"]), ("juno", "full"))
+        self.assertEqual((grant[0]["payload"]["agent"], grant[0]["payload"]["access"]["level"]), ("tim", "full"))
         self.assertIn("asks for full access", r["text"])
         store.click(self.c, r["id"], grant[0]["id"])
         self.drain()  # a button op: no mock answer needed
-        self.assertEqual(agents.access("juno")["level"], "full")
-        self.assertIn("Juno now has full access.", self.kids(r["parent_id"])[-1]["text"])
+        self.assertEqual(agents.access("tim")["level"], "full")
+        self.assertIn("Tim now has full access.", self.kids(r["parent_id"])[-1]["text"])
 
     def test_odin_asking_for_tools_beyond_its_own_is_also_pending(self):
         r = self.create_turn({"level": "scoped", "tools": ["Bash(*)"]})
-        self.assertEqual(agents.access("juno")["level"], "read")
+        self.assertEqual(agents.access("tim")["level"], "read")
         self.assertTrue([a for a in r["actions"] if a["payload"].get("op") == "grant_access"])
 
     def test_odin_asking_within_its_own_access_applies_at_once(self):
         r = self.create_turn({"level": "scoped", "tools": []})
-        self.assertEqual(agents.access("juno")["level"], "scoped")
+        self.assertEqual(agents.access("tim")["level"], "scoped")
         self.assertFalse([a for a in r["actions"] if a["payload"].get("op") == "grant_access"])
 
     def test_an_approve_button_click_applies_the_spec_as_written(self):
         m = self.you("Launch page", route=False)
         self.sol(home=m["id"])
         b = store.post(self.c, text="?", author="sol", author_kind="agent", parent_id=m["id"], route_jobs=False,
-                       actions=[{"label": "Add Juno", "payload": {
-                           "op": "approve_agent", "handle": "juno", "name": "Juno", "charter": "## Goal\nLaunch Lisbon.",
+                       actions=[{"label": "Add Tim", "payload": {
+                           "op": "approve_agent", "handle": "tim", "name": "Tim", "charter": "## Goal\nLaunch Cupertino.",
                            "access": {"level": "full"}}}])
         store.click(self.c, b["id"], "a0")
         self.drain()
-        self.assertEqual(store.get_agent(self.c, "juno")["created_by"], store.USER)
-        self.assertEqual(agents.access("juno")["level"], "full")
+        self.assertEqual(store.get_agent(self.c, "tim")["created_by"], store.USER)
+        self.assertEqual(agents.access("tim")["level"], "full")
 
     def test_cli_access_from_an_agent_shell_is_capped(self):
         self.sol(home=None)
@@ -498,27 +498,27 @@ class MockScriptTest(WorkerCase):
 
     def test_scripted_turns_match_once_and_go_through_parse_and_apply(self):
         create = {"reply": "Sol takes it.", "create_agent": {
-            "handle": "sol", "name": "Sol", "title": "signups", "charter": "## Goal\nSignups.",
-            "schedule": "weekdays:06:45"}, "promote": {"name": "signups"}}
+            "handle": "sol", "name": "Sol", "title": "builds", "charter": "## Goal\nBuilds.",
+            "schedule": "weekdays:06:45"}, "promote": {"name": "purple"}}
         self.script([
             {"match": {"agent": "odin", "kind": "scheduled"}, "reply": json.dumps({"reply": "Not a scheduled run."})},
             {"match": {"agent": "sol"}, "reply": json.dumps({"reply": "Not for sol."})},
-            {"match": {"agent": "odin", "contains": "SIGNUPS", "kind": "reply"}, "reply": json.dumps(create),
-             "live": ["Opening applications.csv", "Checking mechanic ratings"], "delay_s": 0},
+            {"match": {"agent": "odin", "contains": "BUILDS", "kind": "reply"}, "reply": json.dumps(create),
+             "live": ["Opening applications.csv", "Checking engineer ratings"], "delay_s": 0},
             {"match": {"agent": "odin"}, "reply": json.dumps({"reply": "Applications re-checked."})},
         ])
-        m = self.you("Review signups from mechanics each weekday")
+        m = self.you("Review builds from engineers each weekday")
         self.drain()
         a = store.get_agent(self.c, "sol")
         self.assertEqual((a["status"], a["home_msg_id"], a["schedule"]), ("active", m["id"], "weekdays:06:45"))
         ch = store.channel_of(self.c, m["id"])
-        self.assertEqual((ch["name"], ch["agent"], ch["status"]), ("signups", "sol", "active"))
+        self.assertEqual((ch["name"], ch["agent"], ch["status"]), ("purple", "sol", "active"))
         r = self.kids(m["id"])[0]
         self.assertTrue(r["text"].startswith("Sol takes it."))
-        self.assertEqual(r["meta"].get("trace"), ["Opening applications.csv", "Checking mechanic ratings"])  # live steps landed
+        self.assertEqual(r["meta"].get("trace"), ["Opening applications.csv", "Checking engineer ratings"])  # live steps landed
         self.assertIsNone(r["meta"].get("live"))
         # the matched entry is used up: the same words now fall through to the next entry for odin
-        n = self.you("Look at the signups once more")
+        n = self.you("Look at the builds once more")
         self.drain()
         self.assertEqual(self.kids(n["id"])[0]["text"], "Applications re-checked.")
         # nothing left that fits a reply by odin: YMIR_MOCK_FILE has no tag, so the turn fails
@@ -636,8 +636,8 @@ class GuardTest(WorkerCase):
     def test_budget_cap_pauses_llm_jobs_until_midnight(self):
         bf = self.home / "budget.json"
         bf.write_text(json.dumps({"date": date.today().isoformat(), "turns": worker.DAILY_TURNS - 1}))
-        a = self.you("Flat tyre in Alfama")
-        b = self.you("Chain slip in Porto")
+        a = self.you("Cracked screen in Cupertino")
+        b = self.you("Dead pixel in Austin")
         self.answer("odin", reply="Batch sent.")
         self.drain()
         self.assertEqual([k["text"] for k in self.kids(a["id"])], ["Batch sent."])
@@ -668,7 +668,7 @@ class GuardTest(WorkerCase):
         self.assertEqual([k["text"] for k in self.kids(m["id"])], ["Queue resumed."])
 
     def test_kill_switch_defers_an_already_claimed_button_op(self):
-        m = self.you("Rider signups", route=False)
+        m = self.you("Tester builds", route=False)
         self.sol(home=m["id"])
         b = store.post(self.c, text="?", author="odin", author_kind="agent", parent_id=m["id"],
                        actions=[{"label": "Retire", "payload": {"op": "retire", "agent": "sol"}}],

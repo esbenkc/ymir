@@ -50,22 +50,22 @@ class StoryFile(unittest.TestCase):
 class Responder(unittest.TestCase):
     def setUp(self):
         self.s = demo.Script({"turns": [
-            {"match": {"agent": "pip", "kind": "watch"}, "prompt": "312 riders", "reply": {"reply": "fix", "useful": True}},
+            {"match": {"agent": "scott", "kind": "watch"}, "prompt": "312 testers", "reply": {"reply": "fix", "useful": True}},
             {"match": {"agent": "odin", "kind": "reply", "contains": "budget"}, "reply": {"reply": "ok"}},
-        ], "focus_names": {"launch": "Lisbon launch"}})
+        ], "focus_names": {"launch": "Cupertino launch"}})
 
     def test_unscripted_watch_is_silent_and_a_turn_answers_once(self):
-        watch = "YOUR TASK: a look at #launch-lisbon\n"
-        self.assertEqual(json.loads(self.s(watch, "ymir.pip"))["useful"], False)
-        got = self.s(watch + "Juno: 312 riders wait", "ymir.pip")
+        watch = "YOUR TASK: a look at #carrier\n"
+        self.assertEqual(json.loads(self.s(watch, "ymir.scott"))["useful"], False)
+        got = self.s(watch + "Tim: 312 testers wait", "ymir.scott")
         self.assertEqual(json.loads(got["reply"])["reply"], "fix")
-        self.assertEqual(json.loads(self.s(watch + "312 riders", "ymir.pip"))["useful"], False)
+        self.assertEqual(json.loads(self.s(watch + "312 testers", "ymir.scott"))["useful"], False)
 
     def test_helper_calls_fall_through_and_focus_names_come_from_the_story(self):
         self.assertIsNone(self.s("anything", "ymir.odin.repair"))
         names = json.loads(self.s('Answer with one JSON object only\n\n[{"id": 7, "first": "We launch soon", "later": []}]',
                                   "ymir.focus"))
-        self.assertEqual(names, {"7": "Lisbon launch"})
+        self.assertEqual(names, {"7": "Cupertino launch"})
 
     def test_report_names_unscripted_replies_and_turns_that_never_matched(self):
         self.assertIsNone(self.s("Steve: what about the bugdet?", "ymir.odin"))     # a typo: no turn matches
@@ -76,7 +76,7 @@ class Responder(unittest.TestCase):
         lines = err.getvalue().splitlines()
         self.assertEqual(len(lines), 2, lines)
         self.assertIn("1 calls had no scripted turn: odin reply", lines[0])
-        self.assertIn("2 turns never matched: turn 1 (pip", lines[1])
+        self.assertIn("2 turns never matched: turn 1 (scott", lines[1])
         self.assertIn("turn 2 (odin: 'budget')", lines[1])
 
 

@@ -24,20 +24,20 @@ class FindCase(unittest.TestCase):
 
     def test_empty_query_lists_newest_activity_first(self):
         a = self.say("First thread about payouts")
-        b = self.say("Second thread about the Porto pilot")
+        b = self.say("Second thread about the Austin pilot")
         self.say("one more note", parent=a)
         rows = find.threads(self.c, "")
         self.assertEqual([r["id"] for r in rows], [a, b])
         self.assertEqual(rows[0]["replies"], 1)
 
     def test_title_match_beats_a_match_deep_in_another_thread(self):
-        a = self.say("Can you price the tuneup bundle?")
+        a = self.say("Can you price the demounit bundle?")
         b = self.say("Support backlog today")
-        r = self.say("Remember the tuneup test in Porto", parent=b, author="odin", kind="agent")
-        rows = find.threads(self.c, "tuneup")
+        r = self.say("Remember the demounit test in Austin", parent=b, author="odin", kind="agent")
+        rows = find.threads(self.c, "demounit")
         self.assertEqual([x["id"] for x in rows], [a, b])
         self.assertEqual(rows[1]["hit_id"], r)
-        self.assertIn("Porto", rows[1]["hit"])
+        self.assertIn("Austin", rows[1]["hit"])
         self.assertEqual(rows[0]["hit"], "")
 
     def test_one_row_per_thread_and_reply_in_subthread_counts(self):
@@ -49,26 +49,26 @@ class FindCase(unittest.TestCase):
         self.assertEqual([x["id"] for x in rows], [a])
 
     def test_prefix_and_substring(self):
-        a = self.say("Brakepads and cables")
+        a = self.say("Batterypacks and cables")
         b = self.say("Unrelated chat")
-        self.say("we compare brakepads here", parent=b)
-        self.assertEqual(find.threads(self.c, "pads")[0]["id"], a)       # substring in the opening text
-        self.assertEqual({x["id"] for x in find.threads(self.c, "brake")}, {a, b})   # prefix in a reply
+        self.say("we compare batterypacks here", parent=b)
+        self.assertEqual(find.threads(self.c, "packs")[0]["id"], a)       # substring in the opening text
+        self.assertEqual({x["id"] for x in find.threads(self.c, "battery")}, {a, b})   # prefix in a reply
         self.assertEqual(find.threads(self.c, "nosuchword"), [])
 
     def test_focus_name_and_channel_name_are_titles(self):
-        a = self.say("Can you list the mechanic interviews on my calendar?")
-        self.c.execute("INSERT INTO focus(root_id, name) VALUES (?, 'Mechanic interviews')", (a,))
-        b = self.say("Lisbon launch: one fixed channel")
+        a = self.say("Can you list the engineer interviews on my calendar?")
+        self.c.execute("INSERT INTO focus(root_id, name) VALUES (?, 'Engineer interviews')", (a,))
+        b = self.say("Cupertino launch: one fixed channel")
         now = 1.0
         self.c.execute("INSERT INTO channels(msg_id,name,agent,status,created,changed,last_activity,rev) "
-                       "VALUES (?, 'launch-lisbon', 'juno', 'active', ?, ?, ?, 0)", (b, now, now, now))
+                       "VALUES (?, 'carrier', 'tim', 'active', ?, ?, ?, 0)", (b, now, now, now))
         self.c.commit()
         r = find.threads(self.c, "interv")[0]
-        self.assertEqual((r["id"], r["title"], r["focus"]), (a, "Mechanic interviews", True))
+        self.assertEqual((r["id"], r["title"], r["focus"]), (a, "Engineer interviews", True))
         self.assertIn("calendar", r["line"])
-        r = find.threads(self.c, "lisbon")[0]
-        self.assertEqual((r["id"], r["title"], r["channel"]), (b, "#launch-lisbon", "launch-lisbon"))
+        r = find.threads(self.c, "cupertino")[0]
+        self.assertEqual((r["id"], r["title"], r["channel"]), (b, "#carrier", "carrier"))
 
     def test_odd_input_does_not_crash(self):
         self.say("spokes")
@@ -76,7 +76,7 @@ class FindCase(unittest.TestCase):
             find.threads(self.c, q)
 
     def test_first_line_skips_paste_blocks_and_markdown(self):
-        self.assertEqual(find.first_line("```paste\npasted log\n```\n**Which** mechanic [booked](http://example.com)?"), "Which mechanic booked?")
+        self.assertEqual(find.first_line("```paste\npasted log\n```\n**Which** engineer [booked](http://example.com)?"), "Which engineer booked?")
         self.assertTrue(find.first_line("x" * 320).endswith("\u2026"))
 
 

@@ -41,7 +41,7 @@ class FocusCase(unittest.TestCase):
         self.assertEqual(self.ids(), [])
 
     def test_three_turns_or_long_work_is_focus(self):
-        a, b, q = self.post("sort the flat-tyre bookings"), self.post("pull tune-up quotes for the price test"), self.post("ping")
+        a, b, q = self.post("sort the cracked-screen bookings"), self.post("pull demo-unit quotes for the price test"), self.post("ping")
         self.c.execute("DELETE FROM jobs")
         for _ in range(3):
             self.job(a["id"], 35)
@@ -57,7 +57,7 @@ class FocusCase(unittest.TestCase):
         self.assertFalse(v[1]["working"])
 
     def test_cold_threads_drop_out_but_pinned_stay(self):
-        a = self.post("stale Porto pilot review")
+        a = self.post("stale Austin pilot review")
         self.c.execute("DELETE FROM jobs")
         self.job(a["id"], 960)
         self.c.execute("UPDATE messages SET created=?", (self.now - focus.FRESH_S - 60,))
@@ -93,15 +93,15 @@ class FocusCase(unittest.TestCase):
         self.assertNotIn(a, self.ids())          # only "came back": cools after BACK_FRESH_S
 
     def test_channels_are_never_focus(self):
-        a = self.post("lisbon launch plan")
+        a = self.post("cupertino launch plan")
         self.c.execute("DELETE FROM jobs")
         self.job(a["id"], 960)
-        store.create_agent(self.c, handle="juno", name="Juno", title="launch", charter="", schedule="daily:08:30", home_msg_id=a["id"])
-        store.promote(self.c, a["id"], "launch-lisbon", "juno")
+        store.create_agent(self.c, handle="tim", name="Tim", title="launch", charter="", schedule="daily:08:30", home_msg_id=a["id"])
+        store.promote(self.c, a["id"], "carrier", "tim")
         self.assertEqual(self.ids(), [])
 
     def test_cap_keeps_working_and_newest(self):
-        roots = [self.post(f"repair job {i}") for i in range(focus.MAX_SHOWN + 2)]
+        roots = [self.post(f"build job {i}") for i in range(focus.MAX_SHOWN + 2)]
         self.c.execute("DELETE FROM jobs")
         for i, r in enumerate(roots):
             self.c.execute("UPDATE messages SET created=? WHERE id=?", (self.now - 1100 + i, r["id"]))
@@ -126,44 +126,44 @@ class FocusCase(unittest.TestCase):
         self.assertEqual(self.ids()[0], b["id"])
 
     def test_heuristic_name(self):
-        self.assertEqual(focus.heuristic_name("Sort the flat-tyre bookings for Porto this week, so mechanics can claim them."),
-                         "Sort flat-tyre bookings")
+        self.assertEqual(focus.heuristic_name("Sort the cracked-screen bookings for Austin this week, so engineers can claim them."),
+                         "Sort cracked-screen")
         self.assertLessEqual(len(focus.heuristic_name("x" * 90 + " and more")), focus.NAME_MAX)
         self.assertEqual(focus.heuristic_name(""), "Thread")
 
     def test_tick_names_once_and_cleans(self):
-        a = self.post("Sort the flat-tyre bookings for Porto")
+        a = self.post("Sort the cracked-screen bookings for Austin")
         self.c.execute("DELETE FROM jobs")
         self.job(a["id"], 960)
-        with mock.patch.object(focus, "_ask", return_value='here: {"%d": "\\"Flat-tyre bookings.\\""}' % a["id"]) as ask:
+        with mock.patch.object(focus, "_ask", return_value='here: {"%d": "\\"Cracked-screen bookings.\\""}' % a["id"]) as ask:
             self.assertEqual(focus.tick(self.c, self.now), 1)
             self.assertEqual(focus.tick(self.c, self.now), 0)
             self.assertEqual(ask.call_count, 1)
-        self.assertEqual(focus.view(self.c, self.now)[0]["name"], "Flat-tyre bookings")
+        self.assertEqual(focus.view(self.c, self.now)[0]["name"], "Cracked-screen bookings")
 
     def test_tick_failure_keeps_heuristic_and_waits(self):
-        a = self.post("Recount the spring promo signups")
+        a = self.post("Recount the spring promo builds")
         self.c.execute("DELETE FROM jobs")
         self.job(a["id"], 960)
         with mock.patch.object(focus, "_ask", side_effect=RuntimeError("limit")) as ask:
             self.assertEqual(focus.tick(self.c, self.now), 0)
             self.assertEqual(focus.tick(self.c, self.now + 60), 0)
             self.assertEqual(ask.call_count, 1)
-        self.assertEqual(focus.view(self.c, self.now)[0]["name"], focus.heuristic_name("Recount the spring promo signups"))
+        self.assertEqual(focus.view(self.c, self.now)[0]["name"], focus.heuristic_name("Recount the spring promo builds"))
 
     def test_tick_through_the_mock_driver(self):
         import json
-        a = self.post("Sort the flat-tyre bookings for Porto")
+        a = self.post("Sort the cracked-screen bookings for Austin")
         self.c.execute("DELETE FROM jobs")
         self.job(a["id"], 960)
         mf = os.path.join(self.tmp.name, "mock.json")
         with open(mf, "w") as f:
-            json.dump({"ymir.focus": json.dumps({str(a["id"]): "Flat-tyre bookings"})}, f)
+            json.dump({"ymir.focus": json.dumps({str(a["id"]): "Cracked-screen bookings"})}, f)
         with mock.patch.dict(os.environ, {"YMIR_DRIVER": "mock", "YMIR_MOCK_FILE": mf}):
             self.assertEqual(focus.tick(self.c, self.now), 1)
-        self.assertEqual(focus.view(self.c, self.now)[0]["name"], "Flat-tyre bookings")
+        self.assertEqual(focus.view(self.c, self.now)[0]["name"], "Cracked-screen bookings")
 
-    def named(self, text="Sort the flat-tyre bookings for Porto", name="Flat-tyre bookings"):
+    def named(self, text="Sort the cracked-screen bookings for Austin", name="Cracked-screen bookings"):
         a = self.post(text)
         self.c.execute("DELETE FROM jobs")
         self.job(a["id"], 960)
@@ -180,29 +180,29 @@ class FocusCase(unittest.TestCase):
 
     def test_rename_when_the_thread_changed(self):
         a = self.named()
-        self.post("Forget it. Can you draft the mechanic onboarding email instead?", parent=a["id"])
+        self.post("Forget it. Can you draft the engineer onboarding email instead?", parent=a["id"])
         with mock.patch.object(focus, "_ask", return_value='{"%d": "Onboarding email"}' % a["id"]) as ask:
             self.assertEqual(focus.tick(self.c, self.now + 60), 0)        # just named: waits RENAME_WAIT_S
             ask.assert_not_called()
             later = self.now + focus.RENAME_WAIT_S + 1
             self.assertEqual(focus.tick(self.c, later), 1)
-            self.assertIn("Flat-tyre bookings", ask.call_args[0][0])
+            self.assertIn("Cracked-screen bookings", ask.call_args[0][0])
             self.assertIn("onboarding", ask.call_args[0][0])
             self.assertEqual(focus.tick(self.c, later + 3600), 0)         # nothing new from the user: no new check
             self.assertEqual(ask.call_count, 1)
         x = focus.view(self.c, self.now)[0]
-        self.assertEqual((x["name"], x["was"]), ("Onboarding email", "Flat-tyre bookings"))
+        self.assertEqual((x["name"], x["was"]), ("Onboarding email", "Cracked-screen bookings"))
 
     def test_same_name_back_keeps_it_and_waits_for_new_messages(self):
         a = self.named()
-        self.post("Add the Lisbon ones as well.", parent=a["id"])
+        self.post("Add the Cupertino ones as well.", parent=a["id"])
         later = self.now + focus.RENAME_WAIT_S + 1
-        with mock.patch.object(focus, "_ask", return_value='{"%d": "flat-tyre bookings"}' % a["id"]) as ask:
+        with mock.patch.object(focus, "_ask", return_value='{"%d": "cracked-screen bookings"}' % a["id"]) as ask:
             self.assertEqual(focus.tick(self.c, later), 0)
             self.assertEqual(focus.tick(self.c, later + 3600), 0)
             self.assertEqual(ask.call_count, 1)
         x = focus.view(self.c, self.now)[0]
-        self.assertEqual((x["name"], x["was"]), ("Flat-tyre bookings", ""))
+        self.assertEqual((x["name"], x["was"]), ("Cracked-screen bookings", ""))
 
     def test_rename_failure_keeps_the_name_and_retries(self):
         a = self.named()
@@ -212,19 +212,19 @@ class FocusCase(unittest.TestCase):
             self.assertEqual(focus.tick(self.c, later), 0)
             self.assertEqual(focus.tick(self.c, later + 60), 0)
             self.assertEqual(ask.call_count, 1)
-        self.assertEqual(focus.view(self.c, self.now)[0]["name"], "Flat-tyre bookings")
+        self.assertEqual(focus.view(self.c, self.now)[0]["name"], "Cracked-screen bookings")
         with mock.patch.object(focus, "_ask", return_value='{"%d": "Onboarding email"}' % a["id"]):
             self.assertEqual(focus.tick(self.c, later + focus.RENAME_WAIT_S + 1), 1)
 
     def test_a_cut_name_does_not_end_on_a_small_word(self):
-        self.assertEqual(focus.clean_name("Mechanic onboarding in Porto"), "Mechanic onboarding")
+        self.assertEqual(focus.clean_name("Engineer onboarding in Austin"), "Engineer onboarding")
         self.assertEqual(focus.clean_name("Payout batch and refunds"), "Payout batch and refunds")
 
     def test_old_table_gets_the_new_columns(self):
         self.c.execute("DROP TABLE focus")
         self.c.execute("CREATE TABLE focus(root_id INTEGER PRIMARY KEY, name TEXT NOT NULL DEFAULT '', "
                        "state TEXT NOT NULL DEFAULT '', mark INTEGER NOT NULL DEFAULT 0, tried REAL)")
-        a = self.post("Sort the flat-tyre bookings")
+        a = self.post("Sort the cracked-screen bookings")
         self.job(a["id"], 960)
         self.assertEqual(focus.view(self.c, self.now)[0]["was"], "")
 

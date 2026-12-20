@@ -20,7 +20,7 @@ class ContextCase(unittest.TestCase):
         self.t = Path(self.tmp.name)
         self.fake = self.t / "fake.json"
         self.fake.write_text(json.dumps({"ymir.compact": "## Standing preferences and decisions\n"
-                                                             "- keep the tune-up price at 18 EUR [e1]\n## Open loops\n-"}))
+                                                             "- keep the demo-unit price at 18 EUR [e1]\n## Open loops\n-"}))
         self.env = mock.patch.dict(os.environ, {
             "YMIR_HOME": str(self.t / "home"), "YMIR_DRIVER": "mock", "YMIR_MOCK_FILE": str(self.fake)})
         self.env.start()
@@ -43,11 +43,11 @@ class ContextCase(unittest.TestCase):
         return context.record(self.c, ag, {"kind": "reply", "payload": {}}, q, a["id"], ["sent the digest"], cc=self.cc)
 
     def test_record_and_render(self):
-        eid = self.turn("how many Porto mechanics signed up?", "Porto has 37 mechanics signed up")
+        eid = self.turn("how many Austin engineers signed up?", "Austin has 37 engineers signed up")
         self.assertIsNotNone(eid)
         out = context.render(self.cc)
-        self.assertIn("Porto has 37 mechanics signed up", out)
-        self.assertIn("how many Porto mechanics signed up?", out)
+        self.assertIn("Austin has 37 engineers signed up", out)
+        self.assertIn("how many Austin engineers signed up?", out)
         self.assertIn(f"[e{eid}", out)
         self.assertIn("did: sent the digest", out)
 
@@ -77,7 +77,7 @@ class ContextCase(unittest.TestCase):
             self.assertLessEqual(st["tail_tokens"], 600)
             self.assertEqual(st["summary_upto"], res["upto"])
             out = context.render(self.cc)
-            self.assertIn("keep the tune-up price at 18 EUR", out)
+            self.assertIn("keep the demo-unit price at 18 EUR", out)
             self.assertIn(f"[e{ids[-1]}", out)          # newest stays verbatim
             self.assertNotIn(f"[e{ids[0]} ", out)       # oldest folded
             # the full history is still searchable
@@ -126,11 +126,11 @@ class ContextCase(unittest.TestCase):
             context.compact(self.cc)
             self.turn("latest", "a fresh payout note")
             out = context.render(self.cc, summary_only=True)
-            self.assertIn("keep the tune-up price at 18 EUR", out)
+            self.assertIn("keep the demo-unit price at 18 EUR", out)
             self.assertNotIn("a fresh payout note", out)
 
     def test_backfill(self):
-        q = store.post(self.c, text="when does the Porto pilot start?", author=store.USER, author_kind="human", route_jobs=False)
+        q = store.post(self.c, text="when does the Austin pilot start?", author=store.USER, author_kind="human", route_jobs=False)
         store.post(self.c, text="the pilot starts on the 9th", author="odin", author_kind="agent", parent_id=q["id"], route_jobs=False)
         self.assertEqual(context.backfill(self.c, self.cc), 1)
         self.assertEqual(context.backfill(self.c, self.cc), 0)

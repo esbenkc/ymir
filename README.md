@@ -259,5 +259,3 @@ The repo layout copies good ideas from [uv](https://github.com/astral-sh/uv), [l
 ## License
 
 [MIT](LICENSE), copyright Esben Kran.
-
-Ymir is not affiliated with Apple. The demo is a homage.

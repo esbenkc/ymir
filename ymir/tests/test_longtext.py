@@ -29,9 +29,9 @@ class LongTextCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_short_message_is_inline_and_makes_no_file(self):
-        m = store.post(self.c, text="tyre is flat again", author=store.USER, author_kind="human")
+        m = store.post(self.c, text="screen is cracked again", author=store.USER, author_kind="human")
         out = agents.render(m, mark=True)
-        self.assertIn("tyre is flat again", out)
+        self.assertIn("screen is cracked again", out)
         self.assertNotIn("[cut:", out)
         self.assertFalse((Path(self.tmp.name) / "msgtext").exists())
 
@@ -85,7 +85,7 @@ class LongTextCase(unittest.TestCase):
         s = agents._attachment({"type": "file", "url": url, "name": "pasted-text-2026-11-03-k7q2.txt"})
         self.assertIn("pasted material, not the prompt", s)
         self.assertIn(str(store.media_dir() / "3f9e1d7c5b2a4086.txt"), s)  # an absolute path the agent can Read
-        self.assertNotIn("pasted", agents._attachment({"type": "file", "url": url, "name": "riders.txt"}))
+        self.assertNotIn("pasted", agents._attachment({"type": "file", "url": url, "name": "testers.txt"}))
 
 
 if __name__ == "__main__":

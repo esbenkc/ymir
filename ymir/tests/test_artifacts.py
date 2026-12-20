@@ -57,7 +57,7 @@ class ArtifactTests(unittest.TestCase):
 
     def test_embeds_from_text_and_field(self):
         out = {"embeds": [{"url": "https://docs.example.com/d/pilot-brief", "name": "Pilot brief"}]}
-        text = ("Live at https://purple-keynote.pages.dev/spring. Also https://example.com/riders and once more "
+        text = ("Live at https://purple-keynote.pages.dev/spring. Also https://example.com/testers and once more "
                 "https://purple-keynote.pages.dev/spring")
         e = agents.embeds_of(out, text)
         self.assertEqual([x["url"] for x in e],
@@ -66,7 +66,7 @@ class ArtifactTests(unittest.TestCase):
         self.assertTrue(all(x["type"] == "embed" for x in e))
 
     def test_media_path_leaves_other_urls_alone(self):
-        self.assertEqual(agents.media_path("https://example.com/bike.png"), "https://example.com/bike.png")
+        self.assertEqual(agents.media_path("https://example.com/phone.png"), "https://example.com/phone.png")
         self.assertFalse(re.match(r"^/", agents.media_path("media/../etc.png")))
 
 
