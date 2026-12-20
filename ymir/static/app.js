@@ -869,6 +869,27 @@
     return box;
   }
 
+  // Incoming notifications are plain text. Never pass them through the office markdown parser.
+  function hookBody(m) {
+    const body = h("div", { class: "m-b hook-body" });
+    for (const group of m.meta?.slack?.groups || []) {
+      const section = h("div", { class: "hook-group" });
+      if (/^#[0-9a-f]{6}$/i.test(group.color)) section.style.borderLeftColor = group.color;
+      for (const row of group.rows) {
+        if (row.kind === "divider") { section.append(h("hr")); continue; }
+        const tag = row.kind === "header" ? "strong" : row.kind === "context" ? "small" : "div";
+        const el = h(tag, { class: "hook-" + row.kind });
+        if (/^https?:\/\//i.test(row.url)) {
+          el.append(h("a", { href: row.url, target: "_blank", rel: "noopener noreferrer", text: row.text }));
+        } else el.textContent = row.text;
+        section.append(el);
+      }
+      body.append(section);
+    }
+    if (!body.childElementCount) body.textContent = m.text;
+    return body;
+  }
+
   function msgEl(m, ctx) {
     const k = m.author_kind;
     const ag = k === "agent" ? S.agents.get(m.author) : null;
@@ -890,6 +911,7 @@
 
     const head = k === "system" ? null : h("div", { class: "m-h" },
       h("span", { class: "m-n", text: m.author_name || m.author }),
+      k === "hook" ? h("span", { class: "cs-badge", text: "Webhook" }) : null,
       ag && ag.title ? h("span", { class: "cs-kind", style: { "--kc": agentColor(m.author) }, text: ag.title }) : null,
       chanLink ? h("a", { class: "m-chan", href: `#t${m.id}`, text: `#${chan.name}` }) : null,
       time,
@@ -900,6 +922,7 @@
 
     let body;
     if (m.deleted) body = h("div", { class: "m-b", text: "This message was deleted." });
+    else if (k === "hook") body = hookBody(m);
     else if (m.status === "working" && !String(m.text || "").trim()) body = liveEl(meta.live);
     else body = h("div", { class: "m-b md", html: md(m.text, mentionNames(m)) });
     if (!m.deleted) for (const b of body.querySelectorAll(".sec")) secMark(b, (meta.secrets || {})[b.dataset.name]);
@@ -1287,7 +1310,7 @@
   // ---- rendering: a stream (keyed: a message is rebuilt only when it changed) ----
 
   function sameGroup(a, b) {
-    return a.author === b.author && a.author_kind === b.author_kind && b.author_kind !== "system" && !a.reply_count && !b.reply_count &&
+    return a.author === b.author && a.author_kind === b.author_kind && b.author_kind !== "system" && b.author_kind !== "hook" && !a.reply_count && !b.reply_count &&
       !a.deleted && !b.deleted && secMs(b.created) - secMs(a.created) < 5 * 60000;
   }
 
