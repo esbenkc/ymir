@@ -270,6 +270,12 @@ class LoopGuard(StoreCase):
         for i in range(store.AGENT_TURNS_PER_HOUR + 1):
             store.post(self.c, text=f"ping {i}", author="echo", author_kind="agent", parent_id=root)
 
+    def test_self_tag_keeps_the_loop_guard(self):
+        root = self.post("start")["id"]
+        for i in range(store.AGENT_TURNS_PER_HOUR + 1):
+            m = store.post(self.c, text="@Echo next @Echo", author="echo", author_kind="agent", parent_id=root)
+            self.assertEqual(self.jobs("echo", m["id"]), int(i < store.AGENT_TURNS_PER_HOUR))
+
     def test_dropped_tag_leaves_one_system_line(self):
         root = self.post("start")["id"]
         self.flood(root)

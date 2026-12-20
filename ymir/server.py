@@ -35,7 +35,7 @@ from urllib.parse import quote, unquote
 
 from aiohttp import web
 
-from ymir import focus, recent, store
+from ymir import cards, focus, recent, store
 
 log = logging.getLogger("ymir.server")
 
@@ -189,6 +189,7 @@ def path_id(req: web.Request, key: str = "id") -> int:
 
 def with_repliers(c: sqlite3.Connection, msgs: List[Optional[Dict[str, Any]]]) -> None:
     """Add `repliers`: distinct author_names of each message's children, newest first, max REPLIERS_MAX."""
+    cards.attach_views(msgs)
     ids = sorted({m["id"] for m in msgs if m and m.get("reply_count")})
     rep: Dict[int, List[str]] = {}
     for i in range(0, len(ids), 500):
@@ -286,7 +287,8 @@ def state_view(c: sqlite3.Connection) -> Dict[str, Any]:
         ags = store.agents(c)
         mark_working(c, ags)
         with_avatars(ags)
-        return {"me": store.USER, "user_name": store.user_name(), "ceo": store.ODIN, "ceo_name": store.ceo_name(),
+        return {"cards": {k: p.VIEW for k, p in cards.plugins().items()},
+                "me": store.USER, "user_name": store.user_name(), "ceo": store.ODIN, "ceo_name": store.ceo_name(),
                 "rev": store.rev(c),
                 "agents": ags, "channels": store.channels(c), "unread": store.unread(c),
                 "me_avatar": store.avatar_ver(store.USER), "focus": focus.view(c), "recent": recent.view(c),
@@ -576,6 +578,21 @@ async def h_set_avatar(req: web.Request) -> web.Response:
     return jresp({"ok": True, "me_avatar": store.avatar_ver(store.USER)})
 
 
+async def h_card(req: web.Request) -> web.Response:
+    def load(c):
+        with snapshot(c):
+            return cards.read(c, name, mid, part, after)
+
+    name = req.match_info["plugin"]
+    mid = path_id(req)
+    part = req.match_info.get("part", "card")
+    after = as_int(req.query.get("after"), "after", 0)
+    data = await db(load)
+    if data is None:
+        raise web.HTTPNotFound()
+    return jresp(data)
+
+
 async def h_state(req: web.Request) -> web.Response:
     return jresp(await db(state_view))
 
@@ -601,6 +618,7 @@ async def h_post(req: web.Request) -> web.Response:
         raise ApiError("empty message")
     msg = await db(lambda c: store.post(c, text=text, author=store.USER, author_kind="human",
                                        parent_id=parent_id, attachments=atts, mentions=ments))
+    cards.attach_views([msg])
     return jresp(msg)
 
 
@@ -902,6 +920,7 @@ async def guard(req: web.Request, handler: Callable) -> web.StreamResponse:
 
 
 GETS = [
+    ("/api/cards/{plugin}/{id}", h_card, True), ("/api/cards/{plugin}/{id}/{part}", h_card, True),
     ("/", h_index, False), ("/login", h_login, False), ("/static/{path:.+}", h_static, False),
     ("/media/{name}", h_media, True), ("/avatar/{handle}", h_avatar, True),
     ("/api/state", h_state, True), ("/api/children", h_children, True), ("/api/wait", h_wait, True),
