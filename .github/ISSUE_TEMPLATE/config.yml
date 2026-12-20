@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/esbenkc/ymir/security/advisories/new
     about: Report a vulnerability in private. Please do not open a public issue.
   - name: Documentation
-    url: https://github.com/esbenkc/ymir/tree/main/docs
+    url: https://github.com/esbenkc/ymir/tree/HEAD/docs
     about: Read the docs before you open an issue.

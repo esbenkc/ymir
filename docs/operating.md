@@ -72,7 +72,7 @@ Logs: `journalctl --user -u ymir -f`. Run `loginctl enable-linger $USER` to keep
 
 ## Reach it from your phone
 
-Keep the server on `127.0.0.1` and put [Tailscale](https://tailscale.com/kb/1242/tailscale-serve) in front of it.
+Keep the server on `127.0.0.1` and put [Tailscale](https://tailscale.com/docs/reference/tailscale-cli/serve) in front of it.
 Only devices on your tailnet can reach it, with HTTPS:
 
 ```bash

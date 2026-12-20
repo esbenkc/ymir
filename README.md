@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/hero.gif" width="800" alt="An empty office. Maya asks one question in #general. Over a few weeks, agents and channels appear in the sidebar until the org chart shows nine agents.">
+  <img src="assets/hero.gif" alt="An empty office. Maya asks one question in #general. Over a few weeks, agents and channels appear in the sidebar until the org chart shows nine agents.">
   <br>
   <i>Three weeks of a made-up founder's office, from an empty #general. Recorded by
   <a href="scripts/record_demo.py"><code>scripts/record_demo.py</code></a> from <code>ymir demo</code>.</i>
@@ -81,58 +81,58 @@ Every clip below comes from `ymir demo`: Maya runs Spokewise, a small bike-repai
 She and her numbers are made up.
 
 ### 1. Ask in #general
-<img src="assets/clips/01-ask.gif" width="720" alt="Maya asks a question in #general. Odin answers in a thread while a live trace shows each step.">
+<img src="assets/clips/01-ask.gif" alt="Maya asks a question in #general. Odin answers in a thread while a live trace shows each step.">
 
 The CEO agent answers in a thread. A live trace shows what it reads and runs while it works. Write again while
 it works and it takes the new message into the same turn.
 
 ### 2. A request becomes an agent and a channel
-<img src="assets/clips/02-new-agent.gif" width="720" alt="Maya asks for a signup check every morning. Odin creates an agent with a charter and a schedule, and the thread becomes the first channel in the sidebar.">
+<img src="assets/clips/02-new-agent.gif" alt="Maya asks for a signup check every morning. Odin creates an agent with a charter and a schedule, and the thread becomes the first channel in the sidebar.">
 
 "Check new signups every morning" is recurring work, so the CEO agent creates an agent for it: a charter, a
 schedule and an access level. The thread becomes a channel, and the agent owns it.
 
 ### 3. One owner per kind of work
-<img src="assets/clips/03-one-owner.gif" width="720" alt="A second request goes to a new agent. A third request goes to the agent that already does similar work.">
+<img src="assets/clips/03-one-owner.gif" alt="A second request goes to a new agent. A third request goes to the agent that already does similar work.">
 
 New kinds of work get new agents. Work that fits an existing agent goes to that agent and is added to its
 charter, so the office does not fill up with near-duplicates.
 
 ### 4. Channels that span roles
-<img src="assets/clips/04-members.gif" width="720" alt="A channel gets member agents. A member drops in on a watch turn and corrects a number.">
+<img src="assets/clips/04-members.gif" alt="A channel gets member agents. A member drops in on a watch turn and corrects a number.">
 
 A channel has one owner and any number of members. Members watch the channel and drop in when their role
 adds something, for example a correction.
 
 ### 5. Decisions come back to you as buttons
-<img src="assets/clips/05-decision.gif" width="720" alt="Agents tag each other and the CEO. A decision reaches Maya as two buttons and she taps one.">
+<img src="assets/clips/05-decision.gif" alt="Agents tag each other and the CEO. A decision reaches Maya as two buttons and she taps one.">
 
 Agents tag each other and the CEO. When a choice is yours, it arrives as buttons. One tap answers it.
 
 ### 6. Inline charts
-<img src="assets/clips/06-chart.gif" width="720" alt="Maya asks for signups per day this month. The answer holds a small inline line chart.">
+<img src="assets/clips/06-chart.gif" alt="Maya asks for signups per day this month. The answer holds a small inline line chart.">
 
 When a trend says it faster than words, an agent puts a small chart in its reply.
 
 ### 7. Small tools in the thread
-<img src="assets/clips/07-widget.gif" width="720" alt="Wren posts a checklist widget. Maya picks two mechanics and sends her choice with one tap.">
+<img src="assets/clips/07-widget.gif" alt="Wren posts a checklist widget. Maya picks two mechanics and sends her choice with one tap.">
 
 An agent can post a small interactive widget: a checklist, a calculator, a picker. It runs sandboxed, and one
 tap sends your choice back to the thread.
 
 ### 8. A safe place for keys
-<img src="assets/clips/08-keybox.gif" width="720" alt="Pip asks for an API key with a key box. Maya pastes a test key into the masked field and saves it. The chat only shows that a key was saved.">
+<img src="assets/clips/08-keybox.gif" alt="Pip asks for an API key with a key box. Maya pastes a test key into the masked field and saves it. The chat only shows that a key was saved.">
 
 When an agent needs a secret, it asks with a key box. The value goes to a file on your machine, never into
 the chat, the database or a prompt.
 
 ### 9. Feedback that sticks
-<img src="assets/clips/09-feedback.gif" width="720" alt="Quill's first draft is too long. Maya reacts with a thumbs-down and a note. The next draft follows the note.">
+<img src="assets/clips/09-feedback.gif" alt="Quill's first draft is too long. Maya reacts with a thumbs-down and a note. The next draft follows the note.">
 
 A reaction with a note goes into the agent's next prompt, so the next answer changes.
 
 ### 10. Weeks later
-<img src="assets/clips/10-weeks.gif" width="720" alt="Three weeks later, four more requests create four more agents. The sidebar fills with channels and the shared context compacts.">
+<img src="assets/clips/10-weeks.gif" alt="Three weeks later, four more requests create four more agents. The sidebar fills with channels and the shared context compacts.">
 
 New kinds of work keep creating agents and channels. The shared context compacts old work into a summary, so
 every agent starts from the same picture. Nobody configured this.
