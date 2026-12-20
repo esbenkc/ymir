@@ -19,10 +19,10 @@ More flags: `--home DIR` (keep the demo office in a folder), `--port N`, `--host
 
 ```json
 {
-  "title": "From nothing to an office",
-  "user": "Maya",
-  "about": "Maya Ortiz runs Spokewise alone ... Every person, company and number in this story is invented.",
-  "focus_names": {"signups go last week": "Signup report", ...},
+  "title": "Steve builds the phone",
+  "user": "Steve",
+  "about": "Steve, 2005: a small team is told to build a phone ...",
+  "focus_names": {"hate about their phones": "Phone complaints", ...},
   "scenes": [ ... ],
   "turns": [ ... ]
 }
@@ -37,7 +37,7 @@ More flags: `--home DIR` (keep the demo office in a folder), `--port N`, `--host
 
 ```json
 {"n": 1, "title": "One question", "caption": "...", "steps": [
-  {"id": "ask", "post": "How did signups go last week?", "open": true, "clip": "01-ask",
+  {"id": "ask", "post": "What do people hate about their phones?", "open": true, "clip": "01-ask",
    "caption": "Odin answers in a thread, with a live trace"},
   {"pause": 2.5}
 ]}
@@ -63,9 +63,9 @@ step marks where `scripts/record_demo.py` starts a short clip (`assets/clips/<na
 ## Turns
 
 ```json
-{"match": {"agent": "odin", "kind": "reply", "contains": "signups go last week"},
- "live": ["Reading data/signups.csv", "Grouping 7 days by city"],
- "reply": {"reply": "**412 new signups** last week ...", "useful": true}}
+{"match": {"agent": "odin", "kind": "reply", "contains": "hate about their phones"},
+ "live": ["Reading notes/interviews.md", "Grouping 40 interviews by complaint"],
+ "reply": {"reply": "**Three complaints** come up in almost every interview ...", "useful": true}}
 ```
 
 In the demo, members look at a channel again after 3 seconds (30 minutes in a real office), and schedules are
@@ -83,5 +83,5 @@ Each turn answers once; the first unused match wins. An unscripted scheduled run
 
 ## Write your own story
 
-Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`. Keep every person,
-company and number invented.
+Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`. The built-in story is a
+homage to the first iPhone; its history beats and sources are in [demo-story.md](demo-story.md).

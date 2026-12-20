@@ -22,7 +22,7 @@ class ArtifactTests(unittest.TestCase):
         self.addCleanup(p.stop)
         self.addCleanup(self.tmp.cleanup)
 
-    def _file(self, rel, data=b"%PDF-1.4 spokewise"):
+    def _file(self, rel, data=b"%PDF-1.4 purple"):
         root = Path("/tmp") / f"ymir-test-{os.getpid()}"
         f = root / rel
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -57,11 +57,11 @@ class ArtifactTests(unittest.TestCase):
 
     def test_embeds_from_text_and_field(self):
         out = {"embeds": [{"url": "https://docs.example.com/d/pilot-brief", "name": "Pilot brief"}]}
-        text = ("Live at https://spokewise-promo.pages.dev/spring. Also https://example.com/riders and once more "
-                "https://spokewise-promo.pages.dev/spring")
+        text = ("Live at https://purple-keynote.pages.dev/spring. Also https://example.com/riders and once more "
+                "https://purple-keynote.pages.dev/spring")
         e = agents.embeds_of(out, text)
         self.assertEqual([x["url"] for x in e],
-                         ["https://docs.example.com/d/pilot-brief", "https://spokewise-promo.pages.dev/spring"])
+                         ["https://docs.example.com/d/pilot-brief", "https://purple-keynote.pages.dev/spring"])
         self.assertEqual(e[0]["name"], "Pilot brief")
         self.assertTrue(all(x["type"] == "embed" for x in e))
 

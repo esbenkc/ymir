@@ -182,14 +182,14 @@ print(json.dumps({"type": "fake_eof", "rest": rest}), flush=True)
             calls[0] += 1
             if sent:
                 return []
-            return [{"text": "#14 Maya: pause, ship the promo first", "sent": lambda: sent.append(1)}]
+            return [{"text": "#14 Steve: pause, ship the promo first", "sent": lambda: sent.append(1)}]
         with tempfile.TemporaryDirectory() as d:
             rc, live, _ = stream._once([sys.executable, "-c", self.SCRIPT], "the task text", d, None, 30, None, None,
                                        steer)
         self.assertEqual(rc, 0)
         self.assertEqual(sent, [1])
         self.assertEqual(live.steered, 1)
-        self.assertEqual(live.result["result"], "saw: #14 Maya: pause, ship the promo first")
+        self.assertEqual(live.result["result"], "saw: #14 Steve: pause, ship the promo first")
         self.assertTrue(any(s["kind"] == "steer" for s in live.steps))
 
     def test_no_steer_closes_stdin_at_once(self):

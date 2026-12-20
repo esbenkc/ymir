@@ -194,17 +194,17 @@ class NotifyTest(WorkerCase):
         self.assertEqual(worker._for_user("Nice launch copy, Juno.\n\nTweak the hero line.\n\n@You quick check: can I ship the banner?"),
                          "@You quick check: can I ship the banner?")
         self.assertEqual(worker._for_user("Promo spend needs approval. @You"), "Promo spend needs approval. @You")
-        with mock.patch.dict(os.environ, {"YMIR_USER": "Maya"}):
-            self.assertEqual(worker._for_user("Juno, hold the banner.\n@Maya approve the payout batch.\nCheers."),
-                             "@Maya approve the payout batch.\nCheers.")
+        with mock.patch.dict(os.environ, {"YMIR_USER": "Steve"}):
+            self.assertEqual(worker._for_user("Juno, hold the banner.\n@Steve approve the payout batch.\nCheers."),
+                             "@Steve approve the payout batch.\nCheers.")
 
     def test_tag_user_uses_the_configured_name(self):
-        os.environ["YMIR_USER"] = "Maya"
+        os.environ["YMIR_USER"] = "Steve"
         m = self.you("Choose a mechanic tier")
         self.answer("odin", reply="Up to you.", tag_user=True)
         self.drain()
         r = self.kids(m["id"])[0]
-        self.assertTrue(r["text"].endswith("@Maya"))
+        self.assertTrue(r["text"].endswith("@Steve"))
         self.assertIn({"kind": "user"}, r["meta"]["mentions"])
         self.assertEqual(len(store.pending_notifications(self.c)), 1)
 
@@ -330,18 +330,18 @@ class OfficeTest(WorkerCase):
 
     def test_remember_writes_a_dated_line(self):
         m = self.you("Keep updates to three bullets")
-        self.answer("odin", reply="Noted.", remember="Maya prefers three-bullet updates")
+        self.answer("odin", reply="Noted.", remember="Steve prefers three-bullet updates")
         self.drain()
         mem = (self.home / "agents" / "odin" / "memory.md").read_text()
-        self.assertIn(f"{date.today().isoformat()}: Maya prefers three-bullet updates", mem)
+        self.assertIn(f"{date.today().isoformat()}: Steve prefers three-bullet updates", mem)
         r = self.kids(m["id"])[0]
         self.assertEqual((r["text"], r["attachments"]), ("Noted.", []))
 
     def test_remember_does_not_double_the_date(self):
-        agents.remember("sol", "2026-11-03: Maya prefers three-bullet updates")
+        agents.remember("sol", "2026-11-03: Steve prefers three-bullet updates")
         line = agents.memory_file("sol").read_text().splitlines()[-1]
         self.assertEqual(line.count("2026-11-03"), 1 if date.today().isoformat() == "2026-11-03" else 0)
-        self.assertTrue(line.endswith(": Maya prefers three-bullet updates"))
+        self.assertTrue(line.endswith(": Steve prefers three-bullet updates"))
 
     def test_memory_is_capped_and_keeps_the_newest(self):
         for i in range(30):
@@ -359,10 +359,10 @@ class UserContextTest(WorkerCase):
                                    q)
 
     def test_about_me_and_rules_land_in_the_ceo_prompt(self):
-        (self.home / "ABOUT_ME.md").write_text("I run Spokewise, a bike-repair marketplace in Lisbon and Porto.\n")
+        (self.home / "ABOUT_ME.md").write_text("I am building a phone in Cupertino.\n")
         (self.home / "RULES.md").write_text("Never change mechanic payouts without asking.\n")
         p = self.prompt()
-        self.assertIn("I run Spokewise", p)
+        self.assertIn("I am building a phone", p)
         self.assertIn("Never change mechanic payouts without asking.", p)
         self.assertIn("<<< ABOUT_ME.md", p)
         self.assertIn("<<< RULES.md", p)

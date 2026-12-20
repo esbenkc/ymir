@@ -85,12 +85,12 @@ class ContextCase(unittest.TestCase):
 
     def test_files_carry_forward_and_newest_entry_stays(self):
         with mock.patch.object(context, "WINDOW_TOKENS", 2400), mock.patch.object(context, "KEEP_TOKENS", 10):
-            first = self.turn("draft payouts", "Wrote /tmp/spokewise/payouts.csv and https://example.com/promo/spring-3/ "
+            first = self.turn("draft payouts", "Wrote /tmp/purple/payouts.csv and https://example.com/promo/spring-3/ "
                               + "spoke " * 320)
             for i in range(4):
                 self.turn(f"t{i}", "reply " + "spoke " * 320)
             context.compact(self.cc)
-            last = self.turn("retry", "patched /tmp/spokewise/refunds.py " + "spoke " * 320)
+            last = self.turn("retry", "patched /tmp/purple/refunds.py " + "spoke " * 320)
             for i in range(3):
                 last = self.turn(f"m{i}", "reply " + "spoke " * 320)
             context.compact(self.cc)
@@ -98,7 +98,7 @@ class ContextCase(unittest.TestCase):
             self.assertIn(f"[e{last}", out)                 # newest entry is never folded, even when over KEEP_TOKENS
             self.assertNotIn(f"[e{first} ", out)
             files = out.split("FILES AND LINKS TOUCHED", 1)[1]
-            for f in ("/tmp/spokewise/payouts.csv", "https://example.com/promo/spring-3/", "/tmp/spokewise/refunds.py"):
+            for f in ("/tmp/purple/payouts.csv", "https://example.com/promo/spring-3/", "/tmp/purple/refunds.py"):
                 self.assertIn(f, files)                     # survives two compactions without the LLM keeping it
 
     def test_render_caps_when_compaction_is_late(self):

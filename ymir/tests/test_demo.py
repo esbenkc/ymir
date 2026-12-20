@@ -68,7 +68,7 @@ class Responder(unittest.TestCase):
         self.assertEqual(names, {"7": "Lisbon launch"})
 
     def test_report_names_unscripted_replies_and_turns_that_never_matched(self):
-        self.assertIsNone(self.s("Maya: what about the bugdet?", "ymir.odin"))     # a typo: no turn matches
+        self.assertIsNone(self.s("Steve: what about the bugdet?", "ymir.odin"))     # a typo: no turn matches
         self.assertIsNone(self.s("summary of the shared memory", "ymir.compact"))   # a helper, not a story turn
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -134,39 +134,38 @@ class SeededOffice(unittest.TestCase):
 
     def test_the_office_grew_from_one_ceo_to_nine_agents_and_eight_channels(self):
         agents = {r["handle"] for r in self.db.execute("SELECT handle FROM agents WHERE status='active'")}
-        self.assertEqual(agents, {"odin", "pip", "wren", "quill", "juno", "ledger", "atlas", "sol", "echo"})
+        self.assertEqual(agents, {"odin", "scott", "ken", "phil", "tim", "tony", "greg", "bas", "jony"})
         chans = {r["name"] for r in self.db.execute("SELECT name FROM channels WHERE status='active'")}
-        self.assertEqual(chans, {"signups", "mechanics", "newsletter", "launch-lisbon", "payouts", "search", "support",
-                                 "reviews"})
+        self.assertEqual(chans, {"purple", "keyboard", "keynote", "carrier", "glass", "unlock", "scrolling", "design"})
         members = {r["agent"] for r in self.db.execute(
-            "SELECT cm.agent FROM channel_members cm JOIN channels ch ON ch.msg_id=cm.msg_id WHERE ch.name='launch-lisbon'")}
-        self.assertTrue({"pip", "wren"} <= members, members)
+            "SELECT cm.agent FROM channel_members cm JOIN channels ch ON ch.msg_id=cm.msg_id WHERE ch.name='carrier'")}
+        self.assertTrue({"scott", "phil"} <= members, members)
 
     def test_more_of_the_same_went_to_the_existing_owner(self):
-        self.assertTrue(any("BERLIN10 is now its own line" in t for t in self.text_of("pip")))
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM agents WHERE title='signups'").fetchone()[0], 1)
+        self.assertTrue(any("Music-app crashes are now their own line" in t for t in self.text_of("scott")))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM agents WHERE title='software'").fetchone()[0], 1)
 
     def test_a_member_dropped_in_with_a_correction(self):
         row = self.db.execute("SELECT m.meta, ch.name FROM messages m JOIN channels ch ON ch.msg_id=m.root_id "
-                              "WHERE m.author='pip' AND m.text LIKE 'Small correction%'").fetchone()
+                              "WHERE m.author='scott' AND m.text LIKE 'Small correction%'").fetchone()
         self.assertIsNotNone(row)
-        self.assertEqual(row["name"], "launch-lisbon")
+        self.assertEqual(row["name"], "carrier")
         self.assertTrue(json.loads(row["meta"]).get("watch"))
 
     def test_the_decision_came_back_as_buttons_and_the_tap_was_carried_on(self):
         chosen = [json.loads(r["meta"]).get("chosen") for r in self.db.execute(
             "SELECT meta FROM messages WHERE author='odin' AND actions!='[]'")]
-        self.assertIn("EUR 1,500", [c and c.get("label") for c in chosen])
-        self.assertTrue(any("Updated: promo EUR 1,500" in t for t in self.text_of("juno")))
+        self.assertIn("Sign with Cingular", [c and c.get("label") for c in chosen])
+        self.assertTrue(any("Updated: Cingular signed" in t for t in self.text_of("tim")))
 
     def test_the_key_box_wrote_only_inside_the_demo_home(self):
-        key = self.home / "config" / "spokewise" / "stripe.env"
-        self.assertEqual(key.read_text().strip(), "STRIPE_KEY=sk_test_demo_not_a_real_key_000")
+        key = self.home / "config" / "purple" / "carrier.env"
+        self.assertEqual(key.read_text().strip(), "CARRIER_KEY=sk_test_demo_not_a_real_key_000")
         self.assertFalse(any("sk_test_demo" in (r[0] or "") for r in self.db.execute("SELECT text FROM messages")))
-        self.assertTrue(any("The key works" in t for t in self.text_of("pip")))
+        self.assertTrue(any("The key works" in t for t in self.text_of("scott")))
 
     def test_a_reaction_note_changed_the_next_answer(self):
-        self.assertTrue(any(t.startswith("Shorter, as you asked") for t in self.text_of("quill")))
+        self.assertTrue(any(t.startswith("Shorter, as you asked") for t in self.text_of("phil")))
 
 
 if __name__ == "__main__":

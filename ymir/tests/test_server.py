@@ -83,9 +83,9 @@ class AuthTests(ServerCase):
         await self.call("GET", "/login?token=x", 403)                               # no token configured
 
     async def test_names_in_state_follow_the_environment(self):
-        with mock.patch.dict(os.environ, {"YMIR_USER": "Maya", "YMIR_CEO_NAME": "Raven"}):
+        with mock.patch.dict(os.environ, {"YMIR_USER": "Steve", "YMIR_CEO_NAME": "Raven"}):
             st = await self.call("GET", "/api/state")
-        self.assertEqual((st["user_name"], st["ceo_name"]), ("Maya", "Raven"))
+        self.assertEqual((st["user_name"], st["ceo_name"]), ("Steve", "Raven"))
 
     async def test_token_by_bearer_or_login_cookie(self):
         with mock.patch.dict(os.environ, {"YMIR_TOKEN": TOKEN}):

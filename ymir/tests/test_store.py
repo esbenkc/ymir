@@ -36,12 +36,12 @@ class Seed(StoreCase):
 
     def test_names_come_from_the_environment(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {
-                "YMIR_HOME": d, "YMIR_USER": "Maya", "YMIR_CEO_NAME": "Raven"}):
+                "YMIR_HOME": d, "YMIR_USER": "Steve", "YMIR_CEO_NAME": "Raven"}):
             c = store.connect()
             try:
                 self.assertEqual(store.get_agent(c, store.ODIN)["name"], "Raven")
                 m = store.post(c, text="hello", author=store.USER, author_kind="human")
-                self.assertEqual(m["author_name"], "Maya")
+                self.assertEqual(m["author_name"], "Steve")
             finally:
                 c.close()
 
@@ -53,14 +53,14 @@ class Seed(StoreCase):
 
 class Mentions(StoreCase):
     def test_at_you_or_the_user_name_tags_the_user_and_queues_a_notification(self):
-        with mock.patch.dict(os.environ, {"YMIR_USER": "Maya"}):
+        with mock.patch.dict(os.environ, {"YMIR_USER": "Steve"}):
             root = self.post("start")
-            for text in ("@you please decide", "@maya please decide", "@Maya: decide"):
+            for text in ("@you please decide", "@steve please decide", "@Steve: decide"):
                 m = store.post(self.c, text=text, author="odin", author_kind="agent", parent_id=root["id"],
                                route_jobs=False)
                 self.assertEqual(m["meta"]["mentions"], [{"kind": "user"}], text)
             self.assertEqual(len(store.pending_notifications(self.c)), 3)
-            self.assertEqual(store.parse_mentions(self.c, "mail maya@example.com or @mayan"), [])
+            self.assertEqual(store.parse_mentions(self.c, "mail steve@example.com or @steven"), [])
 
     def test_an_agent_name_wins_over_the_user_name(self):
         with mock.patch.dict(os.environ, {"YMIR_USER": "Wren"}):
