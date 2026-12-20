@@ -1,0 +1,8 @@
+{
+  "blocks": [
+    {"type":"header","text":{"type":"plain_text","text":"Push to sample/docs"}},
+    {"type":"section","text":{"type":"mrkdwn","text":"Fix the setup guide"},"fields":[{"type":"plain_text","text":"Branch\nmain"},{"type":"plain_text","text":"Commits\n1"}]},
+    {"type":"divider"},
+    {"type":"actions","elements":[{"type":"button","text":{"type":"plain_text","text":"View commit"},"url":"https://example.org/sample/docs/commit/ea91282"}]}
+  ]
+}

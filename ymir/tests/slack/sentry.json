@@ -1,0 +1,10 @@
+{
+  "attachments": [{
+    "color": "#d94848",
+    "title": "New issue in checkout",
+    "title_link": "https://example.org/issues/215",
+    "text": "TypeError in submitOrder",
+    "blocks": [{"type":"context","elements":[{"type":"mrkdwn","text":"Production · first seen in release 2.4"}]}],
+    "footer": "Sentry"
+  }]
+}

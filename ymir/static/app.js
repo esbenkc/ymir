@@ -259,6 +259,7 @@
   }
 
   function applyState(d) {
+    if (d.cards) cardProviders = d.cards;
     if (d.me) S.me = d.me;
     if (d.user_name) S.meName = d.user_name;
     if (d.ceo) S.ceo = d.ceo;
@@ -824,6 +825,71 @@
     el.classList.add("flash");
   }
 
+  let cardProviders = {};
+  function threadCard(m) {
+    if (m.deleted || m.author_kind !== "agent" || m.depth !== 1) return null;
+    const meta = m.meta || {};
+    for (const [name, spec] of Object.entries(cardProviders)) {
+      if (spec.attachment || spec.view !== "orders" || spec.action !== "reply") continue;
+      if (m.author !== spec.author || meta[spec.flag] !== true || meta[spec.resource] !== String(m.id)) continue;
+      const url = "cards/" + encodeURIComponent(name) + "/" + m.id;
+      const read = () => kapi(url);
+      const reply = text => kapi("messages", { body: { text, parent_id: m.id } });
+      return ordersView(read, reply);
+    }
+    return null;
+  }
+
+  function ordersView(read, reply) {
+    const rows = h("div");
+    const box = h("section", { class: "sw-card" }, rows);
+    async function refresh() {
+      try {
+        const d = await read();
+        rows.replaceChildren(h("strong", { text: d.room + " · " + d.done + "/" + d.orders.length + " done" }));
+        for (const o of d.orders) {
+          const done = o.st === "done";
+          const mark = h("button", { class: "cs-btn sm", type: "button", text: "Mark done", onclick: async () => {
+            mark.disabled = true;
+            try {
+              putMsg(await reply("done #" + o.src));
+              renderAll();
+              if (box.isConnected) await refresh();
+            } catch (e) { mark.disabled = false; toast("Reply failed: " + e.message); }
+          } });
+          rows.append(h("details", { class: "sw-ord" },
+            h("summary", { text: (done ? "Done" : "Open") + " #" + o.src + " · " + o.q }),
+            h("p", { text: o.said }),
+            done ? h("small", { text: o.proof.who + " · " + o.proof.t }) : mark));
+        }
+      } catch (e) { rows.textContent = "Checklist unavailable."; }
+    }
+    box.append(h("button", { type: "button", class: "cs-btn sm", text: "Refresh", onclick: refresh }));
+    refresh();
+    return box;
+  }
+
+  // Incoming notifications are plain text. Never pass them through the office markdown parser.
+  function hookBody(m) {
+    const body = h("div", { class: "m-b hook-body" });
+    for (const group of m.meta?.slack?.groups || []) {
+      const section = h("div", { class: "hook-group" });
+      if (/^#[0-9a-f]{6}$/i.test(group.color)) section.style.borderLeftColor = group.color;
+      for (const row of group.rows) {
+        if (row.kind === "divider") { section.append(h("hr")); continue; }
+        const tag = row.kind === "header" ? "strong" : row.kind === "context" ? "small" : "div";
+        const el = h(tag, { class: "hook-" + row.kind });
+        if (/^https?:\/\//i.test(row.url)) {
+          el.append(h("a", { href: row.url, target: "_blank", rel: "noopener noreferrer", text: row.text }));
+        } else el.textContent = row.text;
+        section.append(el);
+      }
+      body.append(section);
+    }
+    if (!body.childElementCount) body.textContent = m.text;
+    return body;
+  }
+
   function msgEl(m, ctx) {
     const k = m.author_kind;
     const ag = k === "agent" ? S.agents.get(m.author) : null;
@@ -838,12 +904,14 @@
     if (k === "system") cls.push("sys");
     if (m.deleted) cls.push("deleted");
     if (meta.action) cls.push("choice");
-    if (canThread || chanLink) cls.push("clickable");
+    const bodyOpens = (canThread || chanLink) && !m.depth;
+    if (bodyOpens) cls.push("clickable");
     const ms = secMs(m.created);
     const time = h("time", { class: "m-t", title: fullTime(ms), text: clock(new Date(ms)) });
 
     const head = k === "system" ? null : h("div", { class: "m-h" },
       h("span", { class: "m-n", text: m.author_name || m.author }),
+      k === "hook" ? h("span", { class: "cs-badge", text: "Webhook" }) : null,
       ag && ag.title ? h("span", { class: "cs-kind", style: { "--kc": agentColor(m.author) }, text: ag.title }) : null,
       chanLink ? h("a", { class: "m-chan", href: `#t${m.id}`, text: `#${chan.name}` }) : null,
       time,
@@ -854,23 +922,26 @@
 
     let body;
     if (m.deleted) body = h("div", { class: "m-b", text: "This message was deleted." });
+    else if (k === "hook") body = hookBody(m);
     else if (m.status === "working" && !String(m.text || "").trim()) body = liveEl(meta.live);
     else body = h("div", { class: "m-b md", html: md(m.text, mentionNames(m)) });
     if (!m.deleted) for (const b of body.querySelectorAll(".sec")) secMark(b, (meta.secrets || {})[b.dataset.name]);
     const trace = !m.deleted && m.status !== "working" && Array.isArray(meta.trace) && meta.trace.length ? traceEl(meta.trace) : null;
 
-    const content = h("div", { class: "m-c" }, head, body, trace, rxEl(m),
+    const content = h("div", { class: "m-c" }, head, body, threadCard(m), trace, rxEl(m),
       k === "system" ? time : null,
       m.deleted ? null : attsEl(m, ctx),
       m.deleted ? null : actsEl(m),
-      canThread || chanLink ? repliesEl(m, chanLink ? chan : null) : null);
+      canThread || chanLink ? repliesEl(m, chanLink ? chan : null) : null,
+      canThread && m.depth && !m.reply_count ? h("button", { type: "button", class: "m-rep m-rep0",
+        onclick: (e) => { e.stopPropagation(); openThreadOf(m); } }, "Reply") : null);
 
     const el = h("div", { class: cls.join(" "), "data-id": String(m.id) }, avatarEl(m), content);
     const tools = !ctx.head && !m.deleted ? toolsEl(m, ctx, canThread) : null;
     if (tools) el.append(tools);
-    if (canThread || chanLink) {
+    if (bodyOpens) {
       el.addEventListener("click", (e) => {
-        if (e.target.closest("a,button,input,textarea,select,summary,details,.att-img,.m-tools,pre,figure.widget")) return;
+        if (e.target.closest("a,button,input,textarea,select,summary,details,.att-img,.m-tools,pre,figure.widget,.sw-card")) return;
         if (String(getSelection() || "").trim()) return;
         openThreadOf(m);
       });
@@ -1239,7 +1310,7 @@
   // ---- rendering: a stream (keyed: a message is rebuilt only when it changed) ----
 
   function sameGroup(a, b) {
-    return a.author === b.author && a.author_kind === b.author_kind && b.author_kind !== "system" && !a.reply_count && !b.reply_count &&
+    return a.author === b.author && a.author_kind === b.author_kind && b.author_kind !== "system" && b.author_kind !== "hook" && !a.reply_count && !b.reply_count &&
       !a.deleted && !b.deleted && secMs(b.created) - secMs(a.created) < 5 * 60000;
   }
 

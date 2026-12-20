@@ -1,0 +1,9 @@
+{
+  "attachments": [{
+    "color": "warning",
+    "title": "[FIRING:1] High latency",
+    "text": "API latency exceeded 500 ms for 5 minutes.",
+    "actions": [{"type":"button","text":"Open dashboard","url":"https://example.org/d/latency"}],
+    "image_url": "https://example.org/charts/latency.png"
+  }]
+}

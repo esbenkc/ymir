@@ -29,7 +29,7 @@ USER = "you"    # the author handle of the human
 RETIRE_DAYS = 14
 AGENT_TURNS_PER_HOUR = 12  # per depth-0 tree, agent messages since the user's newest message there (max 1 h back);
 # above this, agent->agent routing stops and a system line says so
-AUTHOR_KINDS = ("human", "agent", "system")
+AUTHOR_KINDS = ("human", "agent", "system", "hook")
 JOB_KINDS = ("reply", "action", "scheduled", "review", "watch")
 WATCH_GAP_S = 1800  # a member looks at new channel activity at most every 30 min per channel
 RESERVED = {ODIN, USER, "system", "general", "all", "ymir"}
@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS messages(
   root_id INTEGER,                      -- depth-0 ancestor (itself for depth 0)
   depth INTEGER NOT NULL DEFAULT 0,
   author TEXT NOT NULL,                 -- 'you' | agent handle | 'system'
-  author_kind TEXT NOT NULL,            -- human | agent | system
+  author_kind TEXT NOT NULL,            -- human | agent | system | hook
   author_name TEXT NOT NULL DEFAULT '', -- display name
   text TEXT NOT NULL DEFAULT '',
   attachments TEXT NOT NULL DEFAULT '[]', -- [{type:image|file|link|embed, url?, name?, mime?, size?}]
@@ -177,6 +177,12 @@ CREATE TABLE IF NOT EXISTS channels(
   changed REAL NOT NULL,
   last_activity REAL NOT NULL,
   rev INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS hooks(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel INTEGER NOT NULL REFERENCES channels(msg_id),
+  digest TEXT NOT NULL UNIQUE,
+  times TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS channel_members(
   msg_id INTEGER NOT NULL REFERENCES messages(id),  -- the channel
@@ -367,7 +373,7 @@ def post(c: sqlite3.Connection, *, text: str, author: str, author_kind: str, aut
             if depth > MAX_DEPTH:
                 raise TooDeep("max two levels: reply next to this message instead")
             root = p["root_id"] or p["id"]
-        ments = _merge_mentions(c, text, list(mentions))
+        ments = [] if author_kind == "hook" else _merge_mentions(c, text, list(mentions))
         m = dict(meta or {})
         if ments:
             m["mentions"] = ments
@@ -664,7 +670,7 @@ def _active(c: sqlite3.Connection, handle: str) -> bool:
 def route(c: sqlite3.Connection, msg: Dict[str, Any]) -> List[int]:
     """Queue jobs for a new message. Rules:
     - human: tagged agents answer; an untagged message goes to home_agent().
-    - agent: tagged agents answer (not itself), unless the tree passed AGENT_TURNS_PER_HOUR agent messages.
+    - agent: tagged agents answer (including the author), unless the tree passed AGENT_TURNS_PER_HOUR agent messages.
     - system: no routing.
     """
     ments = msg["meta"].get("mentions", [])
@@ -674,7 +680,6 @@ def route(c: sqlite3.Connection, msg: Dict[str, Any]) -> List[int]:
         if not agents:
             agents = [home_agent(c, msg)]
     elif msg["author_kind"] == "agent":
-        agents = [a for a in agents if a != msg["author"]]
         if agents and _agent_turns(c, msg["root_id"] or msg["id"]) > AGENT_TURNS_PER_HOUR:
             _note_unrouted(c, msg, agents)
             agents = []

@@ -777,3 +777,22 @@ body.rz-drag iframe{pointer-events:none}
 .sec-in:focus{border-color:var(--cs-accent,#007aff)}
 .sec-s{font-size:12px;color:var(--sage);margin-top:4px;min-height:0}
 .sec.saved .sec-s{color:var(--moss)}
+
+.m-rep.m-rep0{display:none}
+@media (max-width:760px){.m-rep.m-rep0{display:inline-flex}}
+.sw-card{margin-top:6px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow-wrap:anywhere}
+.sw-card strong{display:block;margin-bottom:8px}
+.sw-ord{border-top:1px solid var(--line);padding:8px 0}
+.sw-ord summary{cursor:pointer}
+.sw-ord p{white-space:pre-wrap;margin:6px 0}
+
+.hook-body{display:grid;gap:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.hook-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;border-left:4px solid var(--line);padding:4px 12px}
+.hook-group>*{grid-column:1/-1}
+.hook-group hr{width:100%;border:0;border-top:1px solid var(--line);margin:2px 0}
+.hook-group a{color:var(--cs-accent)}
+.hook-group .hook-field{grid-column:auto;font-size:14px}
+.hook-field::first-line{font-weight:600}
+.hook-context{color:var(--moss)}
+.hook-button a{display:inline-block;border:1px solid var(--line);border-radius:8px;padding:5px 10px;text-decoration:none;font-weight:600;font-size:13px}
+@media (max-width:560px){.hook-group .hook-field{grid-column:1/-1}}

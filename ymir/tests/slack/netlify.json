@@ -1,0 +1,10 @@
+{
+  "text": "Deploy published",
+  "attachments": [{
+    "color": "good",
+    "title": "Site build 418",
+    "title_link": "https://example.org/deploys/418",
+    "fields": [{"title":"Branch","value":"main","short":true},{"title":"Context","value":"production","short":true}],
+    "footer": "Netlify"
+  }]
+}
