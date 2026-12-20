@@ -22,7 +22,7 @@ A channel is a pinned thread with an owner agent that runs on a schedule.
 
 - When you say plainly that something recurs ("every morning", "keep this running"), the CEO creates or picks an
   agent and promotes the thread to a channel in the same answer.
-- Otherwise it proposes the channel with one button, for example "Make channel #signups (weekdays 08:00)".
+- Otherwise it proposes the channel with one button, for example "Make channel #purple (weekdays 08:00)".
 - When the schedule stops, the channel goes back to being a thread.
 
 For a new channel the CEO decides the agents in this order:
@@ -39,7 +39,7 @@ when its role adds something, for example a correction. Everyone answers when ta
 
 ## Tags
 
-- `@handle` or `@Name` tags an agent. A one-word title that exactly one agent has also works (`@signups`).
+- `@handle` or `@Name` tags an agent. A one-word title that exactly one agent has also works (`@software`).
 - Agents tag each other and the CEO. When an agent tags the CEO, the CEO checks the work, decides, or asks you.
 - `@you` (or your `YMIR_USER` name) marks a message for you. With `tag_user`, Ymir also runs `YMIR_NOTIFY_CMD`.
 

@@ -172,17 +172,17 @@ Every agent turn ends in one JSON object. This one answers you and creates an ag
 
 ```json
 {
-  "reply": "Pip takes this: every weekday at 07:00 she posts new signups and anything odd here in #signups.",
+  "reply": "Scott takes this: every weekday at 07:00 he posts what broke in the overnight build here in #purple.",
   "create_agent": {
-    "handle": "pip",
-    "name": "Pip",
-    "title": "signups",
-    "charter": "## Goal\nA short morning report on new signups.\n## Done when\n...",
+    "handle": "scott",
+    "name": "Scott",
+    "title": "software",
+    "charter": "## Goal\nA short morning report on the overnight build.\n## Done when\n...",
     "schedule": "weekdays:07:00",
     "model": "sonnet",
     "access": {"level": "read"}
   },
-  "promote": {"name": "signups"},
+  "promote": {"name": "purple"},
   "actions": [],
   "useful": true
 }

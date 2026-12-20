@@ -61,5 +61,5 @@ The mock driver picks its answer, first match wins, from:
 3. `YMIR_MOCK_FILE`: a JSON file `{tag: text}` (the tests use this);
 4. a short generic answer, so `ymir serve` with the mock driver still replies.
 
-A dict answer can hold `{"reply": "<raw model text>", "live": ["Reading signups.csv", ...], "delay_s": 0.6}`:
+A dict answer can hold `{"reply": "<raw model text>", "live": ["Reading builds/nightly.log", ...], "delay_s": 0.6}`:
 the steps play as a live trace before the text is returned. `YMIR_MOCK_SPEED` scales the delays (0 = instant).

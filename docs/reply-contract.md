@@ -31,14 +31,14 @@ object is found, Ymir asks the model once to rewrite its answer as one JSON obje
 ## create_agent
 
 ```json
-{"handle": "pip", "name": "Pip", "title": "signups",
+{"handle": "scott", "name": "Scott", "title": "software",
  "charter": "## Goal\n...\n## Done when\n...\n## Recurring\n...\n## Constraints\n...",
  "schedule": "weekdays:07:00", "model": "sonnet", "kind": "task",
  "access": {"level": "read", "tools": [], "can": [], "ask_first": []}}
 ```
 
 - `handle`: lowercase, one word, unique. `name`: shown in the UI. `title`: a very short role. A one-word title
-  that exactly one agent has works as a tag too (`@signups`).
+  that exactly one agent has works as a tag too (`@software`).
 - `charter`: self-contained markdown. It is the agent's whole job description.
 - `model`: passed to the driver as is (for `claude`: `opus`, `sonnet`, `haiku`, or a full model name).
 - `kind`: `task` agents retire when idle; `permanent` agents do not.
@@ -67,7 +67,7 @@ Any other payload goes back to the agent as context for its next turn.
 
 ````
 ```chart
-{"type": "line", "title": "Weekly signups", "x": ["W1", "W2", "W3"], "series": [{"name": "signups", "values": [12, 19, 31]}]}
+{"type": "line", "title": "Crashes per week", "x": ["W1", "W2", "W3"], "series": [{"name": "crashes", "values": [63, 41, 22]}]}
 ```
 ````
 

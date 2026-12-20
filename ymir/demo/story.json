@@ -132,7 +132,7 @@
       "match": {"agent": "odin", "kind": "reply", "contains": "hate about their phones"},
       "live": ["Reading notes/interviews.md", "Grouping 40 interviews by complaint", "Checking this year's best sellers"],
       "reply": {
-        "reply": "**Three complaints** come up in almost every interview:\n\n- Tiny plastic keys, and menus five levels deep\n- The carrier decides what the phone can do\n- The web on a phone is a small, broken copy of the real web\n\nThe best seller this year is a thin flip phone. People like how it looks, not how it works.\n\nSource: `notes/interviews.md`, 40 interviews.",
+        "reply": "**Three complaints** come up in almost every interview:\n\n- Tiny plastic keys, and menus five levels deep\n- The carrier decides what the phone can do\n- The web on a phone is a small, broken copy of the real web\n\nA top seller this year is a thin flip phone. People like how it looks, not how it works.\n\nSource: `notes/interviews.md`, 40 interviews.",
         "useful": true
       }
     },
@@ -264,14 +264,14 @@
       "match": {"agent": "odin", "kind": "action"},
       "prompt": "cingular",
       "reply": {
-        "reply": "Done: Cingular.\n\n@Tim please put it in the plan. Phil can say it on stage in January.",
+        "reply": "Done: Cingular.\n\n@Tim please put it in the plan. It goes into the keynote in January.",
         "useful": true
       }
     },
     {
       "match": {"agent": "tim", "kind": "reply", "contains": "put it in the plan"},
       "reply": {
-        "reply": "Updated: Cingular signed as the only US carrier. Phil announces it on stage at Macworld on January 9.",
+        "reply": "Updated: Cingular signed as the only US carrier. It goes into the keynote at Macworld on January 9.",
         "useful": true
       }
     },
