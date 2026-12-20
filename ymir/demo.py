@@ -59,7 +59,17 @@ class Script:
         self.turns: List[Dict[str, Any]] = story["turns"]
         self.names: Dict[str, str] = story.get("focus_names") or {}
         self.used: set = set()
+        self.missed: List[str] = []                  # unscripted replies/actions: the mock's generic answer went out
         self.lock = threading.Lock()
+
+    def report(self) -> None:
+        """After the story: say on stderr which calls found no turn and which turns never matched (a typo in a
+        match makes the mock's generic answer appear in the story instead)."""
+        unused = [f"turn {i + 1} ({(t.get('match') or {}).get('agent')}: {(t.get('match') or {}).get('contains', '')!r})"
+                  for i, t in enumerate(self.turns) if i not in self.used]
+        for label, items in (("calls had no scripted turn", self.missed), ("turns never matched", unused)):
+            if items:
+                print(f"story: {len(items)} {label}: " + "; ".join(items), file=sys.stderr, flush=True)
 
     def focus_names(self, prompt: str) -> str:
         """The worker names long threads for the focus row (focus.py): one JSON object {id: name}. A rename check
@@ -84,6 +94,8 @@ class Script:
         agent = parts[1]
         if agent == "focus":
             return self.focus_names(prompt)
+        if agent == "compact":                      # the context summary (context.py): the mock's answer is fine
+            return None
         kind = llm.turn_kind(prompt)
         focus = (llm.focus_text(prompt) or prompt).lower()
         low = prompt.lower()
@@ -99,8 +111,9 @@ class Script:
                 self.used.add(i)
                 return {"reply": json.dumps(t["reply"], ensure_ascii=False), "live": t.get("live") or [],
                         "delay_s": float(t.get("delay_s", 0.6))}
-        if "YOUR TASK:" in prompt and kind in ("scheduled", "watch"):
-            return json.dumps({"reply": "", "useful": False})
+            if "YOUR TASK:" in prompt and kind in ("scheduled", "watch"):
+                return json.dumps({"reply": "", "useful": False})
+            self.missed.append(f"{agent} {kind} {' '.join(focus.split()[:6])!r}")
         return None
 
 
@@ -296,16 +309,18 @@ def prepare(home: Path, story: Dict[str, Any]) -> Script:
     return script
 
 
-def pick_port(host: str, want: int = 8080) -> int:
-    """8080 when it is free, else any free port (an explicit --port that is taken fails in `serve` with one line)."""
-    for port in (want, 0):
+def pick_port(host: str, want: int = 8080, fallback: bool = True) -> Optional[int]:
+    """`want` when it is free, else any free port; None when `want` is taken and there is no fallback."""
+    for port in (want, 0) if fallback else (want,):
         with socket.socket() as s:
             try:
                 s.bind((host, port))
             except OSError:
                 continue
             return s.getsockname()[1]
-    raise OSError("no free port")
+    if fallback:
+        raise OSError("no free port")
+    return None
 
 
 def wait_port(host: str, port: int, timeout: float = 30.0) -> None:
@@ -332,15 +347,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--no-open", action="store_true", help="do not open a browser")
     a = ap.parse_args(argv)
 
-    story = load_story(a.story)
+    try:
+        story = load_story(a.story)
+    except (OSError, ValueError, KeyError) as e:
+        ap.error(f"cannot read the story {a.story}: {e}")
     n_scenes = len(story["scenes"])
     if not 1 <= a.scene <= n_scenes:
         ap.error(f"--scene must be 1-{n_scenes}")
+    # A taken --port fails here: the player would otherwise find the other program's server and play into it.
+    if a.port is not None and pick_port(a.host, a.port, fallback=False) is None:
+        ap.error(f"port {a.port} is in use; pick a free one with --port N, or leave --port out")
     home = (a.home or Path(tempfile.mkdtemp(prefix="ymir-demo-"))).expanduser().resolve()
     home.mkdir(parents=True, exist_ok=True)
     pace = FAST if a.fast else NORMAL
     os.environ["YMIR_MOCK_SPEED"] = "0" if a.seed or a.scene > 1 else str(pace)
-    prepare(home, story)
+    script = prepare(home, story)
     if a.port is None:
         a.port = pick_port(a.host)
     url = f"http://{a.host}:{a.port}/"
@@ -356,6 +377,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             all_scenes = [s["n"] for s in story["scenes"]]
             if a.seed:
                 p.play(all_scenes, pace=0)
+                script.report()
                 print(f"Seeded: the whole story is in the office at {url}", flush=True)
                 return
             before = [n for n in all_scenes if n < a.scene]
@@ -364,6 +386,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             os.environ["YMIR_MOCK_SPEED"] = str(pace)
             time.sleep(1.5 * pace)
             p.play([n for n in all_scenes if n >= a.scene], pace=pace)
+            script.report()
             print(f"The story is over. The office stays open at {url} (Ctrl+C to stop).", flush=True)
         except Exception as e:  # the server keeps running; say what broke
             print(f"demo player stopped: {e!r}", file=sys.stderr, flush=True)

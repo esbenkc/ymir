@@ -2,6 +2,8 @@
 store (mock driver, no network). It checks what a visitor should see: the agents and channels the story creates, the
 member's drop-in, the decision button, the key box writing only inside the demo home, and a reaction note that changes
 the next answer."""
+import contextlib
+import io
 import json
 import os
 import socket
@@ -65,6 +67,32 @@ class Responder(unittest.TestCase):
                                   "ymir.focus"))
         self.assertEqual(names, {"7": "Lisbon launch"})
 
+    def test_report_names_unscripted_replies_and_turns_that_never_matched(self):
+        self.assertIsNone(self.s("Maya: what about the bugdet?", "ymir.odin"))     # a typo: no turn matches
+        self.assertIsNone(self.s("summary of the shared memory", "ymir.compact"))   # a helper, not a story turn
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.s.report()
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("1 calls had no scripted turn: odin reply", lines[0])
+        self.assertIn("2 turns never matched: turn 1 (pip", lines[1])
+        self.assertIn("turn 2 (odin: 'budget')", lines[1])
+
+
+class Cli(unittest.TestCase):
+    def test_a_taken_port_fails_before_the_office_starts(self):
+        with socket.socket() as busy, tempfile.TemporaryDirectory() as tmp:
+            busy.bind(("127.0.0.1", 0))
+            busy.listen()
+            home = Path(tmp) / "office"
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as cm:
+                demo.main(["--port", str(busy.getsockname()[1]), "--no-open", "--home", str(home)])
+            self.assertEqual(cm.exception.code, 2)
+            self.assertIn("is in use", err.getvalue())
+            self.assertFalse(home.exists(), "nothing may start (or play into the other server) on a taken port")
+
 
 @unittest.skipIf(os.environ.get("YMIR_SKIP_SLOW"), "YMIR_SKIP_SLOW is set")
 class SeededOffice(unittest.TestCase):
@@ -102,6 +130,7 @@ class SeededOffice(unittest.TestCase):
 
     def test_the_story_played_to_the_end(self):
         self.assertTrue(any(line.startswith("Seeded") for line in self.out), "".join(self.out[-30:]))
+        self.assertEqual([x for x in self.out if x.startswith("story:")], [], "every call scripted, every turn used")
 
     def test_the_office_grew_from_one_ceo_to_nine_agents_and_eight_channels(self):
         agents = {r["handle"] for r in self.db.execute("SELECT handle FROM agents WHERE status='active'")}
