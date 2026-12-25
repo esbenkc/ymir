@@ -1,0 +1,73 @@
+name: Desktop spike (pywebview)
+
+# Candidate A of the wrapper comparison: pywebview + PyInstaller, one process. Builds the app on three targets,
+# then packaging/desktop/smoke.py starts it on the runner and writes numbers, screenshots and logs. Nothing is
+# published: the output is workflow artifacts only.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: pywebview ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, label: mac-arm64 }
+          - { os: macos-15-intel, label: mac-x64 }
+          - { os: windows-latest, label: win-x64 }
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          python -m pip install . "pywebview>=6" pyinstaller
+          start=$(date +%s)
+          pyinstaller --noconfirm --distpath build/dist --workpath build/work packaging/desktop/ymir.spec
+          echo "build seconds: $(( $(date +%s) - start ))"
+      - name: Package (the file a person downloads)
+        run: |
+          mkdir -p out
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            # One ad-hoc signature over the whole bundle: Apple Silicon runs no unsigned code.
+            codesign --force --deep -s - build/dist/Ymir.app
+            codesign --verify --deep --strict --verbose=2 build/dist/Ymir.app
+            hdiutil create -volname Ymir -srcfolder build/dist/Ymir.app -ov -format UDZO "out/Ymir-${{ matrix.label }}.dmg"
+          else
+            (cd build/dist && 7z a -tzip -mx=9 "../../out/Ymir-${{ matrix.label }}.zip" Ymir > /dev/null)
+          fi
+          ls -l out
+      - name: Smoke (start it like a person, drive it, quit it)
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            python packaging/desktop/smoke.py --app build/dist/Ymir.app --cli build/dist/Ymir.app/Contents/MacOS/ymir \
+              --installer "out/Ymir-${{ matrix.label }}.dmg" --out out/smoke --label "pywebview ${{ matrix.label }}"
+          else
+            python packaging/desktop/smoke.py --app build/dist/Ymir/ymir-desktop.exe --cli build/dist/Ymir/ymir.exe \
+              --installer "out/Ymir-${{ matrix.label }}.zip" --out out/smoke --label "pywebview ${{ matrix.label }}"
+          fi
+      - name: Results
+        if: always()
+        run: cat out/smoke/results.json || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: spike-pywebview-${{ matrix.label }}
+          path: |
+            out/smoke/*.json
+            out/smoke/*.png
+            out/smoke/*.log
+          retention-days: 5
