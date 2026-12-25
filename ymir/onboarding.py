@@ -312,12 +312,14 @@ def demo_start() -> str:
 
 def view(c) -> Dict[str, Any]:
     """The state file plus what can be seen without asking the user: a signed-in model and a first message make
-    their rows done by themselves."""
+    their rows done by themselves. Outside the desktop app: nothing to show, and no state file is made."""
+    if not enabled():
+        return {"show": False, "start": "office", "todo": 0, "model_waits": False}
     with _lock:
         d = load(c)
         changed = False
         pr = dict(_probe)
-        if not pr and enabled():
+        if not pr:
             pr = {"state": "checking"}
             probe_soon()
         if d["steps"]["model"]["state"] == "todo" and pr.get("state") == "ready":
@@ -332,11 +334,11 @@ def view(c) -> Dict[str, Any]:
         about = about_file().read_text(encoding="utf-8")[:20000]
     except OSError:
         about = ""
-    show = enabled() and bool(todo)
+    show = bool(todo)
     return {"show": show, "start": "welcome" if show and not d.get("office") else "office",
             "todo": len(todo), "steps": d["steps"], "finished": d["finished"],
             "probe": {k: pr.get(k) for k in ("state", "bin", "version", "auth", "git", "at")},
             "login": {"running": running, "started": _login["started"], "ended": _login["ended"]},
             "demo": {"url": _demo["url"] if _demo["proc"] is not None and _demo["proc"].poll() is None else None},
             "user": str(store.settings().get("user") or ""), "about": about,
-            "model_waits": enabled() and not llm.is_mock() and pr.get("state") not in ("ready", "checking")}
+            "model_waits": not llm.is_mock() and pr.get("state") not in ("ready", "checking")}

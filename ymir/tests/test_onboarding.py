@@ -97,6 +97,7 @@ class StateTest(Case):
         self.assertFalse(onboarding.view(self.c)["show"])
         self.assertTrue(onboarding.model_ready())
         self.assertEqual(self.calls(), [])
+        self.assertFalse(onboarding.path().exists())                      # `ymir serve` gets no new file
 
     def test_skip_and_reopen_are_one_mechanism_and_survive_a_restart(self):
         onboarding.step(self.c, "demo", "skip")
