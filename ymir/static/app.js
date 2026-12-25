@@ -2763,27 +2763,6 @@
     poll();
     setup();
     window.addEventListener("focus", setup);
-    updateNotice();
-    setInterval(updateNotice, 30 * 60 * 1000);
-  }
-
-  // A newer version exists (ymir/update.py): one line on top with the version number and a link to the download.
-  // The server decides where the link may go. The first call may come before the check has an answer, so ask once
-  // more after 20 s. Off outside the desktop app.
-  async function updateNotice(again) {
-    let u, T = {};
-    try { u = await kapi("update"); } catch (e) { return; }
-    if (u.on && !u.newer && !u.checked && !again) setTimeout(() => updateNotice(true), 20000);
-    const old = document.getElementById("update-bar");
-    if (!u.newer || !u.url) { if (old) old.remove(); return; }
-    if (old && old.dataset.v === u.latest) return;
-    try { T = await (await fetch("static/strings.json")).json(); } catch (e) { /* ids show */ }
-    const t = (id) => T[id] || `[${id}]`;
-    const bar = h("div", { id: "update-bar", class: "update-bar" },
-      h("span", { text: `${t("app.update.notice")} ${u.latest}` }),
-      h("a", { class: "cs-btn outline sm", href: u.url, target: "_blank", rel: "noopener noreferrer", text: t("app.update.button") }));
-    bar.dataset.v = u.latest;
-    if (old) old.replaceWith(bar); else $("#main").prepend(bar);
   }
 
   // The desktop app's first run (ymir/onboarding.py, static/welcome.js): a bar while rows of the first-run screen
@@ -2795,13 +2774,15 @@
     let pre = null;
     try { pre = sessionStorage.getItem("ymir-prefill"); sessionStorage.removeItem("ymir-prefill"); } catch (e) { /* no storage */ }
     if (pre) MAIN.prefillText(pre);
-    if (o.show || o.model_waits) { try { T = await (await fetch("static/strings.json")).json(); } catch (e) { /* ids show */ } }
+    if (o.show || o.model_waits || o.update) { try { T = await (await fetch("static/strings.json")).json(); } catch (e) { /* ids show */ } }
     const t = (id) => T[id] || `[${id}]`;
     const put = (id, on, make) => {
       const old = document.getElementById(id);
       if (old) old.remove();
       if (on) make();
     };
+    put("update-bar", o.update, () => $("#main").prepend(h("a", { id: "update-bar", class: "setup-bar", href: o.update.url,
+      target: "_blank", rel: "noopener", text: `${t("app.update.notice")} ${o.update.version}` })));
     put("setup-bar", o.show, () => $("#main").prepend(h("a", { id: "setup-bar", class: "setup-bar", href: "welcome",
       text: `${t("onb.bar.finish")} (${4 - o.todo} / 4)` })));
     put("no-model", o.model_waits, () => $("#main-compose").before(h("div", { id: "no-model", class: "no-model" },

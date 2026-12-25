@@ -105,7 +105,7 @@ class Home:
     def env(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         e = {"YMIR_HOME": str(self.dir), "YMIR_DRIVER": "claude", "YMIR_CLAUDE_BIN": str(self.claude),
              "YMIR_NO_WARM": "1", "YMIR_DESKTOP_TEST": "1", "YMIR_DEMO_ARGS": "--seed",
-             "YMIR_UPDATE_FEED": "http://127.0.0.1:9/none"}
+             "YMIR_UPDATE_URL": "http://127.0.0.1:9/none"}
         e.update(extra or {})
         return e
 
@@ -551,9 +551,9 @@ class Smoke:
             r.shot()
         self.row("reopen", reopen)
 
-        def b6(r: Row) -> None:                                         # the office page asks for the update notice
-            wait(lambda: "update check" in h.log(), 40, 0.5)
-            lines = [ln for ln in h.log().splitlines() if "update check" in ln]
+        def b6(r: Row) -> None:                                         # the app asks the feed once per start
+            wait(lambda: "update check" in h.new_log(), 40, 0.5)
+            lines = [ln for ln in h.new_log().splitlines() if "update check" in ln]
             r.log("the update feed of this run is a dead local port; app log: " + " | ".join(lines))
             r.check("the update check failed with one log line", 1, sum("update check failed" in ln for ln in lines))
             r.check("no update bar in the window", True, h.js("!document.getElementById('update-bar')"))

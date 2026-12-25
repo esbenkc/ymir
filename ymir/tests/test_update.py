@@ -8,16 +8,14 @@ import os
 import socket
 import tempfile
 import threading
-import time
 import unittest
-from pathlib import Path
 from unittest import mock
 
-from ymir import update
+from ymir import onboarding, store, update
 
 
 class Feed:
-    """Serves whatever `self.answer` holds: (status, body bytes). Counts the requests and keeps the headers."""
+    """Serves whatever `answer` holds: (status, body bytes). Counts the requests and keeps the last headers."""
 
     def __init__(self) -> None:
         feed = self
@@ -42,41 +40,12 @@ class Feed:
         self.url = f"http://127.0.0.1:{self.srv.server_address[1]}/latest.json"
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
-    def release(self, tag: str, url: str = "https://github.com/esbenkc/ymir/releases/tag/x", **more) -> None:
+    def release(self, tag, url: str = "https://github.com/esbenkc/ymir/releases/tag/x", **more) -> None:
         self.answer = (200, json.dumps({"tag_name": tag, "html_url": url, **more}).encode())
 
     def close(self) -> None:
         self.srv.shutdown()
         self.srv.server_close()
-
-
-class Case(unittest.TestCase):
-    def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
-        self.feed = Feed()
-        self.env = mock.patch.dict(os.environ, {"YMIR_HOME": self.tmp.name, "YMIR_DESKTOP": "1", "YMIR_UPDATE_FEED": self.feed.url})
-        self.env.start()
-        os.environ.pop("YMIR_UPDATE_CHECK", None)
-        self.ver = mock.patch.object(update, "current", return_value="0.1.0")
-        self.ver.start()
-
-    def tearDown(self) -> None:
-        self.wait_idle()
-        self.ver.stop()
-        self.env.stop()
-        self.feed.close()
-        self.tmp.cleanup()
-
-    def wait_idle(self) -> None:
-        end = time.time() + 10
-        while update._running and time.time() < end:
-            time.sleep(0.02)
-
-    def view(self) -> dict:
-        """What the UI gets once the background check has ended."""
-        update.view()
-        self.wait_idle()
-        return update.view()
 
 
 class VersionTest(unittest.TestCase):
@@ -88,141 +57,166 @@ class VersionTest(unittest.TestCase):
         self.assertFalse(update.newer("0.1", "0.1.0"))
         self.assertFalse(update.newer("0.0.9", "0.1.0"))
 
-    def test_a_prerelease_or_a_word_is_never_newer(self) -> None:
-        for tag in ("0.2.0rc1", "0.2.0-beta", "nightly", "", "9.9.9; rm -rf /"):
+    def test_a_prerelease_a_word_or_a_number_is_never_newer(self) -> None:
+        for tag in ("0.2.0rc1", "0.2.0-beta", "nightly-20261225", "desktop-v9", "", "9.9.9; rm -rf /", 7, None, ["9"]):
             self.assertFalse(update.newer(tag, "0.1.0"), tag)
 
-    def test_the_link_stays_on_the_projects_own_pages(self) -> None:
-        ok = "https://github.com/esbenkc/ymir/releases/tag/v0.1.1"
-        self.assertEqual(update.safe_link(ok), ok)
-        self.assertEqual(update.safe_link("https://useymir.com/"), "https://useymir.com/")
-        for bad in ("https://evil.example/ymir.dmg", "http://github.com/esbenkc/ymir/releases", "https://github.com/someone/ymir",
-                    "https://github.com/esbenkc/ymir-evil/releases", "https://github.com.evil.example/esbenkc/ymir/",
-                    "https://user" + "@" + "github.com/esbenkc/ymir/",   # split: the privacy gate reads it as an email
-                    "javascript:alert(1)", "file:///etc/passwd", None, 7,
-                    "https://github.com:8443/esbenkc/ymir/"):
-            self.assertEqual(update.safe_link(bad), update.RELEASES, bad)
+    def test_the_page_is_built_from_a_plain_tag_only(self) -> None:
+        self.assertEqual(update.page("v0.1.1"), "https://github.com/esbenkc/ymir/releases/tag/v0.1.1")
+        self.assertEqual(update.page(" 0.2 "), "https://github.com/esbenkc/ymir/releases/tag/0.2")
+        for tag in ("v0.1.1/../../../evil/repo", "v0.1.1?x=1", "v0.1.1#frag", "0.1.1%2e%2e", "..", "v0.1.1\\evil", ""):
+            with self.assertRaises(ValueError, msg=tag):
+                update.page(tag)
 
 
-class NoticeTest(Case):
-    def test_a_newer_release_gives_a_notice_with_its_number_and_link(self) -> None:
-        self.feed.release("v0.1.1", "https://github.com/esbenkc/ymir/releases/tag/v0.1.1")
-        with self.assertLogs("ymir.update", "INFO") as logs:
-            v = self.view()
-        self.assertEqual((v["on"], v["newer"], v["latest"], v["current"]), (True, True, "0.1.1", "0.1.0"))
-        self.assertEqual(v["url"], "https://github.com/esbenkc/ymir/releases/tag/v0.1.1")
-        self.assertIn("feed=local", "\n".join(logs.output))
+class CheckTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.feed = Feed()
+        self.env = mock.patch.dict(os.environ, {"YMIR_HOME": self.tmp.name, "YMIR_UPDATE_URL": self.feed.url})
+        self.env.start()
+        os.environ.pop("YMIR_NO_UPDATE_CHECK", None)
+        self.ver = mock.patch.object(update, "__version__", "0.1.0")
+        self.ver.start()
+        update._found.clear()
 
-    def test_the_same_version_gives_no_notice(self) -> None:
-        self.feed.release("v0.1.0")
-        v = self.view()
-        self.assertEqual((v["newer"], v["latest"], v["url"]), (False, None, None))
-        self.assertIsNotNone(v["checked"])
+    def tearDown(self) -> None:
+        update._found.clear()
+        self.ver.stop()
+        self.env.stop()
+        self.feed.close()
+        self.tmp.cleanup()
 
-    def test_the_first_answer_does_not_wait_for_the_feed(self) -> None:
+    def test_a_newer_release_is_found_with_its_number_and_page(self) -> None:
         self.feed.release("v0.1.1")
-        gate = threading.Event()
-        real = update.fetch
-        with mock.patch.object(update, "fetch", side_effect=lambda url: (gate.wait(5), real(url))[1]):
-            t0 = time.time()
-            v = update.view()
-            self.assertLess(time.time() - t0, 0.5)
-            self.assertEqual((v["newer"], v["checked"]), (False, None))
-            gate.set()
-            self.wait_idle()
-        self.assertTrue(update.view()["newer"])
+        with self.assertLogs("ymir.update", "INFO") as logs:
+            got = update.check()
+        self.assertEqual(got, {"version": "0.1.1", "url": "https://github.com/esbenkc/ymir/releases/tag/v0.1.1"})
+        self.assertEqual(update.found(), got)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("feed=local", logs.output[0])
 
-    def test_no_release_yet_is_silent_with_one_log_line(self) -> None:
+    def test_the_first_run_screen_and_the_office_get_the_notice(self) -> None:
+        self.feed.release("v0.1.1")
+        with self.assertLogs("ymir.update", "INFO"), mock.patch.dict(os.environ, {"YMIR_DESKTOP": "1"}):
+            update.check()
+            c = store.connect()
+            try:
+                self.assertEqual(onboarding.view(c)["update"]["version"], "0.1.1")
+            finally:
+                c.close()
+
+    def test_the_same_or_an_older_version_is_not_offered(self) -> None:
+        for tag in ("v0.1.0", "0.1", "v0.0.9"):
+            self.feed.release(tag)
+            with self.assertLogs("ymir.update", "INFO") as logs:
+                self.assertIsNone(update.check(), tag)
+            self.assertIn("nothing newer", logs.output[0])
+            self.assertIsNone(update.found())
+
+    def test_no_release_yet_is_one_quiet_line(self) -> None:
         self.feed.answer = (404, b'{"message": "Not Found"}')
         with self.assertLogs("ymir.update", "INFO") as logs:
-            v = self.view()
-        self.assertFalse(v["newer"])
+            self.assertIsNone(update.check())
         self.assertEqual(len(logs.output), 1)
-        self.assertIn("no release (404)", logs.output[0])
-        self.assertNotIn("WARNING", logs.output[0])
+        self.assertTrue(logs.output[0].startswith("INFO"))
+        self.assertIn("no release is published yet", logs.output[0])
 
-    def test_offline_is_silent_with_one_warning(self) -> None:
+    def test_offline_is_one_warning_and_no_notice(self) -> None:
         with socket.socket() as s:                      # a port nobody listens on
             s.bind(("127.0.0.1", 0))
             dead = s.getsockname()[1]
-        os.environ["YMIR_UPDATE_FEED"] = f"http://127.0.0.1:{dead}/latest.json"
+        os.environ["YMIR_UPDATE_URL"] = f"http://127.0.0.1:{dead}/latest.json"
         with self.assertLogs("ymir.update", "WARNING") as logs:
-            v = self.view()
-        self.assertEqual((v["on"], v["newer"]), (True, False))
+            self.assertIsNone(update.check())
         self.assertEqual(len(logs.output), 1)
         self.assertIn("update check failed", logs.output[0])
+        self.assertIn("feed=local", logs.output[0])
 
-    def test_a_broken_feed_gives_no_notice(self) -> None:
-        for body in (b"<html>captive portal</html>", b"[]", b'{"html_url": "x"}', b'{"tag_name": 7}', b"\xff\xfe", b""):
-            self.feed.answer = (200, body)
-            (Path(self.tmp.name) / "update.json").unlink(missing_ok=True)
-            with self.assertLogs("ymir.update", "INFO"):
-                self.assertFalse(self.view()["newer"], body)
-        self.feed.answer = (200, b'{"tag_name": "v9.9.9", "pad": "' + b"x" * (update.MAX_BYTES + 10) + b'"}')
-        (Path(self.tmp.name) / "update.json").unlink(missing_ok=True)
-        with self.assertLogs("ymir.update", "WARNING"):
-            self.assertFalse(self.view()["newer"])
+    def test_a_server_error_or_a_broken_feed_gives_no_notice(self) -> None:
+        big = b'{"tag_name": "v9.9.9", "pad": "' + b"x" * (update.MAX_BYTES + 10) + b'"}'
+        for answer in ((500, b"oops"), (200, b"<html>captive portal</html>"), (200, b"[]"), (200, b'"v9.9.9"'),
+                       (200, b'{"html_url": "x"}'), (200, b'{"tag_name": 7}'), (200, b"\xff\xfe"), (200, b""), (200, big)):
+            self.feed.answer = answer
+            with self.assertLogs("ymir.update", "WARNING") as logs:
+                self.assertIsNone(update.check(), answer[1][:30])
+            self.assertIn("update check failed", logs.output[0])
+            self.assertIsNone(update.found())
 
-    def test_a_draft_or_prerelease_in_the_feed_is_not_offered(self) -> None:
-        for more in ({"draft": True}, {"prerelease": True}):
-            self.feed.release("v0.2.0", **more)
-            (Path(self.tmp.name) / "update.json").unlink(missing_ok=True)
+    def test_a_draft_a_prerelease_or_a_named_build_is_not_offered(self) -> None:
+        for tag, more in (("v0.2.0", {"draft": True}), ("v0.2.0", {"prerelease": True}), ("v0.2.0rc1", {}), ("nightly-20261225", {})):
+            self.feed.release(tag, **more)
             with self.assertLogs("ymir.update", "INFO"):
-                self.assertFalse(self.view()["newer"], more)
+                self.assertIsNone(update.check(), (tag, more))
 
     def test_a_feed_cannot_send_the_user_to_another_site(self) -> None:
-        self.feed.release("v0.1.1", "https://evil.example/Ymir.dmg")
-        v = self.view()
-        self.assertTrue(v["newer"])
-        self.assertEqual(v["url"], update.RELEASES)
+        own = "https://github.com/esbenkc/ymir/releases/tag/v0.1.1"
+        hostile = ("https://evil.example/Ymir.dmg",
+                   "https://github.com/esbenkc/ymir/../../evil/repo/releases",
+                   "https://github.com/esbenkc/ymir/%2e%2e/%2e%2e/evil/repo/releases",
+                   "https://github.com/esbenkc/ymir/..\\..\\evil\\repo",
+                   "https://github.com/esbenkc/ymir/\t../../evil/repo",
+                   "https://github.com/esbenkc/ymir/releases/../../../evil/repo/releases/download/v9/Ymir.dmg",
+                   "javascript:alert(1)", "file:///etc/passwd", None, 7, ["x"])
+        for link in hostile:
+            self.feed.release("v0.1.1", link)
+            with self.assertLogs("ymir.update", "INFO"):
+                self.assertEqual(update.check(), {"version": "0.1.1", "url": own}, link)
 
-    def test_the_feed_is_asked_once_in_six_hours_and_again_after(self) -> None:
-        self.feed.release("v0.1.1")
-        for _ in range(5):
-            self.assertTrue(self.view()["newer"])
-        self.assertEqual(self.feed.hits, 1)
-        f = Path(self.tmp.name) / "update.json"
-        d = json.loads(f.read_text())
-        d["checked"] -= update.EVERY_S + 1
-        f.write_text(json.dumps(d))
-        self.feed.release("v0.1.2")
-        self.assertEqual(self.view()["latest"], "0.1.2")
-        self.assertEqual(self.feed.hits, 2)
+    def test_a_tag_that_carries_a_path_is_not_offered(self) -> None:
+        for tag in ("v9.9.9/../../../evil/repo", "v9.9.9?download=1", "9.9.9%2f..", "v9.9.9\n"):
+            self.feed.release(tag)
+            with self.assertLogs("ymir.update", "INFO"):
+                got = update.check()
+            self.assertTrue(got is None or got["url"] == "https://github.com/esbenkc/ymir/releases/tag/v9.9.9", (tag, got))
 
-    def test_after_the_update_the_old_answer_is_dropped(self) -> None:
+    def test_a_failed_check_takes_an_old_notice_away(self) -> None:
         self.feed.release("v0.1.1")
-        self.assertTrue(self.view()["newer"])
-        self.ver.stop()
-        self.ver = mock.patch.object(update, "current", return_value="0.1.1")
-        self.ver.start()
-        self.assertFalse(update.view()["newer"])       # at once, before the new check ends
-        self.assertFalse(self.view()["newer"])
+        with self.assertLogs("ymir.update", "INFO"):
+            update.check()
+        self.assertIsNotNone(update.found())
+        self.feed.answer = (500, b"")
+        with self.assertLogs("ymir.update", "WARNING"):
+            update.check()
+        self.assertIsNone(update.found())
 
     def test_the_request_names_only_the_version(self) -> None:
         self.feed.release("v0.1.1")
-        self.view()
+        with self.assertLogs("ymir.update", "INFO"):
+            update.check()
         h = {k.lower(): v for k, v in self.feed.headers.items()}
-        self.assertEqual(h["user-agent"], "ymir/0.1.0")
+        self.assertEqual(h["user-agent"], "Ymir/0.1.0")
         self.assertEqual(sorted(h), ["accept", "accept-encoding", "connection", "host", "user-agent"])
 
-    def test_off_outside_the_desktop_app_and_by_switch(self) -> None:
-        self.feed.release("v0.1.1")
-        os.environ.pop("YMIR_DESKTOP")
-        self.assertEqual(update.view(), {"on": False, "newer": False})
-        os.environ["YMIR_UPDATE_CHECK"] = "1"
-        self.assertTrue(self.view()["newer"])
-        os.environ.update(YMIR_DESKTOP="1", YMIR_UPDATE_CHECK="0")
-        self.assertEqual(update.view(), {"on": False, "newer": False})
-        self.assertEqual(self.feed.hits, 1)
+    def test_a_feed_that_is_not_https_is_refused_without_a_request(self) -> None:
+        for url in ("http://example.com/latest.json", "file:///etc/passwd", "ftp://127.0.0.1/x", "latest.json", "http://[bad/x"):
+            os.environ["YMIR_UPDATE_URL"] = url
+            with mock.patch.object(update.urllib.request, "urlopen") as opened, self.assertLogs("ymir.update", "WARNING") as logs:
+                self.assertIsNone(update.check(), url)
+            opened.assert_not_called()
+            self.assertIn("must be https", logs.output[0])
 
-    def test_a_plain_http_feed_on_another_machine_is_refused(self) -> None:
-        self.assertIn("https", update.fetch("http://example.com/latest.json")["error"])
-        self.assertIn("https", update.fetch("file:///etc/passwd")["error"])
-
-    def test_a_damaged_update_file_is_just_a_new_check(self) -> None:
-        (Path(self.tmp.name) / "update.json").write_text("{not json")
+    def test_the_two_switches_stop_the_watch_before_any_request(self) -> None:
         self.feed.release("v0.1.1")
-        self.assertTrue(self.view()["newer"])
+        stop = threading.Event()
+        with mock.patch.dict(os.environ, {"YMIR_NO_UPDATE_CHECK": "1"}):
+            update.watch(stop)                           # returns at once
+        (store.home() / "settings.json").write_text('{"update_check": false}', encoding="utf-8")
+        update.watch(stop)
+        self.assertEqual(self.feed.hits, 0)
+
+    def test_the_watch_asks_once_then_waits_a_day(self) -> None:
+        self.feed.release("v0.1.1")
+        waits = []
+
+        class Stop:
+            def wait(self, s: float) -> bool:
+                waits.append(s)
+                return True
+
+        with self.assertLogs("ymir.update", "INFO"):
+            update.watch(Stop())
+        self.assertEqual((self.feed.hits, waits), (1, [24 * 3600]))
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import llm, osdep, store, stream
+from . import llm, osdep, store, stream, update
 
 log = logging.getLogger("ymir.onboarding")
 STEPS = ("demo", "model", "you", "first")
@@ -338,5 +338,5 @@ def view(c) -> Dict[str, Any]:
             "probe": {k: pr.get(k) for k in ("state", "bin", "version", "auth", "git", "at")},
             "login": {"running": running, "started": _login["started"], "ended": _login["ended"]},
             "demo": {"url": _demo["url"] if _demo["proc"] is not None and _demo["proc"].poll() is None else None},
-            "user": str(store.settings().get("user") or ""), "about": about,
+            "user": str(store.settings().get("user") or ""), "about": about, "update": update.found(),
             "model_waits": enabled() and not llm.is_mock() and pr.get("state") not in ("ready", "checking")}

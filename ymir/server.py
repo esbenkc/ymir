@@ -35,7 +35,7 @@ from urllib.parse import quote, unquote
 
 from aiohttp import web
 
-from ymir import cards, focus, hooks, onboarding, recent, store, update
+from ymir import cards, focus, hooks, onboarding, recent, store
 
 log = logging.getLogger("ymir.server")
 
@@ -919,11 +919,6 @@ async def h_onboarding(req: web.Request) -> web.Response:
     return jresp(await db(onboarding.view))
 
 
-async def h_update(req: web.Request) -> web.Response:
-    """Is there a newer version (ymir/update.py)? Never waits for the network."""
-    return jresp(update.view())
-
-
 async def h_onboarding_do(req: web.Request) -> web.Response:
     """The buttons of the first-run screen (ymir/onboarding.py): step, probe, login, profile, demo."""
     what, b = req.match_info["what"], await jbody(req)
@@ -985,7 +980,7 @@ async def guard(req: web.Request, handler: Callable) -> web.StreamResponse:
 GETS = [
     ("/api/cards/{plugin}/{id}", h_card, True), ("/api/cards/{plugin}/{id}/{part}", h_card, True),
     ("/", h_index, False), ("/welcome", h_index, False), ("/login", h_login, False),
-    ("/static/{path:.+}", h_static, False), ("/api/onboarding", h_onboarding, True), ("/api/update", h_update, True),
+    ("/static/{path:.+}", h_static, False), ("/api/onboarding", h_onboarding, True),
     ("/media/{name}", h_media, True), ("/avatar/{handle}", h_avatar, True),
     ("/api/state", h_state, True), ("/api/children", h_children, True), ("/api/wait", h_wait, True),
     ("/api/search", h_search, True), ("/api/threads", h_threads, True),
