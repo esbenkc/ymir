@@ -192,8 +192,13 @@ def main(argv: Optional[list] = None) -> int:
     c.close()
     w = worker.start_thread()
     url = f"http://{HOST}:{port}/"
+    try:
+        screen = webview.screens[0]
+        size = (min(1280, screen.width - 48), min(832, screen.height - 96))      # fit a small screen
+    except Exception:  # noqa: BLE001  (no screen information: the default size)
+        size = (1280, 832)
     window = webview.create_window("Ymir", f"{url}desktop/start?to={'welcome' if first_run else 'office'}",
-                                   width=1280, height=832, min_size=(640, 480))
+                                   width=size[0], height=size[1], min_size=(640, 480))
 
     def show() -> None:
         window.restore()

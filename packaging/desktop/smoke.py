@@ -1,13 +1,17 @@
-"""Drive a built Ymir desktop app on this machine and write down what happened: one entry per check in
-results.json, with screenshots and the app's own log next to it. The desktop workflows run it on the GitHub
-runners (macOS and Windows); it needs only the standard library.
+"""Install a built Ymir desktop app on this machine, drive it like a person, and write the proof: per check one
+`<row>.result.json` with `<row>.png`, `<row>.log` and `<row>.json` next to it, plus numbers.json (sizes, start
+time, memory). The desktop workflows run it on the GitHub runners (macOS and Windows); standard library only.
 
-    python packaging/desktop/smoke.py --app build/dist/Ymir.app --cli build/dist/Ymir.app/Contents/MacOS/ymir \
-        --out smoke-out --label mac-arm64
+    python packaging/desktop/smoke.py --installer out/Ymir-mac-arm64.dmg --target mac-arm64 --out out/proof
 
-The app starts the way a person starts it (LaunchServices `open` on macOS, the .exe with a bare system PATH on
-Windows), with YMIR_HOME in a folder whose name has a space and letters outside ASCII. No model and no network:
-YMIR_CLAUDE_BIN is stub_claude.py, which runs `ymir post` by its bare name like a real agent turn does.
+How it drives the app:
+- It installs from the file a person downloads (the .dmg on macOS, the .zip on Windows) into a fresh folder.
+- It starts the app the way a person does: LaunchServices `open` on macOS, the .exe with a bare system PATH on
+  Windows (no Python, no Git). YMIR_HOME is under a folder with a space and letters outside ASCII.
+- It presses the real buttons: with YMIR_DESKTOP_TEST=1 the app runs JavaScript from YMIR_HOME/desktop-eval.js in
+  its window (ymir/desktop.py).
+- No model and no network: YMIR_CLAUDE_BIN is stub_claude.py. Rows that a real Claude Code would change carry
+  "mode": "STUB".
 """
 from __future__ import annotations
 
@@ -16,6 +20,8 @@ import json
 import os
 import platform
 import re
+import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -27,105 +33,241 @@ from typing import Any, Callable, Dict, List, Optional
 WIN = os.name == "nt"
 HERE = Path(__file__).resolve().parent
 ODD = "Zo\u00eb \u00d8sterg\u00e5rd"       # a user folder with a space and letters outside ASCII
+RUN = os.environ.get("GITHUB_RUN_ID") or f"local-{int(time.time())}"
+COMMIT = os.environ.get("YMIR_BUILD_SHA") or os.environ.get("GITHUB_SHA") or "unknown"
+IMAGE = " ".join(x for x in (os.environ.get("ImageOS"), os.environ.get("ImageVersion"),
+                             os.environ.get("RUNNER_ARCH")) if x) or platform.platform()
+TRY1 = "What can you do for me?"
 
 
-class Run:
-    def __init__(self, a: argparse.Namespace) -> None:
-        self.app = Path(a.app).resolve()
-        self.cli = Path(a.cli).resolve()
-        self.bundle_id = a.bundle_id
-        self.installer = Path(a.installer).resolve() if a.installer else None
-        self.out = Path(a.out).resolve()
-        self.out.mkdir(parents=True, exist_ok=True)
-        self.work = self.out / "work"
-        self.results: Dict[str, Any] = {"label": a.label, "app": str(self.app), "platform": platform.platform(),
-                                        "machine": platform.machine(), "cells": {}}
-        self.stub = self.make_stub()
+def run(cmd: List[str], timeout: float = 60, **kw: Any) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, **kw)
 
-    # ------------------------------------------------------------ plumbing
 
-    def make_stub(self) -> Path:
-        self.work.mkdir(parents=True, exist_ok=True)
-        src = HERE / "stub_claude.py"
-        if WIN:
-            stub = self.work / "claude.cmd"
-            stub.write_text(f'@"{sys.executable}" "{src}" %*\r\n')
-        else:
-            stub = self.work / "claude"
-            stub.write_text(f"#!{sys.executable}\n" + src.read_text(encoding="utf-8"), encoding="utf-8")
-            stub.chmod(0o755)
-        return stub
+def wait(what: Callable[[], Any], timeout: float, step: float = 0.2) -> Any:
+    end = time.time() + timeout
+    while time.time() < end:
+        v = what()
+        if v:
+            return v
+        time.sleep(step)
+    return what()
 
-    def env(self, home: Path, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-        e = {"YMIR_HOME": str(home), "YMIR_DRIVER": "claude", "YMIR_CLAUDE_BIN": str(self.stub),
-             "YMIR_NO_WARM": "1"}
+
+class Row:
+    """One cell of the proof matrix: checks (want, got), log lines and the files the matrix checker reads."""
+
+    def __init__(self, smoke: "Smoke", row: str, mode: Optional[str] = None) -> None:
+        self.s, self.row, self.mode = smoke, row, mode
+        self.checks: List[Dict[str, Any]] = []
+        self.lines = [f"run={RUN} started={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} row={row} "
+                      f"target={smoke.target} image={IMAGE} commit={COMMIT}"]
+
+    def check(self, name: str, want: Any, got: Any) -> bool:
+        self.checks.append({"name": name, "want": want, "got": got})
+        self.log(f"check {name}: want={want!r} got={got!r}")
+        return want == got
+
+    def log(self, line: str) -> None:
+        self.lines.append(line)
+
+    def shot(self) -> None:
+        self.log(f"screenshot={self.s.shot(self.row)}")
+
+    def keep(self, data: Any) -> None:
+        (self.s.out / f"{self.row}.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+    def done(self) -> bool:
+        ok = bool(self.checks) and all(c["want"] == c["got"] for c in self.checks)
+        res = {"row": self.row, "target": self.s.target, "run": RUN, "status": "PASS" if ok else "FAIL",
+               "image": IMAGE, "commit": COMMIT, "checks": self.checks}
+        if self.mode:
+            res["mode"] = self.mode
+        (self.s.out / f"{self.row}.result.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+        (self.s.out / f"{self.row}.log").write_text("\n".join(self.lines) + "\n", encoding="utf-8")
+        print(f"{'PASS' if ok else 'FAIL'} {self.row}: " + "; ".join(
+            f"{c['name']}={c['got']!r}" + ("" if c["want"] == c["got"] else f" (want {c['want']!r})")
+            for c in self.checks)[:900], flush=True)
+        self.s.status[self.row] = res["status"]
+        return ok
+
+
+class Home:
+    """One YMIR_HOME and the app that runs on it."""
+
+    def __init__(self, smoke: "Smoke", name: str, claude: Optional[Path] = None) -> None:
+        self.s = smoke
+        self.dir = smoke.work / ODD / name
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.claude = claude or smoke.stub
+        self.mark = 0
+
+    def env(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+        e = {"YMIR_HOME": str(self.dir), "YMIR_DRIVER": "claude", "YMIR_CLAUDE_BIN": str(self.claude),
+             "YMIR_NO_WARM": "1", "YMIR_DESKTOP_TEST": "1", "YMIR_DEMO_ARGS": "--seed",
+             "YMIR_UPDATE_URL": "http://127.0.0.1:9/none"}
         e.update(extra or {})
         return e
 
-    def launch(self, home: Path, extra: Optional[Dict[str, str]] = None) -> float:
-        home.mkdir(parents=True, exist_ok=True)
-        e = self.env(home, extra)
+    def launch(self, extra: Optional[Dict[str, str]] = None) -> float:
+        e = self.env(extra)
+        self.mark = len(self.log())
         t = time.time()
         if WIN:
             root = os.environ.get("SystemRoot", r"C:\Windows")
             full = dict(os.environ, **e)
             full["PATH"] = f"{root}\\System32;{root};{root}\\System32\\WindowsPowerShell\\v1.0"   # no Python, no Git
-            subprocess.Popen([str(self.app)], env=full, cwd=str(self.work), stdin=subprocess.DEVNULL,
+            subprocess.Popen([str(self.s.app)], env=full, cwd=str(self.s.work), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
-            cmd = ["open", "-n", str(self.app)]
+            cmd = ["open", "-n", str(self.s.app)]
             for k, v in e.items():
                 cmd += ["--env", f"{k}={v}"]
             subprocess.run(cmd, check=True, timeout=60)
         return t
 
-    def log_text(self, home: Path) -> str:
+    def log(self) -> str:
         try:
-            return (home / "desktop.log").read_text(encoding="utf-8", errors="replace")
+            return (self.dir / "desktop.log").read_text(encoding="utf-8", errors="replace")
         except OSError:
             return ""
 
-    def wait(self, what: Callable[[], Any], timeout: float, step: float = 0.2) -> Any:
-        end = time.time() + timeout
-        while time.time() < end:
-            v = what()
-            if v:
-                return v
-            time.sleep(step)
-        return what()
+    def new_log(self) -> str:
+        return self.log()[self.mark:]
 
-    def loaded(self, home: Path, nth: int = 1, timeout: float = 90) -> Optional[re.Match]:
+    def loaded(self, timeout: float = 90) -> Optional[re.Match]:
+        """The first real page of this launch (the storage start page does not count)."""
         def find() -> Optional[re.Match]:
-            ms = list(re.finditer(r"window loaded (\d+(?:\.\d+)?)", self.log_text(home)))
-            return ms[nth - 1] if len(ms) >= nth else None
-        return self.wait(find, timeout)
+            for m in re.finditer(r"window loaded (\d+(?:\.\d+)?)[^\n]*", self.new_log()):
+                if "/desktop/start" not in m.group(0):
+                    return m
+            return None
+        return wait(find, timeout)
 
-    def info(self, home: Path) -> Dict[str, Any]:
+    def start(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        t = self.launch(extra)
+        m = self.loaded()
+        ready = bool(m) and bool(wait(lambda: self.js("document.readyState") == "complete", 30, 0.5))
+        return {"loaded": bool(m) and ready, "wall_s": round(time.time() - t, 2),
+                "app_s": float(m.group(1)) if m else None, "page": (m.group(0).split("(")[-1].rstrip(")") if m else "")}
+
+    def info(self) -> Dict[str, Any]:
         try:
-            return json.loads((home / "desktop.json").read_text(encoding="utf-8"))
+            return json.loads((self.dir / "desktop.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
 
-    def api(self, home: Path, path: str) -> Any:
-        port = self.info(home).get("port")
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=10) as r:
+    def api(self, path: str) -> Any:
+        port = self.info().get("port")
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=15) as r:
             return json.loads(r.read())
 
-    def ymir(self, home: Path, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([str(self.cli), *args], env=dict(os.environ, YMIR_HOME=str(home)), cwd=str(self.work),
-                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    def js(self, code: str, timeout: float = 20) -> Any:
+        """Run JavaScript in the app's window and return its value (None when the app did not answer)."""
+        inbox, out = self.dir / "desktop-eval.js", self.dir / "desktop-eval.out"
+        out.unlink(missing_ok=True)
+        tmp = self.dir / "desktop-eval.tmp"
+        tmp.write_text(code, encoding="utf-8")
+        os.replace(tmp, inbox)
+        if not wait(out.exists, timeout, 0.1):
+            return None
+        time.sleep(0.05)
+        try:
+            return json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    def click(self, selector: str) -> bool:
+        return self.js(f"(function(){{var e=document.querySelector({json.dumps(selector)});"
+                       f"if(!e||e.disabled)return false;e.click();return true;}})()") is True
+
+    def until(self, expr: str, timeout: float = 30) -> bool:
+        return bool(wait(lambda: self.js(f"!!({expr})") is True, timeout, 0.5))
+
+    def ymir(self, *args: str, timeout: float = 60) -> subprocess.CompletedProcess:
+        return run([str(self.s.cli), *args], timeout=timeout, env=dict(os.environ, YMIR_HOME=str(self.dir)),
+                   cwd=str(self.s.work))
+
+    def quit(self) -> str:
+        """The way a person quits (close the window on Windows, Quit on macOS); else the app's own quit call."""
+        info, how = self.info(), "none"
+        try:
+            if WIN:
+                r = run(["taskkill", "/PID", str(info["pid"])], timeout=30)
+                how = "window close (taskkill without /F)" if r.returncode == 0 else how
+            else:
+                r = run(["osascript", "-e", f'tell application id "{self.s.bundle_id}" to quit'], timeout=15)
+                how = "Quit (osascript)" if r.returncode == 0 else how
+        except (OSError, KeyError, subprocess.SubprocessError):
+            pass
+        if how == "none" or not wait(lambda: not self.info(), 5):
+            try:
+                req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/desktop/quit", data=b"",
+                                             method="POST", headers={"X-Ymir-Desktop": info.get("key", "")})
+                urllib.request.urlopen(req, timeout=5).read()
+                how += " + the app's own quit call"
+            except (OSError, KeyError):
+                how += " + quit call failed"
+        return how
+
+    def kill(self) -> None:
+        pid = self.info().get("pid")
+        if pid:
+            if WIN:
+                run(["taskkill", "/F", "/PID", str(pid)])
+            else:
+                os.kill(int(pid), signal.SIGKILL)
+
+    def token_files(self) -> List[str]:
+        """Files under this home that look like a sign-in secret (name or content)."""
+        hits = []
+        for f in self.dir.rglob("*"):
+            if not f.is_file() or "webview" in f.parts or f.suffix in (".db", ".db-wal", ".db-shm"):
+                continue
+            body = f.read_text(encoding="utf-8", errors="replace")[:200000].lower() if f.stat().st_size < 2e6 else ""
+            if re.search(r"token|credential|oauth", f.name.lower()) or re.search(r"sk-ant|oauth_token|refresh_token", body):
+                hits.append(str(f.relative_to(self.dir)))
+        return hits
+
+
+class Smoke:
+    def __init__(self, a: argparse.Namespace) -> None:
+        self.target, self.bundle_id = a.target, a.bundle_id
+        self.installer = Path(a.installer).resolve()
+        self.out = Path(a.out).resolve() / a.target
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.work = Path(a.work).resolve() if a.work else self.out.parent / "work"
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.status: Dict[str, str] = {}
+        self.numbers: Dict[str, Any] = {"target": a.target, "image": IMAGE, "commit": COMMIT, "run": RUN,
+                                        "wrapper": a.wrapper, "download_file": self.installer.name,
+                                        "download_bytes": self.installer.stat().st_size}
+        self.app = self.cli = Path()
+        self.stub = self.make_stub(self.work / "stub")
+
+    # ------------------------------------------------------------ plumbing
+
+    def make_stub(self, folder: Path) -> Path:
+        folder.mkdir(parents=True, exist_ok=True)
+        src = HERE / "stub_claude.py"
+        if WIN:
+            stub = folder / "claude.cmd"
+            stub.write_text(f'@"{sys.executable}" "{src}" %*\r\n')
+        else:
+            stub = folder / "claude"
+            stub.write_text(f"#!{sys.executable}\n" + src.read_text(encoding="utf-8"), encoding="utf-8")
+            stub.chmod(0o755)
+        return stub
 
     def procs(self) -> List[str]:
-        """Processes of this app and of the stub (pid, command), without this script."""
+        """Processes of the installed app and of the stub (pid, command), without this script."""
         if WIN:
             ps = ("Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId)`t$($_.ExecutablePath)"
                   "`t$($_.CommandLine)\" }")
-            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                                 encoding="utf-8", errors="replace", timeout=60).stdout
+            out = run(["powershell", "-NoProfile", "-Command", ps]).stdout
         else:
-            out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=30).stdout
-        roots = [str(self.app.parent if WIN else self.app).lower(), str(self.cli.parent).lower(), "stub_claude",
-                 str(self.stub).lower()]
+            out = run(["ps", "-axo", "pid=,command="], timeout=30).stdout
+        roots = [str(self.app.parent if WIN else self.app).lower(), "stub_claude", str(self.work / "stub").lower()]
         mine = str(os.getpid())
         return [ln.strip() for ln in out.splitlines()
                 if any(r in ln.lower() for r in roots) and ln.split()[:1] != [mine] and "smoke.py" not in ln]
@@ -144,191 +286,493 @@ class Run:
             else:
                 subprocess.run(["screencapture", "-x", str(path)], timeout=60, check=True)
         except (OSError, subprocess.SubprocessError) as e:
-            return f"no screenshot: {e!r}"
-        return path.name if path.exists() else "no screenshot: no file"
+            return f"none ({e!r})"
+        return path.name if path.exists() else "none"
 
     def port_free(self, port: int) -> bool:
         with socket.socket() as s:
             return s.connect_ex(("127.0.0.1", port)) != 0
 
-    def quit(self, home: Path) -> str:
-        """The way a person quits (close the window on Windows, Quit on macOS); else the app's own quit call."""
-        info = self.info(home)
-        how = "none"
-        try:
-            if WIN:
-                r = subprocess.run(["taskkill", "/PID", str(info["pid"])], capture_output=True, text=True, timeout=30)
-                how = "taskkill without /F (window close)" if r.returncode == 0 else how
-            else:
-                r = subprocess.run(["osascript", "-e", f'tell application id "{self.bundle_id}" to quit'],
-                                   capture_output=True, text=True, timeout=15)
-                how = "osascript quit" if r.returncode == 0 else how
-        except (OSError, KeyError, subprocess.SubprocessError):
-            pass
-        if how == "none" or not self.wait(lambda: not self.info(home), 4):
-            try:
-                req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/desktop/quit", data=b"",
-                                             method="POST", headers={"X-Ymir-Desktop": info.get("key", "")})
-                urllib.request.urlopen(req, timeout=5).read()
-                how += " + /desktop/quit"
-            except (OSError, KeyError):
-                how += " + /desktop/quit failed"
-        return how
-
-    def gone(self, port: int) -> Dict[str, Any]:
-        """Five seconds after quit: no process of the app or the stub, and the port is free."""
+    def after_quit(self, port: int) -> Dict[str, Any]:
+        """Five seconds after quit: the processes of the app and the stub that are left, and whether the port is free."""
         time.sleep(5)
         left = self.procs()
-        return {"ok": not left and self.port_free(port), "left": left, "port_free": self.port_free(port)}
+        return {"left": left, "n": len(left), "port_free": self.port_free(port)}
 
-    def cell(self, name: str, fn: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
-        t = time.time()
+    def sweep(self) -> None:
+        for line in self.procs():            # the next row starts clean, and nothing stays on the runner
+            run(["taskkill", "/F", "/PID", line.split()[0]] if WIN else ["kill", "-9", line.split()[0]])
+
+    def row(self, name: str, fn: Callable[[Row], None], mode: Optional[str] = None) -> None:
+        r = Row(self, name, mode)
         try:
-            r = fn()
-        except Exception as e:  # noqa: BLE001  (a failed check is a result, the next checks still run)
-            r = {"ok": False, "error": repr(e)}
-        r["seconds"] = round(time.time() - t, 2)
-        self.results["cells"][name] = r
-        print(f"{'PASS' if r.get('ok') else 'FAIL'} {name}: {json.dumps(r, ensure_ascii=True)[:600]}", flush=True)
-        (self.out / "results.json").write_text(json.dumps(self.results, indent=1), encoding="utf-8")
-        return r
+            fn(r)
+        except Exception as e:  # noqa: BLE001  (a row that broke is a FAIL with its reason; the next rows still run)
+            r.check("ran without an error", "", repr(e))
+        r.done()
 
-    # ------------------------------------------------------------ the checks
+    def diagnose(self, h: Home) -> None:
+        """The app did not come up: print what the machine says about it (runner log only)."""
+        print(f"--- diagnose: no window for {h.dir}", flush=True)
+        print("desktop.log:", h.log()[-3000:] or "(none)", flush=True)
+        for p in sorted((self.work / ODD).parent.rglob("desktop.log")):
+            print("found log:", p, flush=True)
+        print("processes:", self.procs(), flush=True)
+        if WIN:
+            return
+        for cmd in (["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(self.app)],
+                    ["spctl", "-a", "-vv", str(self.app)], ["xattr", "-lr", str(self.app / "Contents" / "Info.plist")],
+                    ["log", "show", "--last", "3m", "--style", "compact", "--predicate",
+                     'process == "ymir-desktop" OR composedMessage CONTAINS[c] "ymir"']):
+            try:
+                out = run(cmd, timeout=90)
+                print("$", " ".join(cmd[:4]), "->", out.returncode, (out.stdout + out.stderr)[-2500:], flush=True)
+            except (OSError, subprocess.SubprocessError) as e:
+                print("$", cmd[0], "failed:", repr(e), flush=True)
+        try:                                                           # the same program, started directly: its stderr
+            p = subprocess.run([str(self.app / "Contents" / "MacOS" / "ymir-desktop")], capture_output=True, text=True,
+                               env=dict(os.environ, **h.env(), YMIR_HOME=str(self.work / "direct-home")), timeout=25)
+            print("direct start: exit", p.returncode, (p.stdout + p.stderr)[-3000:], flush=True)
+        except subprocess.TimeoutExpired as e:
+            print("direct start: still running after 25 s (so it starts when not opened by LaunchServices)",
+                  ((e.stderr or b"").decode(errors="replace"))[-2000:], flush=True)
+            self.sweep()
+        except OSError as e:
+            print("direct start failed:", repr(e), flush=True)
 
-    def main(self) -> int:
-        home = self.work / ODD / "home"
-        state: Dict[str, Any] = {}
+    # ------------------------------------------------------------ install
 
-        def size() -> Dict[str, Any]:
-            root = self.app if self.app.is_dir() else self.app.parent
-            n = sum(f.stat().st_size for f in root.rglob("*") if f.is_file() and not f.is_symlink())
-            d = self.installer.stat().st_size if self.installer else None
-            return {"ok": n > 0, "installed_bytes": n, "installed_mb": round(n / 1e6, 1), "download_bytes": d,
-                    "download_mb": round(d / 1e6, 1) if d else None,
-                    "download_file": self.installer.name if self.installer else None}
-
-        def first_start() -> Dict[str, Any]:
-            t = self.launch(home)
-            m = self.loaded(home)
-            wall = round(time.time() - t, 2)
-            line = next((ln for ln in self.log_text(home).splitlines() if "serving http" in ln), "")
-            state["port"] = self.info(home).get("port")
-            return {"ok": bool(m), "wall_s_to_loaded": wall, "app_s_to_loaded": float(m.group(1)) if m else None,
-                    "log": line, "port": state["port"], "home": str(home)}
-
-        def paints() -> Dict[str, Any]:
-            time.sleep(2)
-            st = self.api(home, "/api/state")
-            return {"ok": bool(st.get("ceo")), "state_keys": sorted(st)[:8], "screenshot": self.shot("first-start")}
-
-        def bundled_python() -> Dict[str, Any]:
-            m = re.search(r"frozen (\w+), python (.+?)\)", self.log_text(home))
-            py = m.group(2) if m else ""
-            inside = str(self.app.parent if WIN else self.app).lower() in py.lower()
-            return {"ok": bool(m) and m.group(1) == "True" and inside, "python": py}
-
-        def memory() -> Dict[str, Any]:
-            pid = self.info(home)["pid"]
+    def install(self, r: Row) -> None:
+        dest = self.work / "Installed Apps"
+        shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True)
+        if WIN:
+            run(["powershell", "-NoProfile", "-Command",
+                 f"Expand-Archive -LiteralPath '{self.installer}' -DestinationPath '{dest}'"], timeout=300)
+            self.app, self.cli = dest / "Ymir" / "ymir-desktop.exe", dest / "Ymir" / "ymir.exe"
+        else:
+            mnt = self.work / "mnt"
+            run(["hdiutil", "attach", str(self.installer), "-nobrowse", "-readonly", "-mountpoint", str(mnt)], timeout=120)
+            run(["ditto", str(mnt / "Ymir.app"), str(dest / "Ymir.app")], timeout=120)
+            run(["hdiutil", "detach", str(mnt)], timeout=60)
+            self.app, self.cli = dest / "Ymir.app", dest / "Ymir.app" / "Contents" / "MacOS" / "ymir"
+        root = self.app if self.app.is_dir() else self.app.parent
+        size = sum(f.stat().st_size for f in root.rglob("*") if f.is_file() and not f.is_symlink())
+        self.numbers.update(installed_bytes=size)
+        r.check("the app is in the install folder", True, self.app.exists() and self.cli.exists())
+        h = Home(self, "install")
+        st = h.start()
+        if not st["loaded"]:
+            self.diagnose(h)
+        self.numbers.update(first_start_wall_s=st["wall_s"], first_start_app_s=st["app_s"])
+        r.check("the window loaded", True, st["loaded"])
+        m = re.search(r"frozen (\w+), python (.+?)\)", h.new_log())
+        py = m.group(2) if m else ""
+        r.log(f"sys.executable={py}")
+        r.check("the app runs its own Python (frozen)", "True", m.group(1) if m else "")
+        r.check("that Python is inside the installed app", True, str(root).lower() in py.lower())
+        r.check("first page is the first-run screen", True, st["page"].endswith("/welcome"))
+        time.sleep(1.5)
+        r.shot()
+        pid = h.info().get("pid")
+        if pid:
             if WIN:
-                ps = f"(Get-Process -Id {pid}).WorkingSet64"
-                out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                                     timeout=60).stdout
-                mb = int(out.strip()) / 1e6
+                out = run(["powershell", "-NoProfile", "-Command", f"(Get-Process -Id {pid}).WorkingSet64"]).stdout
+                self.numbers["app_rss_mb"] = round(int(out.strip() or 0) / 1e6, 1)
             else:
-                mb = int(subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True,
-                                        timeout=30).stdout.strip()) / 1e3
-            return {"ok": mb > 0, "rss_mb": round(mb, 1), "note": "the app process only; the web view has its own"}
+                out = run(["ps", "-o", "rss=", "-p", str(pid)]).stdout
+                self.numbers["app_rss_mb"] = round(int(out.strip() or 0) / 1e3, 1)
+        r.log(f"download={self.installer.name} bytes={self.installer.stat().st_size} installed_bytes={size} "
+              f"wall_s_to_loaded={st['wall_s']} app_s_to_loaded={st['app_s']}")
+        port = h.info().get("port") or 0
+        r.log(f"quit: {h.quit()}")
+        r.check("processes left 5 s after quit", 0, self.after_quit(port)["n"])
 
-        def first_message() -> Dict[str, Any]:
-            r = self.ymir(home, "post", "--as", "you", "smoke: the first message")
-            mid = int(re.search(r"#(\d+)", r.stdout).group(1))
+    # ------------------------------------------------------------ the first run
+
+    def p1(self) -> None:
+        """Signed out, demo only, skip the rest, quit, reopen. Fills B5, demo, B7, B10, reopen and onb-p1."""
+        h = Home(self, "p1")
+        (h.dir / "stub-signed-out").write_text("")
+        st = h.start()
+        ob = h.api("/api/onboarding")
+
+        def b5(r: Row) -> None:
+            r.check("the window loaded on the first-run screen", True, st["loaded"] and st["page"].endswith("/welcome"))
+            r.check("model state", "signed_out", wait(lambda: h.api("/api/onboarding")["probe"]["state"]
+                                                      not in ("checking",) and h.api("/api/onboarding")["probe"]["state"], 20))
+            r.check("sign-in button on screen", True, h.until("document.querySelector('#model-signin')"))
+            r.check("model turns spent", False, (h.dir / "stub-turn.pid").exists())
+            files = h.token_files()
+            r.log(f"token_files={len(files)} {files}")
+            r.check("token-like files under the home", 0, len(files))
+            r.shot()
+        self.row("B5", b5)
+
+        def demo(r: Row) -> None:
+            r.check("demo button pressed", True, h.click("#demo-open"))
+            r.check("the demo office is in the window", True, h.until("!document.querySelector('#demo').hidden", 60))
+            seeded = wait(lambda: "Seeded" in (h.dir / "demo.log").read_text(encoding="utf-8", errors="replace"), 180, 1)
+            r.log("demo.log: " + " | ".join((h.dir / "demo.log").read_text(encoding="utf-8", errors="replace").splitlines()[-3:]))
+            r.check("the whole story is in the demo office", True, bool(seeded))
+            url = h.api("/api/onboarding")["demo"]["url"]
+            with urllib.request.urlopen(url + "api/state", timeout=15) as resp:
+                dst = json.loads(resp.read())
+            r.check("the demo office has its scripted agents", True, len(dst["agents"]) > 3)
+            r.check("the real office is still empty", 0, len(h.api("/api/children?parent=general")["messages"]))
+            h.js("document.querySelector('#demo-frame').src = document.querySelector('#demo-frame').src")
+            time.sleep(4)
+            r.shot()
+            r.check("back pressed", True, h.click("#demo-back"))
+            r.check("the first-run screen is back", True, h.until("document.querySelector('#demo').hidden"))
+            gone = wait(lambda: not (h.dir / "demo").exists(), 15)
+            r.check("the demo folder is deleted", True, bool(gone))
+            r.check("demo row is done", "done", h.api("/api/onboarding")["steps"]["demo"]["state"])
+        self.row("demo", demo)
+
+        def b7(r: Row) -> None:
+            r.log(f"home={h.dir}")
+            r.check("the home has a space and letters outside ASCII", True, " " in ODD and not ODD.isascii())
+            r.check("first run worked there", "PASS", self.status.get("B5"))
+            r.check("the demo worked there", "PASS", self.status.get("demo"))
+            r.check("the log names the folder", True, ODD in h.log())
+            r.shot()
+        self.row("B7", b7)
+
+        port = h.info().get("port") or 0
+        for step in ("model", "you", "first"):
+            h.click(f'[data-skip="{step}"]')
+            time.sleep(0.6)
+        before = h.api("/api/onboarding")
+        how = h.quit()
+        after = self.after_quit(port)
+
+        def b10(r: Row) -> None:
+            r.log(f"quit: {how}")
+            r.log(f"processes_after_quit={after['n']} {after['left']}")
+            r.check("quit was a window close or the menu Quit", True, "window close" in how or "osascript" in how)
+            r.check("processes left 5 s after quit", 0, after["n"])
+            r.check("the port is free", True, after["port_free"])
+        self.row("B10", b10)
+
+        def p1(r: Row) -> None:
+            r.check("rows before quit", ["done", "skipped", "skipped", "skipped"],
+                    [before["steps"][s]["state"] for s in ("demo", "model", "you", "first")])
+            st2 = h.start()
+            r.check("the window loaded again", True, st2["loaded"])
+            r.check("no row is open, so the office opens", False, st2["page"].endswith("/welcome"))
+            saved = json.loads((h.dir / "onboarding.json").read_text(encoding="utf-8"))
+            r.keep(saved)
+            r.check("rows after reopen", ["done", "skipped", "skipped", "skipped"],
+                    [saved["steps"][s]["state"] for s in ("demo", "model", "you", "first")])
+            r.check("same port as before", port, h.info().get("port"))
+            r.shot()
+            r.log(f"first open showed {ob['todo']} open rows; quit: {how}; processes_after_quit={after['n']}")
+        self.row("onb-p1", p1)
+
+        def reopen(r: Row) -> None:
+            r.log(f"processes_after_quit={after['n']} {after['left']}")
+            r.check("processes left 5 s after quit", 0, after["n"])
+            r.check("the app is open again on the same data", True, bool(h.api("/api/state").get("ceo")))
+            r.check("the first-run state is still there", "done", h.api("/api/onboarding")["steps"]["demo"]["state"])
+            r.shot()
+        self.row("reopen", reopen)
+        h.quit()
+        self.after_quit(port)
+        self.sweep()
+
+    def p3(self) -> None:
+        """Found and signed out -> sign in (the stub's `auth login`), then a kill in the middle. Fills onb-p3, onb-p6, B8."""
+        h = Home(self, "p3")
+        (h.dir / "stub-signed-out").write_text("")
+        st = h.start()
+
+        def p3(r: Row) -> None:
+            r.check("the window loaded on the first-run screen", True, st["loaded"] and st["page"].endswith("/welcome"))
+            r.check("sign-in button on screen", True, h.until("document.querySelector('#model-signin')"))
+            r.check("sign-in pressed", True, h.click("#model-signin"))
+            ready = wait(lambda: h.api("/api/onboarding")["probe"]["state"] == "ready", 30, 0.5)
+            r.check("the model is ready after the sign-in process ended", True, bool(ready))
+            h.js("window.dispatchEvent(new Event('focus'))")
+            r.check("the row turned green by itself", True,
+                    h.until("document.querySelector('#row-model').dataset.state === 'done'", 20))
+            files = h.token_files()
+            r.log(f"token_files={len(files)} {files}")
+            r.check("token-like files under the home", 0, len(files))
+            r.log("sign-in.log: " + (h.dir / "sign-in.log").read_text(encoding="utf-8", errors="replace")[-300:])
+            r.shot()
+        self.row("onb-p3", p3, "STUB")
+
+        def killed(r: Row) -> None:
+            h.js("document.querySelector('#you-name').value = 'Zoe'")
+            r.check("name saved", True, h.click("#you-save"))
+            r.check("you row is done", True, h.until("document.querySelector('#row-you').dataset.state === 'done'"))
+            h.js("document.querySelector('#you-about').value = 'typed but not saved'")
+            r.check("demo opened", True, h.click("#demo-open") and h.until("!document.querySelector('#demo').hidden", 60))
+            port = h.info().get("port") or 0
+            h.kill()                                                   # kill -9 / taskkill /F in the middle
+            time.sleep(4)
+            left = self.procs()
+            r.log(f"processes 4 s after the kill: {len(left)} {left}")
+            r.check("the demo office did not outlive the killed app", 0, len(left))
+            st2 = h.start()
+            r.check("the app starts again on the first-run screen", True, st2["loaded"] and st2["page"].endswith("/welcome"))
+            saved = json.loads((h.dir / "onboarding.json").read_text(encoding="utf-8"))
+            r.keep(saved)
+            r.check("rows after the kill", ["done", "done", "done", "todo"],
+                    [saved["steps"][s]["state"] for s in ("demo", "model", "you", "first")])
+            r.check("the saved name is still there", "Zoe", h.api("/api/onboarding")["user"])
+            r.check("demo opened again", True, h.click("#demo-open") and h.until("!document.querySelector('#demo').hidden", 60))
+            demos = sorted(p.name for p in h.dir.glob("demo*") if p.is_dir())
+            r.check("one demo office, not two", ["demo"], demos)
+            r.shot()
+            h.click("#demo-back")
+            r.log(f"port before the kill {port}, after {h.info().get('port')}")
+        self.row("onb-p6", killed)
+        for name in ("result.json", "log", "json", "png"):             # B8 is the same run seen as a break case
+            src = self.out / f"onb-p6.{name}"
+            if src.exists():
+                data = src.read_bytes()
+                if name == "result.json":
+                    d = json.loads(data)
+                    d["row"] = "B8"
+                    data = json.dumps(d, indent=1).encode()
+                (self.out / f"B8.{name}").write_bytes(data)
+        self.status["B8"] = self.status.get("onb-p6", "FAIL")
+        port = h.info().get("port") or 0
+        h.quit()
+        self.after_quit(port)
+        self.sweep()
+
+    def p4(self) -> None:
+        """Claude Code missing -> installed -> 'check again' -> first message -> draft -> quit during a turn.
+        Fills B4, onb-p4, onb-p2, first-message, B13, B14."""
+        late = self.work / "late" / ("claude.cmd" if WIN else "claude")
+        h = Home(self, "p4", claude=late)
+        st = h.start()
+
+        def b4(r: Row) -> None:
+            r.check("the window loaded on the first-run screen", True, st["loaded"] and st["page"].endswith("/welcome"))
+            r.check("model state", "missing", wait(lambda: h.api("/api/onboarding")["probe"]["state"] != "checking"
+                                                   and h.api("/api/onboarding")["probe"]["state"], 20))
+            line = next((ln for ln in h.log().splitlines() if "model probe:" in ln), "")
+            r.log("probe tried=" + line.split("tried", 1)[-1].strip())
+            r.check("the log lists every place tried", True, str(late) in line)
+            r.check("the install button is on screen", True, h.until("document.querySelector('#model-get')"))
+            r.check("the first-message row is locked", True, h.until("document.querySelector('[data-try=\"1\"]').disabled"))
+            r.shot()
+            r.check("the demo still opens", True, h.click("#demo-open") and h.until("!document.querySelector('#demo').hidden", 60))
+            h.click("#demo-back")
+            h.until("document.querySelector('#demo').hidden")
+        self.row("B4", b4)
+
+        def p4(r: Row) -> None:
+            self.make_stub(late.parent)                                  # "the user installed Claude Code"
+            r.check("check again pressed", True, h.click("#model-check"))
+            r.check("the model is ready", True, bool(wait(lambda: h.api("/api/onboarding")["probe"]["state"] == "ready", 30, 0.5)))
+            line = [ln for ln in h.log().splitlines() if "model probe:" in ln][-1]
+            r.log("probe tried=" + line.split("tried", 1)[-1].strip())
+            r.check("the row turned green", True, h.until("document.querySelector('#row-model').dataset.state === 'done'", 20))
+            r.shot()
+        self.row("onb-p4", p4, "STUB")
+
+        def p2(r: Row) -> None:
+            ob = h.api("/api/onboarding")
+            r.check("model state", "ready", ob["probe"]["state"])
+            r.check("the screen names what was found", True, h.until(
+                f"document.querySelector('#row-model').textContent.indexOf({json.dumps(str(ob['probe']['version']))}) >= 0"))
+            r.check("no model turn was spent on the check", False, (h.dir / "stub-turn.pid").exists())
+            r.log(f"probe: bin={ob['probe']['bin']} version={ob['probe']['version']} auth={ob['probe']['auth']}")
+            r.shot()
+        self.row("onb-p2", p2, "STUB")
+
+        def first(r: Row) -> None:
+            r.check("a suggested ask pressed", True, h.click('[data-try="1"]'))
+            r.check("the office opened with the ask in the box", True,
+                    h.until(f"location.pathname === '/' && document.querySelector('#main-compose textarea') && "
+                            f"document.querySelector('#main-compose textarea').value === {json.dumps(TRY1)}", 30))
+            r.check("send pressed", True, h.click("#main-compose .c-send"))
 
             def reply() -> Optional[str]:
-                for m in self.api(home, f"/api/children?parent={mid}")["messages"]:
+                top = h.api("/api/children?parent=general")["messages"]
+                mine = next((m for m in top if m.get("text") == TRY1), None)
+                if not mine:
+                    return None
+                for m in h.api(f"/api/children?parent={mine['id']}")["messages"]:
                     if "stub turn: ymir =" in (m.get("text") or ""):
                         return m["text"]
                 return None
-            text = self.wait(reply, 60, 0.5) or ""
-            from_app = str(self.cli.parent).lower() in text.lower()
-            return {"ok": r.returncode == 0 and "post exit 0" in text and from_app, "cli_exit": r.returncode,
-                    "agent_reply": text, "screenshot": self.shot("first-message")}
+            text = wait(reply, 90, 0.5) or ""
+            code = re.search(r"post exit (\d+)", text)
+            r.log(f"agent answer: {text}")
+            r.log(f"ymir post --as odin (from the turn's shell, bare name) exit={code.group(1) if code else '?'}")
+            r.check("the turn's `ymir post` exit code", "0", code.group(1) if code else "")
+            r.check("the turn's `ymir` is the one inside the installed app", True,
+                    str(self.cli.parent).lower() in text.lower())
+            r.check("the first-message row closed by itself", "done", h.api("/api/onboarding")["steps"]["first"]["state"])
+            time.sleep(1.5)
+            r.shot()
+        self.row("first-message", first, "STUB")
 
-        def second_start() -> Dict[str, Any]:
-            before = self.info(home).get("pid")
-            self.launch(home)
-            said = self.wait(lambda: "second start" in self.log_text(home), 20)
-            time.sleep(2)
-            windows = [p for p in self.procs() if "ymir-desktop" in p.lower() or "ymir.app" in p.lower()]
-            return {"ok": bool(said) and self.info(home).get("pid") == before and len(windows) == 1,
-                    "app_processes": windows, "log": [ln for ln in self.log_text(home).splitlines()
-                                                      if "second start" in ln][-1:]}
+        def draft(r: Row) -> None:
+            words = "a half written message"
+            h.js("(function(){var t=document.querySelector('#main-compose textarea');t.focus();"
+                 f"t.value={json.dumps(words)};t.dispatchEvent(new Event('input',{{bubbles:true}}));return true;}})()")
+            saved = wait(lambda: words in (h.dir / "webview-storage.json").read_text(encoding="utf-8", errors="replace")
+                         if (h.dir / "webview-storage.json").exists() else False, 30, 0.5)
+            r.check("the app kept a copy of the draft", True, bool(saved))
+            port = h.info().get("port") or 0
+            h.quit()
+            self.after_quit(port)
+            st2 = h.start()
+            same = h.until(f"document.querySelector('#main-compose textarea') && "
+                           f"document.querySelector('#main-compose textarea').value === {json.dumps(words)}", 30)
+            r.check("draft after reopen on the same port", True, st2["loaded"] and same)
+            self.shot("B13-same-port")
+            h.quit()
+            self.after_quit(port)
+            with socket.socket() as s:                                   # the old port is now taken
+                s.bind(("127.0.0.1", port))
+                s.listen(1)
+                st3 = h.start()
+                new = h.info().get("port")
+                moved = h.until(f"document.querySelector('#main-compose textarea') && "
+                                f"document.querySelector('#main-compose textarea').value === {json.dumps(words)}", 30)
+                r.log(f"port={port} then port={new}")
+                r.check("the app took another port", True, st3["loaded"] and new not in (None, port))
+                r.log(f"draft_present={'true' if moved else 'false'}")
+                r.check("draft after reopen on another port", True, moved)
+                r.shot()
+        self.row("B13", draft)
 
-        def quit_idle() -> Dict[str, Any]:
-            how = self.quit(home)
-            r = self.gone(state["port"])
-            r["how"] = how
-            return r
-
-        def reopen() -> Dict[str, Any]:
-            self.launch(home)
-            m = self.loaded(home, nth=2)
-            texts = [x.get("text") for x in self.api(home, "/api/children?parent=general")["messages"]] if m else []
-            port = self.info(home).get("port")
-            return {"ok": bool(m) and "smoke: the first message" in texts and port == state["port"],
-                    "port": port, "messages_after_reopen": len(texts), "screenshot": self.shot("reopen")}
-
-        def quit_mid_turn() -> Dict[str, Any]:
-            (home / "stub-sleep").write_text("120")
-            (home / "stub-turn.pid").unlink(missing_ok=True)
-            self.ymir(home, "post", "--as", "you", "smoke: a turn that hangs")
-            started = self.wait(lambda: (home / "stub-turn.pid").exists(), 60)
+        def mid_turn(r: Row) -> None:
+            (h.dir / "stub-sleep").write_text("120")
+            (h.dir / "stub-turn.pid").unlink(missing_ok=True)
+            h.ymir("post", "--as", "you", "smoke: a turn that hangs")
+            started = wait(lambda: (h.dir / "stub-turn.pid").exists(), 60)
             running = self.procs()
-            how = self.quit(home)
-            r = self.gone(state["port"])
-            r.update(how=how, turn_started=bool(started), running_before_quit=len(running))
-            r["ok"] = r["ok"] and bool(started)
-            (home / "stub-sleep").unlink(missing_ok=True)
-            return r
+            r.check("a turn was running", True, bool(started) and any("stub" in p.lower() for p in running))
+            port = h.info().get("port") or 0
+            how = h.quit()
+            after = self.after_quit(port)
+            r.log(f"quit: {how}; running before quit: {len(running)}")
+            r.log(f"processes_after_quit={after['n']} {after['left']}")
+            r.check("processes left 5 s after quit (app and the turn)", 0, after["n"])
+            r.check("the port is free", True, after["port_free"])
+        self.row("B14", mid_turn)
+        self.sweep()
 
-        def busy_port() -> Dict[str, Any]:
-            other = self.work / ODD / "home2"
+    def breaks(self) -> None:
+        """B1 port taken, B2 second start, B3 a terminal `ymir serve` on the same home, B9 broken state files."""
+        h = Home(self, "b1")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            s.listen(1)
+            taken = s.getsockname()[1]
+
+            def b1(r: Row) -> None:
+                st = h.start({"YMIR_PORT": str(taken)})
+                port = h.info().get("port")
+                r.log(f"wanted port={taken} (taken by another program); the app chose port={port}")
+                r.check("the window loaded", True, st["loaded"])
+                r.check("the app chose another port", True, port not in (None, taken))
+                r.check("the office answers there", True, bool(h.api("/api/state").get("ceo")))
+                r.shot()
+            self.row("B1", b1)
+
+        def b2(r: Row) -> None:
+            before = h.info().get("pid")
+            h.launch()
+            said = wait(lambda: "second start" in h.log(), 30)
+            time.sleep(2)
+            apps = [p for p in self.procs() if "ymir-desktop" in p.lower() or "ymir-shell" in p.lower()]
+            r.log(f"server_processes={len(apps)} {apps}")
+            r.log("app log: " + " | ".join(ln for ln in h.log().splitlines() if "second start" in ln))
+            r.check("the second start said it handed over", True, bool(said))
+            r.check("app processes", 1, len(apps))
+            r.check("the first app still owns the home", before, h.info().get("pid"))
+        self.row("B2", b2)
+        port = h.info().get("port") or 0
+        h.quit()
+        self.after_quit(port)
+        self.sweep()
+
+        h3 = Home(self, "b3")
+
+        def b3(r: Row) -> None:
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
-                s.listen(1)
-                taken = s.getsockname()[1]
-                self.launch(other, {"YMIR_PORT": str(taken)})
-                m = self.loaded(other)
-                port = self.info(other).get("port")
-                ok = bool(m) and port not in (None, taken) and bool(self.api(other, "/api/state").get("ceo"))
-                shot = self.shot("busy-port")
-            how = self.quit(other)
-            r = self.gone(port or 0)
-            return {"ok": ok and r["ok"], "taken": taken, "chosen": port, "screenshot": shot, "how": how,
-                    "left": r["left"]}
+                free = s.getsockname()[1]
+            env = dict(os.environ, YMIR_HOME=str(h3.dir), YMIR_DRIVER="mock")
+            serve = subprocess.Popen([str(self.cli), "serve", "--port", str(free)], env=env, cwd=str(self.work),
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                wait(lambda: not self.port_free(free), 30)
+                st = h3.start({"YMIR_PORT": str(free)})
+                line = next((ln for ln in h3.log().splitlines() if "worker.lock" in ln or "another worker" in ln), "")
+                r.log(f"app log: {line}")
+                r.check("the window loaded", True, st["loaded"])
+                r.check("the app did not start a second worker (lock held)", True, "another worker holds" in line)
+                r.check("the app took its own port", True, h3.info().get("port") not in (None, free))
+                r.shot()
+            finally:
+                port = h3.info().get("port") or 0
+                h3.quit()
+                self.after_quit(port)
+                serve.kill()
+                serve.wait(10)
+        self.row("B3", b3)
+        self.sweep()
 
-        for name, fn in (("size", size), ("first_start", first_start), ("paints", paints),
-                         ("bundled_python", bundled_python), ("memory", memory), ("first_message", first_message),
-                         ("second_start", second_start), ("quit_idle", quit_idle), ("reopen", reopen),
-                         ("quit_mid_turn", quit_mid_turn), ("busy_port", busy_port)):
-            self.cell(name, fn)
-        for h in (home, self.work / ODD / "home2"):
-            if (h / "desktop.log").exists():
-                (self.out / f"desktop-{h.name}.log").write_text(self.log_text(h), encoding="utf-8")
-        for line in self.procs():            # never leave an app running on the runner
-            subprocess.run(["taskkill", "/F", "/PID", line.split()[0]] if WIN else ["kill", "-9", line.split()[0]],
-                           capture_output=True)
-        failed = [k for k, v in self.results["cells"].items() if not v.get("ok")]
-        print(f"{len(self.results['cells']) - len(failed)} of {len(self.results['cells'])} checks passed"
+        h9 = Home(self, "b9")
+        (h9.dir / "onboarding.json").write_text('{"v": 1, "s')
+        (h9.dir / "ymir.db").write_bytes(b"")
+
+        def b9(r: Row) -> None:
+            st = h9.start()
+            r.check("the window loaded", True, st["loaded"])
+            bak = h9.dir / "onboarding.json.bak"
+            r.log(f"kept: {bak.name} = {bak.read_text(encoding='utf-8') if bak.exists() else '(missing)'}")
+            r.check("the cut file is kept as .bak", '{"v": 1, "s', bak.read_text(encoding="utf-8") if bak.exists() else "")
+            r.check("the first-run screen shows four open rows", 4, h9.api("/api/onboarding")["todo"])
+            r.check("no error page in the window", True, h9.until("document.querySelectorAll('.row').length === 4"))
+            r.log("app log: " + " | ".join(ln for ln in h9.log().splitlines() if "unreadable" in ln))
+            r.shot()
+        self.row("B9", b9)
+        port = h9.info().get("port") or 0
+        h9.quit()
+        self.after_quit(port)
+        self.sweep()
+
+    def main(self) -> int:
+        self.row("install", self.install)
+        self.sweep()
+        if self.app.exists():
+            for part in (self.p1, self.p3, self.p4, self.breaks):
+                try:
+                    part()
+                except Exception as e:  # noqa: BLE001  (one scenario that broke must not hide the others)
+                    print(f"scenario {part.__name__} stopped: {e!r}", flush=True)
+                self.sweep()
+        logs = self.out / "app-logs"
+        logs.mkdir(exist_ok=True)
+        for f in (self.work / ODD).glob("*/*.log"):
+            shutil.copy(f, logs / f"{f.parent.name}-{f.name}")
+        self.numbers["rows"] = self.status
+        (self.out / "numbers.json").write_text(json.dumps(self.numbers, indent=1), encoding="utf-8")
+        print(json.dumps(self.numbers, indent=1), flush=True)
+        failed = sorted(k for k, v in self.status.items() if v != "PASS")
+        print(f"{len(self.status) - len(failed)} of {len(self.status)} rows passed"
               + (f"; failed: {', '.join(failed)}" if failed else ""), flush=True)
         return 1 if failed else 0
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--app", required=True, help="Ymir.app on macOS, the window .exe on Windows")
-    ap.add_argument("--cli", required=True, help="the `ymir` program inside the app")
-    ap.add_argument("--out", required=True, help="folder for results.json, screenshots and logs")
-    ap.add_argument("--installer", help="the file a person downloads (its size goes into the results)")
-    ap.add_argument("--label", default="")
+    ap.add_argument("--installer", required=True, help="the file a person downloads (.dmg or .zip)")
+    ap.add_argument("--target", required=True, help="mac-arm64 | mac-x64 | win-x64 (the proof matrix column)")
+    ap.add_argument("--out", required=True, help="folder for the proof files (a subfolder per target)")
+    ap.add_argument("--work", help="scratch folder (default: next to --out)")
+    ap.add_argument("--wrapper", default="pywebview")
     ap.add_argument("--bundle-id", default="com.useymir.desktop")
-    sys.exit(Run(ap.parse_args()).main())
+    sys.exit(Smoke(ap.parse_args()).main())

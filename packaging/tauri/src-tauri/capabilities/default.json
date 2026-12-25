@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The window shows the local server over http, so no page gets Tauri commands: this capability covers local app pages only and there are none.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

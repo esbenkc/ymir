@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -287,7 +288,8 @@ def demo_start() -> str:
     env = {k: v for k, v in os.environ.items() if not k.startswith("YMIR_")}
     env["YMIR_PARENT_PID"] = str(os.getpid())
     out = open(store.home() / "demo.log", "w", encoding="utf-8")
-    p = subprocess.Popen(osdep.cli_cmd() + ["demo", "--home", str(d), "--port", str(port), "--no-open"], env=env,
+    more = shlex.split(os.environ.get("YMIR_DEMO_ARGS", ""))     # e.g. --fast, or --seed for a test that cannot wait
+    p = subprocess.Popen(osdep.cli_cmd() + ["demo", "--home", str(d), "--port", str(port), "--no-open"] + more, env=env,
                          stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, cwd=str(store.home()),
                          **osdep.QUIET)
     out.close()

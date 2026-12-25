@@ -57,24 +57,16 @@ jobs:
             (cd build/dist && 7z a -tzip -mx=9 "../../out/Ymir-${{ matrix.label }}.zip" Ymir > /dev/null)
           fi
           ls -l out
-      - name: Smoke (start it like a person, drive it, quit it)
+      - name: Smoke (install it, start it like a person, press the buttons, quit it)
+        env:
+          YMIR_BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            python packaging/desktop/smoke.py --app build/dist/Ymir.app --cli build/dist/Ymir.app/Contents/MacOS/ymir \
-              --installer "out/Ymir-${{ matrix.label }}.dmg" --out out/smoke --label "pywebview ${{ matrix.label }}"
-          else
-            python packaging/desktop/smoke.py --app build/dist/Ymir/ymir-desktop.exe --cli build/dist/Ymir/ymir.exe \
-              --installer "out/Ymir-${{ matrix.label }}.zip" --out out/smoke --label "pywebview ${{ matrix.label }}"
-          fi
-      - name: Results
-        if: always()
-        run: cat out/smoke/results.json || true
+          ext=zip; [ "$RUNNER_OS" = "macOS" ] && ext=dmg
+          python packaging/desktop/smoke.py --installer "out/Ymir-${{ matrix.label }}.$ext" \
+            --target "${{ matrix.label }}" --out out/proof --work "$RUNNER_TEMP/ymir-smoke"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: spike-pywebview-${{ matrix.label }}
-          path: |
-            out/smoke/*.json
-            out/smoke/*.png
-            out/smoke/*.log
-          retention-days: 5
+          name: proof-pywebview-${{ matrix.label }}
+          path: out/proof
+          retention-days: 14

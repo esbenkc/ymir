@@ -1,0 +1,5 @@
+# Written by the workflow, never committed.
+src-tauri/target/
+src-tauri/gen/
+src-tauri/icons/
+src-tauri/resources/
