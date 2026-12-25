@@ -101,9 +101,9 @@ class AuthTests(ServerCase):
         self.assertEqual(m["text"], "from the app")
 
     async def test_names_in_state_follow_the_environment(self):
-        with mock.patch.dict(os.environ, {"YMIR_USER": "Steve", "YMIR_CEO_NAME": "Raven"}):
+        with mock.patch.dict(os.environ, {"YMIR_USER": "Juno", "YMIR_CEO_NAME": "Raven"}):
             st = await self.call("GET", "/api/state")
-        self.assertEqual((st["user_name"], st["ceo_name"]), ("Steve", "Raven"))
+        self.assertEqual((st["user_name"], st["ceo_name"]), ("Juno", "Raven"))
 
     async def test_token_by_bearer_or_login_cookie(self):
         with mock.patch.dict(os.environ, {"YMIR_TOKEN": TOKEN}):
@@ -178,13 +178,13 @@ class MessageTests(ServerCase):
                         json={"text": "x", "attachments": [{"type": "file", "url": "media/0123456789abcdef.pdf"}]})
         await self.call("POST", "/api/messages", 400,
                         json={"text": "x", "attachments": [{"type": "queue", "todo_id": "t1"}]})       # cut type
-        store.create_agent(self.c, handle="scott", name="Scott", title="t", charter="", home_msg_id=None)
+        store.create_agent(self.c, handle="pixel", name="Pixel", title="t", charter="", home_msg_id=None)
         m = await self.call("POST", "/api/messages", json={
-            "text": "check builds?", "mentions": [{"kind": "agent", "handle": "Scott"}, {"kind": "person", "name": "X"}],
+            "text": "check builds?", "mentions": [{"kind": "agent", "handle": "Pixel"}, {"kind": "person", "name": "X"}],
             "attachments": [{"type": "link", "url": "https://example.com/signup-funnel"}]})
-        self.assertEqual(m["meta"]["mentions"], [{"kind": "agent", "handle": "scott"}])
+        self.assertEqual(m["meta"]["mentions"], [{"kind": "agent", "handle": "pixel"}])
         self.assertEqual([a["type"] for a in m["attachments"]], ["link"])
-        self.assertEqual([j["agent"] for j in self.jobs(msg_id=m["id"])], ["scott"])
+        self.assertEqual([j["agent"] for j in self.jobs(msg_id=m["id"])], ["pixel"])
 
     async def test_edit_and_delete_only_own(self):
         a = self.agent_post("payout batch sent")
@@ -233,15 +233,15 @@ class MessageTests(ServerCase):
 
 class ThreadTests(ServerCase):
     async def test_children_repliers_path_and_paging(self):
-        for h, n in (("ken", "Ken"), ("sol", "Sol"), ("echo", "Echo")):
+        for h, n in (("forge", "Forge"), ("sol", "Sol"), ("echo", "Echo")):
             store.create_agent(self.c, handle=h, name=n, title="t", charter="", home_msg_id=None)
         root = store.post(self.c, text="Austin pilot", author="you", author_kind="human", route_jobs=False)
         kids = []
-        for who in ("odin", "ken", "you", "sol", "echo", "odin"):
+        for who in ("odin", "forge", "you", "sol", "echo", "odin"):
             kind = "human" if who == "you" else "agent"
             kids.append(store.post(self.c, text=who, author=who, author_kind=kind, parent_id=root["id"],
                                    route_jobs=False))
-        sub = store.post(self.c, text="engineer list", author="ken", author_kind="agent", parent_id=kids[0]["id"],
+        sub = store.post(self.c, text="engineer list", author="forge", author_kind="agent", parent_id=kids[0]["id"],
                          route_jobs=False)
 
         g = await self.call("GET", "/api/children?parent=general")
@@ -253,12 +253,12 @@ class ThreadTests(ServerCase):
         t = await self.call("GET", f"/api/children?parent={root['id']}")
         self.assertEqual((t["node"]["id"], t["path"]), (root["id"], []))
         self.assertEqual([m["id"] for m in t["messages"]], [k["id"] for k in kids])
-        self.assertEqual(t["messages"][0]["repliers"], ["Ken"])
+        self.assertEqual(t["messages"][0]["repliers"], ["Forge"])
 
         s = await self.call("GET", f"/api/children?parent={kids[0]['id']}")
         self.assertEqual([p["id"] for p in s["path"]], [root["id"]])
         self.assertEqual([m["id"] for m in s["messages"]], [sub["id"]])
-        self.assertEqual(s["node"]["repliers"], ["Ken"])
+        self.assertEqual(s["node"]["repliers"], ["Forge"])
 
         last2 = await self.call("GET", f"/api/children?parent={root['id']}&limit=2")
         self.assertEqual([m["id"] for m in last2["messages"]], [k["id"] for k in kids[-2:]])
@@ -280,18 +280,18 @@ class ThreadTests(ServerCase):
         await self.call("POST", "/api/agents/ghost/retire", 404)
         await self.call("POST", "/api/agents/ghost/keep_alive", 404)
         root = store.post(self.c, text="Spring promo", author="you", author_kind="human", route_jobs=False)
-        store.create_agent(self.c, handle="tim", name="Tim", title="promo", charter="", home_msg_id=root["id"],
+        store.create_agent(self.c, handle="hugo", name="Hugo", title="promo", charter="", home_msg_id=root["id"],
                            schedule="daily:10:00")
-        store.promote(self.c, root["id"], "carrier", "tim", schedule="daily:09:45")
+        store.promote(self.c, root["id"], "carrier", "hugo", schedule="daily:09:45")
         st = await self.call("GET", "/api/state")
         self.assertEqual([ch["name"] for ch in st["channels"]], ["carrier"])
         r = await self.call("POST", f"/api/channels/{root['id']}/demote")
         self.assertEqual(r["channel"]["status"], "dormant")
         self.assertEqual((await self.call("GET", "/api/state"))["channels"], [])
         await self.call("POST", "/api/channels/99999/demote", 404)
-        ka = await self.call("POST", "/api/agents/tim/keep_alive")
+        ka = await self.call("POST", "/api/agents/hugo/keep_alive")
         self.assertEqual(ka["agent"]["status"], "active")
-        await self.call("POST", "/api/agents/Tim/retire")
+        await self.call("POST", "/api/agents/Hugo/retire")
         self.assertEqual([a["handle"] for a in (await self.call("GET", "/api/state"))["agents"]], ["odin"])
 
     async def test_working_flag(self):
@@ -466,12 +466,12 @@ class AvatarTests(ServerCase):
 
 class ProfileTests(ServerCase):
     async def test_agent_profile_card(self) -> None:
-        store.create_agent(self.c, handle="phil", name="Phil", title="newsletter", home_msg_id=None, charter="## Goal\nIssue ships Fridays.\n\n## Recurring\n- Draft issue\n- Open-rate check\n")
+        store.create_agent(self.c, handle="wren", name="Wren", title="newsletter", home_msg_id=None, charter="## Goal\nIssue ships Fridays.\n\n## Recurring\n- Draft issue\n- Open-rate check\n")
         root = store.post(self.c, text="When does the newsletter go out?", author="you", author_kind="human")
-        rep = store.post(self.c, text="**3 drafts** ready to send.", author="phil", author_kind="agent", parent_id=root["id"], author_name="Phil")
+        rep = store.post(self.c, text="**3 drafts** ready to send.", author="wren", author_kind="agent", parent_id=root["id"], author_name="Wren")
         store.react(self.c, rep["id"], "👍")
-        (store.avatar_dir() / "phil.txt").write_text("A feather that writes.")
-        r = await self.client.get("/api/agents/phil/profile", headers=self.auth())
+        (store.avatar_dir() / "wren.txt").write_text("A feather that writes.")
+        r = await self.client.get("/api/agents/wren/profile", headers=self.auth())
         self.assertEqual(r.status, 200)
         d = await r.json()
         self.assertEqual(d["agent"]["title"], "newsletter")
@@ -503,8 +503,8 @@ class ProfileTests(ServerCase):
                  {"type": "ymir_trace_end", "ts": time.time(), "rc": 0}]
         with gzip.open(d / "2026-12-09-141500-atlas-1.jsonl.gz", "wt") as f:
             f.write("\n".join(json.dumps(x) for x in lines))
-        with gzip.open(d / "2026-12-09-141501-scott-2.jsonl.gz", "wt") as f:
-            f.write("\n".join(json.dumps(x) for x in [{"type": "ymir_trace", "ts": time.time(), "meta": {"agent": "scott"}}, use("Read", {})]))
+        with gzip.open(d / "2026-12-09-141501-pixel-2.jsonl.gz", "wt") as f:
+            f.write("\n".join(json.dumps(x) for x in [{"type": "ymir_trace", "ts": time.time(), "meta": {"agent": "pixel"}}, use("Read", {})]))
         t = (await (await self.client.get("/api/agents/atlas/profile", headers=self.auth())).json())["tooluse"]
         self.assertEqual((t["turns"], t["calls"], t["errors"], t["denied"], t["out"]), (1, 3, 1, 1, 500))
         self.assertEqual({x["name"]: x["n"] for x in t["tools"]}, {"Read file": 1, "notes (MCP)": 1, "Shell": 1})
@@ -546,9 +546,9 @@ class PreviewFullTest(unittest.TestCase):
         return {"author_name": "Odin", "text": text, "status": "done", "meta": "{}"}
 
     def test_short_reply_in_full(self):
-        p = server.preview_of(self._row("**Done.** Ken has the job.\n\nPickup at noon."))
+        p = server.preview_of(self._row("**Done.** Forge has the job.\n\nPickup at noon."))
         self.assertTrue(p["full"])
-        self.assertEqual(p["text"], "Done. Ken has the job.\nPickup at noon.")
+        self.assertEqual(p["text"], "Done. Forge has the job.\nPickup at noon.")
 
     def test_long_reply_clipped(self):
         p = server.preview_of(self._row("word " * 120))

@@ -59,15 +59,15 @@ class FindCase(unittest.TestCase):
     def test_focus_name_and_channel_name_are_titles(self):
         a = self.say("Can you list the engineer interviews on my calendar?")
         self.c.execute("INSERT INTO focus(root_id, name) VALUES (?, 'Engineer interviews')", (a,))
-        b = self.say("Cupertino launch: one fixed channel")
+        b = self.say("Harbour launch: one fixed channel")
         now = 1.0
         self.c.execute("INSERT INTO channels(msg_id,name,agent,status,created,changed,last_activity,rev) "
-                       "VALUES (?, 'carrier', 'tim', 'active', ?, ?, ?, 0)", (b, now, now, now))
+                       "VALUES (?, 'carrier', 'hugo', 'active', ?, ?, ?, 0)", (b, now, now, now))
         self.c.commit()
         r = find.threads(self.c, "interv")[0]
         self.assertEqual((r["id"], r["title"], r["focus"]), (a, "Engineer interviews", True))
         self.assertIn("calendar", r["line"])
-        r = find.threads(self.c, "cupertino")[0]
+        r = find.threads(self.c, "harbour")[0]
         self.assertEqual((r["id"], r["title"], r["channel"]), (b, "#carrier", "carrier"))
 
     def test_odd_input_does_not_crash(self):

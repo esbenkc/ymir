@@ -197,8 +197,8 @@ class YouTest(Case):
         onboarding.profile("Zoe", "Two shops now.")                       # a change keeps the old file
         self.assertEqual(onboarding.about_file().read_text(), "Two shops now.\n")
         self.assertEqual([b.read_text() for b in self.home.glob("ABOUT_ME.md.bak-*")], ["I run a small bakery.\n"])
-        with mock.patch.dict(os.environ, {"YMIR_USER": "Steve"}):
-            self.assertEqual(store.user_name(), "Steve")
+        with mock.patch.dict(os.environ, {"YMIR_USER": "Juno"}):
+            self.assertEqual(store.user_name(), "Juno")
         with self.assertRaises(ValueError):
             onboarding.profile("   ")
 
