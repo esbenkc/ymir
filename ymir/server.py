@@ -96,11 +96,24 @@ def is_loopback(req: web.Request) -> bool:
     return req.remote in LOOPBACK and not req.headers.get("X-Forwarded-For")
 
 
+def is_local_page(req: web.Request) -> bool:
+    """The request names this server by a loopback name and, when a page sent it, that page came from this server.
+    A page on another site that posts to 127.0.0.1 carries its own Origin; a DNS name rebound to 127.0.0.1 carries
+    its own Host. Neither gets in."""
+    host = req.headers.get("Host", "")
+    name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+    if name.strip("[]").lower() not in LOOPBACK + ("localhost",):
+        return False
+    origin = req.headers.get("Origin")
+    return origin is None or origin.lower() in (f"http://{host.lower()}", f"https://{host.lower()}")
+
+
 def auth_ok(req: web.Request) -> bool:
-    """No YMIR_TOKEN: loopback only. With it: a Bearer token or the cookie, from anywhere."""
+    """No YMIR_TOKEN: this machine only (loopback, and not a page of another site). With it: a Bearer token or
+    the cookie, from anywhere."""
     tok = token()
     if not tok:
-        return is_loopback(req)
+        return is_loopback(req) and is_local_page(req)
     auth = req.headers.get("Authorization", "")
     if auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip().encode(), tok.encode()):
         return True

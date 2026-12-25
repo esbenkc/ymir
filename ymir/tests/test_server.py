@@ -82,6 +82,24 @@ class AuthTests(ServerCase):
         await self.call("GET", "/media/0123456789abcdef.png", 401, headers=PROXIED)
         await self.call("GET", "/login?token=x", 403)                               # no token configured
 
+    async def test_a_page_of_another_site_gets_nothing(self):
+        port = self.client.port
+        post = {"data": json.dumps({"text": "from a web page"}), "status": 401}
+        # a cross-site form post (no preflight), a rebound DNS name, and both at once
+        await self.call("POST", "/api/messages", headers={"Origin": "https://evil.example",
+                                                         "Content-Type": "text/plain"}, **post)
+        await self.call("POST", "/api/messages", headers={"Host": f"evil.example:{port}",
+                                                         "Content-Type": "text/plain"}, **post)
+        await self.call("GET", "/api/state", 401, headers={"Host": f"evil.example:{port}"})
+        await self.call("GET", "/api/state", 401, headers={"Origin": "null"})
+        self.assertEqual((await self.call("GET", "/api/children"))["messages"], [])
+        # the app's own page, by each loopback name
+        for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"):
+            await self.call("GET", "/api/state", headers={"Host": host, "Origin": f"http://{host}"})
+        m = await self.call("POST", "/api/messages", headers={"Origin": f"http://127.0.0.1:{port}"},
+                            json={"text": "from the app"})
+        self.assertEqual(m["text"], "from the app")
+
     async def test_names_in_state_follow_the_environment(self):
         with mock.patch.dict(os.environ, {"YMIR_USER": "Steve", "YMIR_CEO_NAME": "Raven"}):
             st = await self.call("GET", "/api/state")
