@@ -222,7 +222,7 @@ def _cmd(model: str, extra_tools, full: bool = False) -> List[str]:
     if full:
         cmd = [claude_bin(), "-p", "--model", model, "--dangerously-skip-permissions"]
     else:
-        allowed = list(READ_TOOLS) + list(extra_tools)
+        allowed = list(READ_TOOLS) + osdep.shell_tools(list(extra_tools))
         cmd = [claude_bin(), "-p", "--model", model, "--permission-mode", "dontAsk", "--allowedTools",
                ",".join(allowed)]
     return cmd + extra_args() + FLAGS
@@ -256,6 +256,20 @@ def user_line(text: str) -> str:
     return json.dumps({"type": "user", "message": {"role": "user", "content": text}}, ensure_ascii=False) + "\n"
 
 
+_running: set = set()   # the claude processes of the turns that run now
+
+
+def kill_running() -> int:
+    """End every running turn's claude process (the desktop app quits). Returns how many it ended."""
+    live = list(_running)
+    for p in live:
+        try:
+            p.kill()
+        except OSError:
+            pass
+    return len(live)
+
+
 def _once(cmd: List[str], prompt: str, cwd: str, env: Dict[str, str], timeout: int,
           on_live: Optional[Callable[[Dict[str, Any]], None]], trace: Optional[Dict[str, Any]] = None,
           steer: Optional[Callable[[], List[Dict[str, Any]]]] = None) -> tuple:
@@ -271,6 +285,7 @@ def _once(cmd: List[str], prompt: str, cwd: str, env: Dict[str, str], timeout: i
     t_err.start()
     killer = threading.Timer(timeout, p.kill)
     killer.start()
+    _running.add(p)
     lock = threading.Lock()
     st = {"open": True, "sent": 0}
 
@@ -346,6 +361,7 @@ def _once(cmd: List[str], prompt: str, cwd: str, env: Dict[str, str], timeout: i
             except Exception:
                 pass
     finally:
+        _running.discard(p)
         killer.cancel()
         close_stdin()
         if tf is not None:
@@ -372,8 +388,8 @@ def run(prompt: str, *, tag: str, model: str = "opus", extra_tools=(), timeout: 
     wd = str(cwd or Path.home())
     env = os.environ.copy()
     env["YMIR_AGENT"] = str((trace or {}).get("agent") or "")  # the CLI caps what an agent may grant
-    # The `ymir` script that sits next to this Python (venv, pipx, uv tool) comes first on the agent's PATH.
-    env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env.get("PATH", "")])
+    # The `ymir` script of this installation (venv, pipx, uv tool, desktop app) comes first on the agent's PATH.
+    env["PATH"] = os.pathsep.join([str(osdep.cli_dir() or Path(sys.executable).parent), env.get("PATH", "")])
     rc, live, err = _once(cmd, prompt, wd, env, timeout, on_live, trace, steer)
     res = live.result or {}
     text = str(res.get("result") or "")

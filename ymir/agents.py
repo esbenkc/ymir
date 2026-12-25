@@ -63,8 +63,7 @@ def cli() -> str:
     """How an agent runs the Ymir CLI from its shell. The claude driver puts the folder of the worker's Python first
     on the agent's PATH, so the `ymir` script installed next to it (venv, pipx, uv tool) is the one that runs.
     A source checkout without that script falls back to `<python> -m ymir`."""
-    here = Path(sys.executable).parent
-    return "ymir" if any((here / n).exists() for n in ("ymir", "ymir.exe")) else f"{shlex.quote(sys.executable)} -m ymir"
+    return "ymir" if osdep.cli_dir() else f"{shlex.quote(sys.executable)} -m ymir"
 
 
 def cli_prefixes() -> List[str]:

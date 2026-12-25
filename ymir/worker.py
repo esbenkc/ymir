@@ -677,6 +677,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         # The code may have changed while this standby waited: start over as a fresh process with the current code.
         log.info("standby pid %d took the lock; re-exec with current code", os.getpid())
         lock.close()
+        if osdep.WINDOWS:   # no exec there: os.execv starts a new process and does not quote a path with a space
+            subprocess.Popen(self_cmd(), cwd=str(Path.home()), stdin=subprocess.DEVNULL, **osdep.DETACHED)
+            return 0
         os.execv(self_cmd()[0], self_cmd())
     w = Worker(lock)
 

@@ -5,11 +5,13 @@ the Windows default is the locale's code page).
 """
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
-from typing import IO, Any, Dict, Optional
+from typing import IO, Any, Dict, List, Optional
 
 WINDOWS = os.name == "nt"
 
@@ -38,13 +40,48 @@ if WINDOWS:
             try:
                 msvcrt.locking(f.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
                 return
-            except OSError:
-                if not wait:
+            except OSError as e:
+                if not wait or e.errno not in (errno.EACCES, errno.EDEADLK):   # only "someone holds it" is a retry
                     raise
 
     def unlock(f: IO[Any]) -> None:
         os.lseek(f.fileno(), 0, os.SEEK_SET)
         msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+    _job: List[Any] = []
+
+    def die_with_children() -> bool:
+        """Put this process in a job that Windows ends when the process ends, however it ends. Every child (an agent
+        turn, the demo office) is in the job too, so quitting the app leaves nothing running."""
+        if _job:
+            return True
+        k = _k32
+
+        class _Basic(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong), ("PerJobUserTimeLimit", ctypes.c_longlong),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class _Extended(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", _Basic), ("IoInfo", ctypes.c_ulonglong * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+        k.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+        k.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        k.GetCurrentProcess.restype = wintypes.HANDLE
+        job = k.CreateJobObjectW(None, None)
+        info = _Extended()
+        info.BasicLimitInformation.LimitFlags = 0x2000              # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not job or not k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)) \
+                or not k.AssignProcessToJobObject(job, k.GetCurrentProcess()):
+            return False
+        _job.append(job)                                            # keep the handle open for the process lifetime
+        return True
 
     def pid_alive(pid: int) -> bool:
         # Never os.kill(pid, 0) here: on Windows that ends the process.
@@ -82,8 +119,14 @@ else:
             return True
         return True
 
+    def die_with_children() -> bool:
+        """Windows only (a job object). On POSIX the app ends its children itself when it quits."""
+        return False
+
     def free_mb() -> Optional[float]:
         """Free RAM in MB, or None when this system has no cheap way to tell (the caller then does not hold back)."""
+        if sys.platform != "darwin":
+            return None
         import re
         out = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=5).stdout
         page = int(re.search(r"page size of (\d+)", out).group(1))
@@ -93,6 +136,25 @@ else:
 
     QUIET: Dict[str, Any] = {}
     DETACHED: Dict[str, Any] = {"start_new_session": True}
+
+
+def cli_dir() -> Optional[Path]:
+    """The folder that holds the `ymir` program of this installation: next to Python (venv, pipx, uv tool, the
+    desktop app) or in Scripts on a Windows install outside a venv. None in a source checkout without it."""
+    here = Path(sys.executable).parent
+    for d, name in ((here, "ymir"), (here, "ymir.exe"), (here / "Scripts", "ymir.exe")):
+        if (d / name).is_file():
+            return d
+    return None
+
+
+def shell_tools(rules: List[str]) -> List[str]:
+    """Claude Code's shell tool on Windows is PowerShell (always when Git Bash is missing, and the model may pick it
+    when both exist), with rules of the same shape as Bash rules. So there every Bash(...) rule gets a PowerShell
+    twin; without it each `ymir post` of an agent would be refused."""
+    if not WINDOWS:
+        return rules
+    return rules + ["PowerShell" + r[4:] for r in rules if r.startswith("Bash(") or r == "Bash"]
 
 
 def replace(src: Path, dst: Path) -> None:
