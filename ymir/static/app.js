@@ -2763,6 +2763,27 @@
     poll();
     setup();
     window.addEventListener("focus", setup);
+    updateNotice();
+    setInterval(updateNotice, 30 * 60 * 1000);
+  }
+
+  // A newer version exists (ymir/update.py): one line on top with the version number and a link to the download.
+  // The server decides where the link may go. The first call may come before the check has an answer, so ask once
+  // more after 20 s. Off outside the desktop app.
+  async function updateNotice(again) {
+    let u, T = {};
+    try { u = await kapi("update"); } catch (e) { return; }
+    if (u.on && !u.newer && !u.checked && !again) setTimeout(() => updateNotice(true), 20000);
+    const old = document.getElementById("update-bar");
+    if (!u.newer || !u.url) { if (old) old.remove(); return; }
+    if (old && old.dataset.v === u.latest) return;
+    try { T = await (await fetch("static/strings.json")).json(); } catch (e) { /* ids show */ }
+    const t = (id) => T[id] || `[${id}]`;
+    const bar = h("div", { id: "update-bar", class: "update-bar" },
+      h("span", { text: `${t("app.update.notice")} ${u.latest}` }),
+      h("a", { class: "cs-btn outline sm", href: u.url, target: "_blank", rel: "noopener noreferrer", text: t("app.update.button") }));
+    bar.dataset.v = u.latest;
+    if (old) old.replaceWith(bar); else $("#main").prepend(bar);
   }
 
   // The desktop app's first run (ymir/onboarding.py, static/welcome.js): a bar while rows of the first-run screen
