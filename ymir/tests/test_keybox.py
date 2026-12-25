@@ -23,6 +23,7 @@ class Keybox(unittest.TestCase):
         self.q = store.post(self.c, text="token please?", author="you", author_kind="human")
 
     def tearDown(self):
+        self.c.close()                       # Windows cannot delete a database that is still open
         os.environ.pop("YMIR_HOME", None)
         os.environ.pop("YMIR_KEYBOX_ROOT", None)
         self.tmp.cleanup()
@@ -35,7 +36,8 @@ class Keybox(unittest.TestCase):
         r = keybox.save(self.c, m["id"], 0, "  pk-SPOKEVAL-9917\n")
         f = self.root / "maptiles" / "key"
         self.assertEqual(f.read_text(), "pk-SPOKEVAL-9917\n")
-        self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
+        if os.name != "nt":                  # Windows has no file modes: the user profile's ACL keeps others out
+            self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
         self.assertEqual(r["chars"], 16)
         self.assertEqual(store.get(self.c, m["id"])["meta"]["secrets"]["maptiles"]["chars"], 16)
         self.assertIn("Saved: Map tiles (16 chars)", r["message"]["text"])

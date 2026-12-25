@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import context, llm, store
+from . import context, llm, osdep, store
 
 log = logging.getLogger("ymir")
 
@@ -69,6 +69,8 @@ def cli() -> str:
 
 def cli_prefixes() -> List[str]:
     """Every spelling of the CLI an agent may use; permission rules match the command text literally."""
+    if getattr(sys, "frozen", False):                       # the desktop app: the bundled `ymir` is the only CLI
+        return ["ymir"]
     py = {sys.executable, os.path.realpath(sys.executable)}
     out = [cli()] + [f"{shlex.quote(p)} -m ymir" for p in sorted(py)] + ["python3 -m ymir", "python -m ymir"]
     return list(dict.fromkeys(out))
@@ -130,6 +132,9 @@ def media_path(url: str) -> str:
     return url or ""
 
 
+_full_text = threading.Lock()   # turns run as threads, and several may want the same message's file at once
+
+
 def full_text_path(m: Dict[str, Any]) -> Path:
     """The whole text of a long message as a file an agent can Read (rewritten when the message was edited)."""
     d = store.home() / "msgtext"
@@ -137,10 +142,11 @@ def full_text_path(m: Dict[str, Any]) -> Path:
     p = d / f"{m['id']}.txt"
     text = m["text"] or ""
     try:
-        if not p.is_file() or p.read_text(encoding="utf-8") != text:
-            tmp = p.with_name(f".{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")   # per thread: turns run as threads
-            tmp.write_text(text, encoding="utf-8")
-            os.replace(tmp, p)
+        with _full_text:
+            if not p.is_file() or p.read_text(encoding="utf-8") != text:
+                tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+                tmp.write_text(text, encoding="utf-8")
+                osdep.replace(tmp, p)
     except OSError:
         log.exception("full text of #%s not written", m["id"])
     return p

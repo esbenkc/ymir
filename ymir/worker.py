@@ -83,7 +83,7 @@ def save_state(name: str, d: Dict[str, Any]) -> None:
     p = _state_path(name)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
+    osdep.replace(tmp, p)
 
 
 class Budget:
@@ -621,7 +621,7 @@ class Worker:
     def spawn(self) -> int:
         """Start the next worker (tests replace this)."""
         with open(log_file(), "a", encoding="utf-8") as out:
-            child = subprocess.Popen([sys.executable, "-u", "-m", "ymir.worker"], cwd=str(Path.home()),
+            child = subprocess.Popen(self_cmd(), cwd=str(Path.home()),
                                      env=os.environ.copy(), stdout=out, stderr=subprocess.STDOUT,
                                      stdin=subprocess.DEVNULL, **osdep.DETACHED)
         return child.pid
@@ -639,6 +639,14 @@ class Worker:
                 log.warning("drain timeout: %d turns still running; the next worker requeues them", len(live))
         self.pool.shutdown(wait=False)
         return len(live)
+
+
+def self_cmd() -> List[str]:
+    """The command that starts a worker with this installation. In the desktop app (a frozen bundle) sys.executable
+    is the app itself, so the worker is the `ymir` program that sits next to it."""
+    if getattr(sys, "frozen", False):
+        return [str(Path(sys.executable).with_name("ymir.exe" if osdep.WINDOWS else "ymir")), "worker"]
+    return [sys.executable, "-u", "-m", "ymir.worker"]
 
 
 def take_lock() -> Optional[Any]:
@@ -669,7 +677,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         # The code may have changed while this standby waited: start over as a fresh process with the current code.
         log.info("standby pid %d took the lock; re-exec with current code", os.getpid())
         lock.close()
-        os.execv(sys.executable, [sys.executable, "-u", "-m", "ymir.worker"])
+        os.execv(self_cmd()[0], self_cmd())
     w = Worker(lock)
 
     def _stop(*_: Any) -> None:

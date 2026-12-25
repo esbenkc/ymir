@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import IO, Any, Dict, Optional
 
@@ -92,6 +93,18 @@ else:
 
     QUIET: Dict[str, Any] = {}
     DETACHED: Dict[str, Any] = {"start_new_session": True}
+
+
+def replace(src: Path, dst: Path) -> None:
+    """os.replace for a state file that other threads read. Windows refuses to replace a file while a reader has
+    it open, so try again for up to a second there."""
+    for _ in range(50 if WINDOWS else 0):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(0.02)
+    os.replace(src, dst)
 
 
 def lock_file(path: Path, wait: bool = False) -> Optional[IO[Any]]:

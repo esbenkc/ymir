@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional, Tuple
 
-from ymir import store
+from ymir import osdep, store
 
 _LOCK = threading.Lock()
 MEMO_S = 20.0                                             # the index is reused this long: no glob, no file read
@@ -140,7 +140,7 @@ def _index() -> Dict[str, Dict[str, Any]]:
             try:
                 tmp = cache_f.with_suffix(".tmp")
                 tmp.write_text(json.dumps(cache), encoding="utf-8")
-                tmp.replace(cache_f)
+                osdep.replace(tmp, cache_f)
             except OSError:
                 pass
         _MEMO.update(at=time.time(), root=sig, cache=cache)

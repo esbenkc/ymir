@@ -210,7 +210,8 @@ class NotifyTest(WorkerCase):
 
     def test_notify_cmd_gets_the_text_on_stdin(self):
         out = self.t / "notified.txt"
-        os.environ["YMIR_NOTIFY_CMD"] = f"cat > '{out}'"
+        save = "import sys; open(sys.argv[1], 'w', encoding='utf-8').write(sys.stdin.read())"   # sh and cmd.exe
+        os.environ["YMIR_NOTIFY_CMD"] = f'"{sys.executable}" -c "{save}" "{out}"'
         bridges.notify("Ymir: Odin wants a payout decision")
         self.assertEqual(out.read_text(), "Ymir: Odin wants a payout decision")
         self.assertEqual([x["text"] for x in self.notified()], ["Ymir: Odin wants a payout decision"])

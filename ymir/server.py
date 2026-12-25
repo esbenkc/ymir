@@ -981,6 +981,19 @@ def make_app() -> web.Application:
     return app
 
 
+def bind(host: str, port: int) -> socket.socket:
+    """A bound socket on host:port; OSError when another program has the port."""
+    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
+    # On Windows SO_REUSEADDR lets a second program bind the same port; SO_EXCLUSIVEADDRUSE is the "one owner" option.
+    sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
+    try:
+        sock.bind((host, port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="ymir serve", description="Ymir web server")
     ap.add_argument("--host", default=os.environ.get("YMIR_HOST") or DEFAULT_HOST)
@@ -989,13 +1002,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # Bind first: a busy port is a one-line error, before the worker starts or a URL is printed.
-    sock = socket.socket(socket.AF_INET6 if ":" in args.host else socket.AF_INET, socket.SOCK_STREAM)
-    # On Windows SO_REUSEADDR lets a second program bind the same port; SO_EXCLUSIVEADDRUSE is the "one owner" option.
-    sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
     try:
-        sock.bind((args.host, args.port))
+        sock = bind(args.host, args.port)
     except OSError as e:
-        sock.close()
         print(f"ymir: cannot listen on {args.host}:{args.port} ({e.strerror or e}). Another Ymir or another "
               f"program uses it; pick a free port with --port N.", file=sys.stderr)
         return 2
