@@ -89,7 +89,7 @@ class VersionTest(unittest.TestCase):
         self.assertFalse(update.newer("0.0.9", "0.1.0"))
 
     def test_a_prerelease_or_a_word_is_never_newer(self) -> None:
-        for tag in ("0.2.0rc1", "0.2.0-beta", "nightly-20261225", "", "9.9.9; rm -rf /", 7, None, ["9"]):
+        for tag in ("0.2.0rc1", "0.2.0-beta", "nightly-20261225", "", "9.9.9; rm -rf /", 7, None, ["9"], "v\u0660.\u0661.\u0661", "\uff19.9.9"):
             self.assertFalse(update.newer(tag, "0.1.0"), tag)
 
     def test_the_page_is_built_from_a_plain_tag_only(self) -> None:

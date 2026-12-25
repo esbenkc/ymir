@@ -60,7 +60,7 @@ def current() -> str:
 
 def parse(v: Any) -> Optional[Tuple[int, ...]]:
     """'v0.1.1' -> (0, 1, 1). None for anything that is not plain dotted numbers (a pre-release never counts as newer)."""
-    m = re.fullmatch(r"v?(\d+(?:\.\d+){0,3})", v.strip()) if isinstance(v, str) else None
+    m = re.fullmatch(r"v?(\d+(?:\.\d+){0,3})", v.strip(), re.ASCII) if isinstance(v, str) else None
     return tuple(int(x) for x in m.group(1).split(".")) if m else None
 
 
