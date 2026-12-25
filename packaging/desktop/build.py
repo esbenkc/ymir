@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
 import os
 import re
 import shutil
@@ -103,7 +104,10 @@ def windows(dist: Path, out: Path, ver: str) -> None:
     nsis = shutil.which("makensis") or r"C:\Program Files (x86)\NSIS\makensis.exe"
     if not Path(nsis).exists():
         sh(["choco", "install", "nsis", "-y", "--no-progress"])
-    sh([nsis, "/V2", f"/DVERSION={ver}", f"/DSRC={folder}", f"/DOUT={out}", HERE / "installer.nsi"])
+    # The one sentence the uninstaller shows is a text slot like the app's own (empty slot: the script shows its id)
+    slots = json.loads((ROOT / "ymir" / "static" / "strings.json").read_text(encoding="utf-8"))
+    note = [f"/DSLOT_DATA_NOTE={slots['uninstall.data_note']}"] if slots.get("uninstall.data_note") else []
+    sh([nsis, "/V2", f"/DVERSION={ver}", f"/DSRC={folder}", f"/DOUT={out}", *note, HERE / "installer.nsi"])
     signtool([out])
 
 

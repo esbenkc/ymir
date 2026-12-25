@@ -37,7 +37,6 @@ RUN = os.environ.get("GITHUB_RUN_ID") or f"local-{int(time.time())}"
 COMMIT = os.environ.get("YMIR_BUILD_SHA") or os.environ.get("GITHUB_SHA") or "unknown"
 IMAGE = " ".join(x for x in (os.environ.get("ImageOS"), os.environ.get("ImageVersion"),
                              os.environ.get("RUNNER_ARCH")) if x) or platform.platform()
-TRY1 = "What can you do for me?"
 
 
 def run(cmd: List[str], timeout: float = 60, **kw: Any) -> subprocess.CompletedProcess:
@@ -989,15 +988,18 @@ class Smoke:
         self.row("onb-p2", p2, "STUB")
 
         def first(r: Row) -> None:
+            ask = str(h.js("document.querySelector('[data-try=\"1\"]').textContent") or "")
+            r.log(f"the first suggested ask on the screen: {ask!r}")
+            r.check("the first suggested ask has a text", True, len(ask) > 5 and not ask.startswith("["))
             r.check("a suggested ask pressed", True, h.click('[data-try="1"]'))
             r.check("the office opened with the ask in the box", True,
                     h.until(f"location.pathname === '/' && document.querySelector('#main-compose textarea') && "
-                            f"document.querySelector('#main-compose textarea').value === {json.dumps(TRY1)}", 30))
+                            f"document.querySelector('#main-compose textarea').value === {json.dumps(ask)}", 30))
             r.check("send pressed", True, h.click("#main-compose .c-send"))
 
             def reply() -> Optional[str]:
                 top = h.api("/api/children?parent=general")["messages"]
-                mine = next((m for m in top if m.get("text") == TRY1), None)
+                mine = next((m for m in top if m.get("text") == ask), None)
                 if not mine:
                     return None
                 for m in h.api(f"/api/children?parent={mine['id']}")["messages"]:

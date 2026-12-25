@@ -1,4 +1,5 @@
 {
+  "uninstall.data_note": "Uninstalling Ymir does not remove your office. The office data stays in the folder below. Delete it to remove everything.",
   "onb.title": "Set up your office.",
   "onb.sub": "No account needed to start. Everything stays on this computer, in ~/.ymir.",
   "onb.skip": "Skip",
