@@ -164,7 +164,7 @@
     const fmt = (v) => {
       const a = Math.abs(v);
       const t = a >= 1e9 ? `${+(v / 1e9).toFixed(1)}B` : a >= 1e6 ? `${+(v / 1e6).toFixed(1)}M` : a >= 1e4 ? `${+(v / 1e3).toFixed(0)}k`
-        : a >= 100 ? `${Math.round(v)}` : `${+v.toFixed(2)}`;
+        : a >= 1000 ? Math.round(v).toLocaleString("en-US") : a >= 100 ? `${Math.round(v)}` : `${+v.toFixed(2)}`;
       return t + (s.unit ? String(s.unit).slice(0, 4) : "");
     };
     const y = (v) => T + ph - ((v - lo) / (hi - lo)) * ph;

@@ -39,7 +39,7 @@ class StoryFile(unittest.TestCase):
                 where = st.get("in")
                 if isinstance(where, dict) and "thread" in where:
                     self.assertIn(where["thread"], ids, f"thread {where['thread']} is used before it is posted")
-        self.assertEqual([s["n"] for s in story["scenes"]], list(range(1, 8)))
+        self.assertEqual([s["n"] for s in story["scenes"]], list(range(1, len(story["scenes"]) + 1)))
         for t in story["turns"]:
             self.assertTrue(t["match"].get("agent"), t)
             self.assertIn(t["match"].get("kind", "reply"), ("reply", "scheduled", "watch", "action"))
@@ -60,6 +60,19 @@ class Responder(unittest.TestCase):
         got = self.s(watch + "Tim: 312 testers wait", "ymir.scott")
         self.assertEqual(json.loads(got["reply"])["reply"], "fix")
         self.assertEqual(json.loads(self.s(watch + "312 testers", "ymir.scott"))["useful"], False)
+
+    def test_a_story_can_say_what_the_office_answers_to_a_message_of_your_own(self):
+        s = demo.Script({"turns": [{"match": {"agent": "odin", "contains": "budget"}, "reply": {"reply": "ok"}}],
+                         "unscripted": "This office is a script."})
+        self.assertEqual(json.loads(s("Juno: what is the budget?", "ymir.odin")["reply"])["reply"], "ok")
+        own = s("Juno: and what is the weather?", "ymir.odin")
+        self.assertEqual(json.loads(own["reply"]), {"reply": "This office is a script.", "useful": True})
+        self.assertEqual(json.loads(s("YOUR TASK: a look at #players\n", "ymir.pixel"))["useful"], False)   # a watch turn stays silent
+        self.assertIsNone(s("summary of the shared memory", "ymir.compact"))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            s.report()
+        self.assertIn("1 calls had no scripted turn: odin reply", err.getvalue())    # the report still names it
 
     def test_helper_calls_fall_through_and_focus_names_come_from_the_story(self):
         self.assertIsNone(self.s("anything", "ymir.odin.repair"))
@@ -145,9 +158,9 @@ class SeededOffice(unittest.TestCase):
         first = t["reply"]["reply"].split("\n")[0]
         return any(x.startswith(first) for x in self.text_of(t["match"]["agent"]))
 
-    def test_the_office_grew_from_one_ceo_to_nine_agents_and_eight_channels(self):
+    def test_the_office_grew_from_one_ceo_to_every_agent_and_channel_of_the_story(self):
         made = [t["reply"] for t in self.TURNS if "create_agent" in t["reply"]]
-        self.assertEqual(len(made), 8)
+        self.assertGreaterEqual(len(made), 8)
         agents = {r["handle"] for r in self.db.execute("SELECT handle FROM agents WHERE status='active'")}
         self.assertEqual(agents, {"odin"} | {m["create_agent"]["handle"] for m in made})
         chans = {r["name"] for r in self.db.execute("SELECT name FROM channels WHERE status='active'")}

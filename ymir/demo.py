@@ -58,6 +58,7 @@ class Script:
     def __init__(self, story: Dict[str, Any]):
         self.turns: List[Dict[str, Any]] = story["turns"]
         self.names: Dict[str, str] = story.get("focus_names") or {}
+        self.unscripted = str(story.get("unscripted") or "")     # the office's answer to a message of the visitor's own
         self.used: set = set()
         self.missed: List[str] = []                  # unscripted replies/actions: the mock's generic answer went out
         self.lock = threading.Lock()
@@ -114,6 +115,8 @@ class Script:
             if "YOUR TASK:" in prompt and kind in ("scheduled", "watch"):
                 return json.dumps({"reply": "", "useful": False})
             self.missed.append(f"{agent} {kind} {' '.join(focus.split()[:6])!r}")
+        if self.unscripted and kind in ("reply", "action"):
+            return {"reply": json.dumps({"reply": self.unscripted, "useful": True}, ensure_ascii=False), "live": [], "delay_s": 0.6}
         return None
 
 
