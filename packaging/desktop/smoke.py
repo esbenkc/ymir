@@ -244,6 +244,8 @@ class Smoke:
         self.work = Path(a.work).resolve() if a.work else self.out.parent / "work"
         self.work.mkdir(parents=True, exist_ok=True)
         self.status: Dict[str, str] = {}
+        self.next_installer = Path(a.next_installer).resolve() if a.next_installer else None
+        self.next_version = a.next_version or ""
         self.numbers: Dict[str, Any] = {"target": a.target, "image": IMAGE, "commit": COMMIT, "run": RUN,
                                         "wrapper": a.wrapper, "download_file": self.installer.name,
                                         "download_bytes": self.installer.stat().st_size}
@@ -350,8 +352,114 @@ class Smoke:
         if WIN:
             q = run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall", "/s", "/f", "Ymir"])
             hits.update(ln.strip() for ln in q.stdout.splitlines() if ln.startswith("HKEY"))
-        keep = str(Path.home() / ".ymir")
-        return sorted(h for h in hits if h != keep and not h.startswith(str(self.work)))
+        # ~/.ymir counts too: every start of this test sets YMIR_HOME, so the app has no reason to make it.
+        return sorted(h for h in hits if not h.startswith(str(self.work)))
+
+    def update(self) -> None:
+        """The running version learns of the next one from a feed on this machine, then the next one is installed
+        over it. Fills the update row."""
+        if not self.next_installer:
+            return
+        import http.server
+        import threading
+        body = json.dumps({"tag_name": f"v{self.next_version}"}).encode()
+
+        class Feed(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a: Any) -> None:
+                pass
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        feed = {"YMIR_UPDATE_URL": f"http://127.0.0.1:{srv.server_address[1]}/latest.json"}
+        h = Home(self, "p4")                                             # the office that already has messages
+
+        def row(r: Row) -> None:
+            st = h.start(feed)
+            before = len(h.api("/api/children?parent=general")["messages"])
+            old = re.search(r"Ymir (\S+) serving", h.new_log())
+            r.check("the window loaded", True, st["loaded"])
+            r.check("the bar with the new version is in the window", True,
+                    h.until("document.getElementById('update-bar')", 40))
+            link = h.js("document.getElementById('update-bar').href")
+            r.check("the bar links to the release page of that version",
+                    f"https://github.com/esbenkc/ymir/releases/tag/v{self.next_version}", link)
+            r.log("app log: " + " | ".join(ln for ln in h.new_log().splitlines() if "update check" in ln))
+            r.log(f"feed=local (a server of this test on 127.0.0.1): tag_name v{self.next_version}; "
+                  f"the public feed is untested until a release is published")
+            self.shot("update-notice")
+            port = h.info().get("port") or 0
+            h.quit()
+            self.after_quit(port)
+            r.log(self.put_in_place(self.next_installer))
+            st2 = h.start(feed)
+            new = re.search(r"Ymir (\S+) serving", h.new_log())
+            r.check("version before", self.numbers.get("version", ""), old.group(1) if old else "")
+            r.check("version after installing the new file over the old one", self.next_version, new.group(1) if new else "")
+            r.check("the window loaded again", True, st2["loaded"])
+            r.check("the office kept its messages", before, len(h.api("/api/children?parent=general")["messages"]))
+            time.sleep(6)
+            r.check("no update bar any more", True, h.js("!document.getElementById('update-bar')"))
+            r.shot()
+            port = h.info().get("port") or 0
+            h.quit()
+            self.after_quit(port)
+        self.row("update", row)
+        srv.shutdown()
+
+    def unsigned(self) -> None:
+        """What the system shows when the download carries the 'from the internet' mark. Fills first-open-unsigned."""
+        def row(r: Row) -> None:
+            self.sweep()
+            if WIN:
+                copy = self.work / "Downloads" / self.installer.name
+                copy.parent.mkdir(exist_ok=True)
+                shutil.copy(self.installer, copy)
+                run(["powershell", "-NoProfile", "-Command",
+                     f"Set-Content -LiteralPath '{copy}' -Stream Zone.Identifier -Value \"[ZoneTransfer]`r`nZoneId=3\""])
+                mark = run(["powershell", "-NoProfile", "-Command",
+                            f"Get-Content -LiteralPath '{copy}' -Stream Zone.Identifier"]).stdout
+                r.check("the file carries the internet mark (Zone.Identifier 3)", True, "ZoneId=3" in mark)
+                sig = run(["powershell", "-NoProfile", "-Command",
+                           f"(Get-AuthenticodeSignature -LiteralPath '{copy}').Status"]).stdout.strip()
+                run(["powershell", "-NoProfile", "-Command", f"Start-Process -FilePath '{copy}'"])   # a double click
+                time.sleep(10)
+                titles = run(["powershell", "-NoProfile", "-Command",
+                              "Get-Process | Where-Object {$_.MainWindowTitle} | ForEach-Object "
+                              "{ \"$($_.ProcessName): $($_.MainWindowTitle)\" }"]).stdout.strip().splitlines()
+                r.shot()
+                r.log(f"dialog=windows on screen 10 s after the double click: {titles}")
+                r.log(f"signature status of the file: {sig}")
+                r.check("signature status", "NotSigned" if not os.environ.get("WINDOWS_CERT_PFX") else "Valid", sig)
+                run(["taskkill", "/F", "/IM", copy.name])
+                run(["taskkill", "/F", "/IM", "smartscreen.exe"])
+            else:
+                copy = self.work / "Downloads" / "Ymir.app"
+                shutil.rmtree(copy.parent, ignore_errors=True)
+                copy.parent.mkdir()
+                run(["ditto", str(self.app), str(copy)], timeout=120)
+                stamp = f"0083;{int(time.time()):x};Safari;{os.urandom(16).hex()}"
+                run(["xattr", "-r", "-w", "com.apple.quarantine", stamp, str(copy)], timeout=120)
+                got = run(["xattr", "-p", "com.apple.quarantine", str(copy)]).stdout.strip()
+                r.check("the app carries the internet mark (quarantine)", True, got.startswith("0083"))
+                verdict = run(["spctl", "-a", "-vv", str(copy)])
+                run(["open", str(copy)])                                 # a double click in the Finder
+                time.sleep(10)
+                r.shot()
+                started = [p for p in run(["ps", "-axo", "pid=,command="]).stdout.splitlines() if str(copy) in p]
+                r.log(f"dialog=see the picture; Gatekeeper's own verdict (spctl): {(verdict.stdout + verdict.stderr).strip()}")
+                r.log(f"the app started by itself: {bool(started)}")
+                r.check("Gatekeeper's verdict on the unsigned build", "rejected" if not os.environ.get("SIGN_ID") else "accepted",
+                        "accepted" if verdict.returncode == 0 else "rejected")
+                for p in started:
+                    run(["kill", "-9", p.split()[0]])
+                run(["killall", "CoreServicesUIAgent"])                  # closes the system's dialog
+                shutil.rmtree(copy.parent, ignore_errors=True)
+        self.row("first-open-unsigned", row)
 
     def uninstall(self) -> None:
         """Remove the app the way its user does, then look for what is left outside YMIR_HOME. Fills uninstall, B11."""
@@ -359,7 +467,14 @@ class Smoke:
             self.sweep()
             root = self.app if self.app.is_dir() else self.app.parent
             r.log(f"traces before this run installed anything: {len(self.before)} {self.before}")
-            shutil.rmtree(root)                                         # macOS: the app in the Trash; Windows: the folder
+            un = root / "Uninstall Ymir.exe"
+            if WIN and un.exists():
+                subprocess.run([str(un), "/S"], timeout=120)           # the uninstaller, without its window
+                wait(lambda: not root.exists(), 60, 0.5)
+                r.log("removed with the app's own uninstaller")
+            else:
+                shutil.rmtree(root)                                     # macOS: the app goes to the Trash
+                r.log("removed by deleting the app")
             r.check("the app folder is gone", False, root.exists())
             left = [p for p in self.traces() if p not in self.before]
             r.log(f"leftover_paths={len(left)}")
@@ -415,20 +530,33 @@ class Smoke:
 
     # ------------------------------------------------------------ install
 
-    def install(self, r: Row) -> None:
-        dest = self.work / "Installed Apps"
-        shutil.rmtree(dest, ignore_errors=True)
-        dest.mkdir(parents=True)
+    def put_in_place(self, installer: Path) -> str:
+        """Install (or install over) from the downloaded file, the way its user does. Returns what was done."""
         if WIN:
-            run(["powershell", "-NoProfile", "-Command",
-                 f"Expand-Archive -LiteralPath '{self.installer}' -DestinationPath '{dest}'"], timeout=300)
-            self.app, self.cli = dest / "Ymir" / "ymir-desktop.exe", dest / "Ymir" / "ymir.exe"
-        else:
-            mnt = self.work / "mnt"
-            run(["hdiutil", "attach", str(self.installer), "-nobrowse", "-readonly", "-mountpoint", str(mnt)], timeout=120)
-            run(["ditto", str(mnt / "Ymir.app"), str(dest / "Ymir.app")], timeout=120)
-            run(["hdiutil", "detach", str(mnt)], timeout=60)
-            self.app, self.cli = dest / "Ymir.app", dest / "Ymir.app" / "Contents" / "MacOS" / "ymir"
+            if installer.suffix.lower() == ".zip":                       # the early spike builds were a zip
+                dest = self.work / "Installed Apps"
+                shutil.rmtree(dest, ignore_errors=True)
+                run(["powershell", "-NoProfile", "-Command",
+                     f"Expand-Archive -LiteralPath '{installer}' -DestinationPath '{dest}'"], timeout=300)
+                root = dest / "Ymir"
+            else:
+                r = subprocess.run([str(installer), "/S"], timeout=300)     # the installer, without its window
+                root = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "Ymir"
+                if r.returncode:
+                    return f"installer exit {r.returncode}"
+            self.app, self.cli = root / "ymir-desktop.exe", root / "ymir.exe"
+            return f"ran {installer.name}; program folder {root}"
+        dest, mnt = self.work / "Installed Apps", self.work / "mnt"
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(dest / "Ymir.app", ignore_errors=True)             # drag to Applications, replace the old one
+        run(["hdiutil", "attach", str(installer), "-nobrowse", "-readonly", "-mountpoint", str(mnt)], timeout=120)
+        run(["ditto", str(mnt / "Ymir.app"), str(dest / "Ymir.app")], timeout=120)
+        run(["hdiutil", "detach", str(mnt)], timeout=60)
+        self.app, self.cli = dest / "Ymir.app", dest / "Ymir.app" / "Contents" / "MacOS" / "ymir"
+        return f"copied Ymir.app from {installer.name} to {dest}"
+
+    def install(self, r: Row) -> None:
+        r.log(self.put_in_place(self.installer))
         root = self.app if self.app.is_dir() else self.app.parent
         size = sum(f.stat().st_size for f in root.rglob("*") if f.is_file() and not f.is_symlink())
         self.numbers.update(installed_bytes=size)
@@ -441,6 +569,8 @@ class Smoke:
         r.check("the window loaded", True, st["loaded"])
         m = re.search(r"frozen (\w+), python (.+?)\)", h.new_log())
         py = m.group(2) if m else ""
+        ver = re.search(r"Ymir (\S+) serving", h.new_log())
+        self.numbers["version"] = ver.group(1) if ver else ""
         r.log(f"sys.executable={py}")
         r.check("the app runs its own Python (frozen)", "True", m.group(1) if m else "")
         r.check("that Python is inside the installed app", True, str(root).lower() in py.lower())
@@ -838,7 +968,7 @@ class Smoke:
         if self.status.get("install") != "PASS":
             print("the installed app did not come up: the other rows are not run (they would only time out)", flush=True)
         else:
-            for part in (self.p1, self.p3, self.p4, self.breaks, self.uninstall):
+            for part in (self.p1, self.p3, self.p4, self.breaks, self.update, self.unsigned, self.uninstall):
                 try:
                     part()
                 except Exception as e:  # noqa: BLE001  (one scenario that broke must not hide the others)
@@ -859,7 +989,9 @@ class Smoke:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--installer", required=True, help="the file a person downloads (.dmg or .zip)")
+    ap.add_argument("--installer", required=True, help="the file a person downloads (.dmg, or the Windows setup .exe)")
+    ap.add_argument("--next-installer", help="the same app built as the next version (for the update row)")
+    ap.add_argument("--next-version", help="the version number of --next-installer")
     ap.add_argument("--target", required=True, help="mac-arm64 | mac-x64 | win-x64 (the proof matrix column)")
     ap.add_argument("--out", required=True, help="folder for the proof files (a subfolder per target)")
     ap.add_argument("--work", help="scratch folder (default: next to --out)")
