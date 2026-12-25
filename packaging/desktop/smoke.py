@@ -105,7 +105,7 @@ class Home:
     def env(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         e = {"YMIR_HOME": str(self.dir), "YMIR_DRIVER": "claude", "YMIR_CLAUDE_BIN": str(self.claude),
              "YMIR_NO_WARM": "1", "YMIR_DESKTOP_TEST": "1", "YMIR_DEMO_ARGS": "--seed",
-             "YMIR_UPDATE_URL": "http://127.0.0.1:9/none"}
+             "YMIR_UPDATE_FEED": "http://127.0.0.1:9/none"}
         e.update(extra or {})
         return e
 
@@ -375,7 +375,7 @@ class Smoke:
                 pass
         srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-        feed = {"YMIR_UPDATE_URL": f"http://127.0.0.1:{srv.server_address[1]}/latest.json"}
+        feed = {"YMIR_UPDATE_FEED": f"http://127.0.0.1:{srv.server_address[1]}/latest.json"}
         h = Home(self, "p4")                                             # the office that already has messages
 
         def row(r: Row) -> None:
@@ -385,7 +385,7 @@ class Smoke:
             r.check("the window loaded", True, st["loaded"])
             r.check("the bar with the new version is in the window", True,
                     h.until("document.getElementById('update-bar')", 40))
-            link = h.js("document.getElementById('update-bar').href")
+            link = h.js("document.querySelector('#update-bar a').href")
             r.check("the bar links to the release page of that version",
                     f"https://github.com/esbenkc/ymir/releases/tag/v{self.next_version}", link)
             r.log("app log: " + " | ".join(ln for ln in h.new_log().splitlines() if "update check" in ln))
@@ -681,7 +681,7 @@ class Smoke:
             r.shot()
         self.row("reopen", reopen)
 
-        def b6(r: Row) -> None:                                         # the app asks the feed once per start
+        def b6(r: Row) -> None:                                         # the office page asks for the update notice
             wait(lambda: "update check" in h.new_log(), 40, 0.5)
             lines = [ln for ln in h.new_log().splitlines() if "update check" in ln]
             r.log("the update feed of this run is a dead local port; app log: " + " | ".join(lines))
@@ -848,6 +848,8 @@ class Smoke:
             h.quit()
             self.after_quit(port)
             with socket.socket() as s:                                   # the old port is now taken
+                if not WIN:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)     # bind right after the app let go of it
                 s.bind(("127.0.0.1", port))
                 s.listen(1)
                 st3 = h.start()

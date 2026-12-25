@@ -12,9 +12,11 @@ YMIR_HOME/desktop.log (a windowed app has no terminal).
 POST /desktop/raise and /desktop/quit steer the running app (the second start, an updater, a test). Both need the
 X-Ymir-Desktop header with the key from desktop.json, so a web page in a browser cannot call them.
 
-Drafts, column widths and read marks live in the web view's local storage, which belongs to one origin, and the
-origin includes the port. So the app keeps a copy in YMIR_HOME/webview-storage.json and, when it had to take another
-port, GET /desktop/start puts the copy back before the office loads.
+Drafts, column widths and read marks live in the web view's local storage, which belongs to one origin (the origin
+includes the port) and which macOS keeps under ~/Library. So the app keeps a copy in YMIR_HOME/webview-storage.json
+and GET /desktop/start puts back what is missing before the office loads: after a port change, and on macOS at
+every start, because there the web view runs without a store of its own. That keeps every file of the app in
+YMIR_HOME; on quit the app also removes the two cache folders macOS makes for it.
 
 YMIR_DESKTOP_TEST=1 (the smoke test only): JavaScript written to YMIR_HOME/desktop-eval.js runs in the window and its
 result lands in desktop-eval.out, so a test can press the real buttons.
@@ -36,6 +38,8 @@ from typing import Any, Dict, Optional
 from . import osdep, store
 
 HOST = "127.0.0.1"
+BUNDLE_ID = "com.useymir.desktop"             # packaging/desktop/ymir.spec
+MAC = sys.platform == "darwin"
 T0 = time.time()
 log = logging.getLogger("ymir.desktop")
 
@@ -59,8 +63,7 @@ START_PAGE = """<!doctype html><meta charset="utf-8"><title>Ymir</title><script>
 (function () {
   var saved = %s, to = %s;
   try {
-    if (saved && String(saved.port) !== location.port)
-      for (var k in saved.items) if (localStorage.getItem(k) === null) localStorage.setItem(k, saved.items[k]);
+    if (saved) for (var k in saved.items) if (localStorage.getItem(k) === null) localStorage.setItem(k, saved.items[k]);
   } catch (e) {}
   location.replace(to);
 })();
@@ -89,7 +92,7 @@ class Server:
         self.thread = threading.Thread(target=self._run, name="server", daemon=True)
 
     async def _start(self, req: Any) -> Any:
-        """The window's first page: put the saved local storage back when the port changed, then go on."""
+        """The window's first page: put back what the saved local storage has and this window lacks, then go on."""
         from aiohttp import web
 
         from . import server
@@ -141,7 +144,7 @@ class Server:
 def keep_storage(window: Any, port: int, stop: threading.Event) -> None:
     """Every few seconds: copy the window's local storage to storage_file() (only when it changed)."""
     last = None
-    while not stop.wait(3):
+    while not stop.wait(2):
         try:
             items = window.evaluate_js("JSON.stringify(Object.assign({}, localStorage))")
         except Exception:  # noqa: BLE001  (the window is closing, or the page is between two loads)
@@ -182,11 +185,14 @@ def main(argv: Optional[list] = None) -> int:
     except ImportError:
         print("ymir-desktop needs pywebview: pip install 'ymir-office[desktop]'", file=sys.stderr)
         return 2
-    from . import __version__, demo, llm, onboarding, server, stream, worker
+    from . import __version__, llm, onboarding, server, stream, worker
     osdep.die_with_children()
-    port = demo.pick_port(HOST, int(os.environ.get("YMIR_PORT") or server.DEFAULT_PORT))
+    try:        # the usual port when it is free (also right after the last quit), else any free one
+        sock = server.bind(HOST, int(os.environ.get("YMIR_PORT") or server.DEFAULT_PORT))
+    except OSError:
+        sock = server.bind(HOST, 0)
+    port = sock.getsockname()[1]
     os.environ["YMIR_HOST"], os.environ["YMIR_PORT"] = HOST, str(port)   # agents.base_url() reads these
-    sock = server.bind(HOST, port)
     c = store.connect()
     first_run = onboarding.view(c)["start"] == "welcome"      # also starts the model probe, on its own thread
     c.close()
@@ -220,9 +226,14 @@ def main(argv: Optional[list] = None) -> int:
         if os.environ.get("YMIR_DESKTOP_TEST"):
             threading.Thread(target=test_driver, args=(window, home, stop), name="test", daemon=True).start()
 
-    # Not private: drafts, column widths and the read marks live in the web view's local storage.
-    webview.start(helpers, private_mode=False, storage_path=str(home / "webview"))
+    # Windows: the web view's store is a folder in YMIR_HOME. macOS has no such choice (it would be ~/Library), so
+    # there the web view keeps nothing and webview-storage.json is the store.
+    webview.start(helpers, private_mode=MAC, storage_path=str(home / "webview"))
     log.info("window closed: stopping")
+    if MAC and getattr(sys, "frozen", False):
+        import shutil
+        for name in ("Caches", "WebKit", "HTTPStorages"):
+            shutil.rmtree(Path.home() / "Library" / name / BUNDLE_ID, ignore_errors=True)
     stop.set()
     onboarding.demo_stop()
     if w:
