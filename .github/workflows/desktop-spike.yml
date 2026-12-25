@@ -6,6 +6,13 @@ name: Desktop spike (pywebview)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [odin/desktop]
+    paths:
+      - packaging/desktop/**
+      - ymir/desktop.py
+      - ymir/osdep.py
+      - .github/workflows/desktop-spike.yml
 
 permissions:
   contents: read
