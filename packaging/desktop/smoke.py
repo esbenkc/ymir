@@ -263,6 +263,8 @@ class Smoke:
         self.first_seen: Dict[str, str] = {}      # a new path -> the part of the test after which it was first there
         self.idle_steps: set = set()              # steps of the test itself with no app process before and after
         self.was_idle = False
+        self.trace_file = self.out / "fs-trace.txt"
+        self.trace_start()
 
     # ------------------------------------------------------------ plumbing
 
@@ -456,6 +458,25 @@ class Smoke:
                     walk(Path(d), 2)
         return {p for p in out if not p.startswith(str(self.work))}
 
+    # A file system trace names the process that made a path; a guess from timing does not. macOS only, and only
+    # where the test may use sudo without a password (a CI runner). Kept: lines about the per-user temp folder's
+    # .LINKS (a folder that shows up there on macOS 15 and that no name explains).
+    TRACED = "/.LINKS"
+
+    def trace_start(self) -> None:
+        if WIN or run(["sudo", "-n", "true"], timeout=20).returncode != 0:
+            return
+        cmd = f"sudo -n fs_usage -w -f filesys 2>&1 | grep --line-buffered -F '{self.TRACED}' > '{self.trace_file}'"
+        subprocess.Popen(["/bin/sh", "-c", cmd], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def trace_stop(self) -> List[str]:
+        if WIN or not self.trace_file.exists():
+            return []
+        run(["sudo", "-n", "pkill", "-INT", "-x", "fs_usage"], timeout=20)       # INT: it flushes and leaves
+        time.sleep(2)
+        return self.trace_file.read_text(encoding="utf-8", errors="replace").splitlines()
+
     def mark(self, label: str, own_step: bool = False) -> None:
         """Note which new paths exist now, so the uninstall row can say after which part of the test each appeared.
         own_step: the time since the last mark was a step of the test itself (a copy, a system tool). It counts as
@@ -645,8 +666,18 @@ class Smoke:
             # Never excused, wherever it sits: a path named after the app, and a WebView2 store (its EBWebView folder)
             mine = re.compile(r"ymir|pywebview|useymir|\\Temp\\[^\\]+\\EBWebView", re.I)
             r.log(f"steps of the test itself with no process of the app or of a web view alive: {sorted(self.idle_steps)}")
+            trace = self.trace_stop()
+            r.log(f"file system trace of this whole run (sudo fs_usage, lines with {self.TRACED}): {len(trace)} lines"
+                  + ("" if trace or WIN else " (no trace: no sudo here, or the tool gave nothing)"))
+            for ln in trace[:12]:
+                r.log(f"trace: {' '.join(ln.split())[:300]}")
             for p in new:
                 why = next((reason for pattern, reason in noise if re.search(pattern, p)), None)
+                made = [ln for ln in trace if Path(p).name in ln and re.search(r"\bmkdir", ln)]
+                # the last column of a trace line is the process: name.thread
+                makers = sorted({re.sub(r"\.\d+$", "", ln.split()[-1]) for ln in made})
+                if why is None and makers and not any(re.match(r"ymir|com\.apple\.WebKit", m, re.I) for m in makers):
+                    why = f"made by {makers}, not by the app (the trace names the process)"
                 if why is None and self.first_seen.get(p) in self.idle_steps:
                     why = (f"first there after a step of the test itself, while no process of the app or of a web "
                            f"view was alive: '{self.first_seen[p]}'")
