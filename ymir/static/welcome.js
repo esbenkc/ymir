@@ -81,12 +81,12 @@
   function youRow(st) {
     const name = h("input", { class: "cs-in", id: "you-name", type: "text", maxlength: "40", value: S.user || "",
       "aria-label": t("onb.you.name_label"), placeholder: t("onb.you.name_label"), autocomplete: "off" });
-    const about = h("textarea", { class: "cs-in", id: "you-about", "aria-label": t("onb.you.about_label"),
-      placeholder: t("onb.you.about_label") });
+    const about = h("textarea", { class: "cs-in", id: "you-about", "aria-label": t("onb.you.about_label") });
     about.value = S.about || "";
     const save = () => name.value.trim() && act("/profile", { name: name.value, about: about.value });
     name.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
-    const more = h("details", { class: "about" }, h("summary", { text: t("onb.you.about_label") }), about);
+    const more = h("details", { class: "about" }, h("summary", { text: t("onb.you.about_label") }),
+      h("p", { class: "hint", text: t("onb.you.about_hint") }), about);
     if (S.about) more.open = true;
     return [name, more, h("div", { class: "acts" },
       h("button", { class: "cs-btn " + (st === "todo" ? "primary" : "outline"), type: "button", id: "you-save",

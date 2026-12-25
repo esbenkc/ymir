@@ -1527,7 +1527,7 @@
   // CEO agent is ready, and every other agent and channel grows out of what you ask.
   const FIRST_TRIES = [
     "What can you do for me?",
-    "Check my inbox every morning and tell me what needs a reply.",
+    "Every morning, find the five most interesting AI news stories and summarize them.",
     "Draft a summary of today's threads at the end of each day.",
   ];
   function emptyEl() {
