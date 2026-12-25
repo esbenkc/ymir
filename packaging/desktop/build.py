@@ -39,6 +39,27 @@ def version() -> str:
     return re.search(r'__version__ = "([^"]+)"', INIT.read_text(encoding="utf-8")).group(1)
 
 
+def icon(target: str) -> None:
+    """The app icon in the platform's format, made from ymir/static/icon-512.png next to the spec (the spec and the
+    installer script use it when it is there). Not committed: it is derived."""
+    src = ROOT / "ymir" / "static" / "icon-512.png"
+    if target.startswith("win"):
+        from PIL import Image  # Pillow: only the Windows build needs it
+
+        Image.open(src).save(HERE / "icon.ico", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
+        return
+    with tempfile.TemporaryDirectory() as d:
+        iconset = Path(d) / "icon.iconset"
+        iconset.mkdir()
+        for size in (16, 32, 128, 256, 512):
+            sh(["sips", "-z", str(size), str(size), src, "--out", iconset / f"icon_{size}x{size}.png"],
+               stdout=subprocess.DEVNULL)
+            if size <= 256:
+                sh(["sips", "-z", str(size * 2), str(size * 2), src, "--out", iconset / f"icon_{size}x{size}@2x.png"],
+                   stdout=subprocess.DEVNULL)
+        sh(["iconutil", "-c", "icns", iconset, "-o", HERE / "icon.icns"])
+
+
 def freeze(work: Path) -> Path:
     """PyInstaller: one folder with the window program and the command line. Returns the dist folder."""
     shutil.rmtree(work, ignore_errors=True)
@@ -89,6 +110,7 @@ def windows(dist: Path, out: Path, ver: str) -> None:
 def package(target: str, out_dir: Path, work: Path) -> Path:
     ver = version()
     out_dir.mkdir(parents=True, exist_ok=True)
+    icon(target)
     dist = freeze(work)
     out = (out_dir / f"Ymir-{ver}-{target}.{'exe' if target.startswith('win') else 'dmg'}").resolve()
     out.unlink(missing_ok=True)
