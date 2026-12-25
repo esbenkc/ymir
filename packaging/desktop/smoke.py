@@ -261,6 +261,8 @@ class Smoke:
         self.stub = self.make_stub(self.work / "stub")
         self.before = self.listing()
         self.first_seen: Dict[str, str] = {}      # a new path -> the part of the test after which it was first there
+        self.idle_steps: set = set()              # steps of the test itself with no app process before and after
+        self.was_idle = False
 
     # ------------------------------------------------------------ plumbing
 
@@ -454,8 +456,20 @@ class Smoke:
                     walk(Path(d), 2)
         return {p for p in out if not p.startswith(str(self.work))}
 
-    def mark(self, label: str) -> None:
-        """Note which new paths exist now, so the uninstall row can say after which part of the test each appeared."""
+    def mark(self, label: str, own_step: bool = False) -> None:
+        """Note which new paths exist now, so the uninstall row can say after which part of the test each appeared.
+        own_step: the time since the last mark was a step of the test itself (a copy, a system tool). It counts as
+        proof that the app did not make a path only when no process of the app, of the stub or of a web view (on a
+        runner nothing but the app has one) was alive at the mark before it and at this one."""
+        helpers = [] if WIN else run(["pgrep", "-fl", "com.apple.WebKit"], timeout=30).stdout.split("\n")
+        alive = self.procs() + [h.strip() for h in helpers if h.strip()]
+        idle = not alive
+        if own_step and idle and self.was_idle:
+            self.idle_steps.add(label)
+        elif own_step:
+            print(f"step '{label}' is no proof: processes alive around it: {alive[:4]} (before it: "
+                  f"{'none' if self.was_idle else 'some'})", flush=True)
+        self.was_idle = idle
         for p in self.listing() - self.before:
             self.first_seen.setdefault(p, label)
 
@@ -511,14 +525,20 @@ class Smoke:
             self.shot("update-notice")
             if not WIN:
                 r.check("system alerts on screen with the notice", [], self.alerts())
+            port = h.info().get("port") or 0
+            h.quit()
+            self.after_quit(port)
+            if not WIN:      # the two steps below are the test's own; the marks tell the uninstall row what they made
+                wait(lambda: not run(["pgrep", "-f", "com.apple.WebKit"], timeout=30).stdout.strip(), 20, 1)
+                time.sleep(5)                                # the app's cleaner runs 3 s after the quit
+                self.mark("update: the app has quit")
                 tcc = run(["log", "show", "--last", "15m", "--style", "compact", "--predicate",
                            'eventMessage CONTAINS[c] "local network"'], timeout=120).stdout.strip().splitlines()
                 r.log(f"system log lines about 'local network' in the last 15 min: {max(0, len(tcc) - 1)}; last: "
                       + " | ".join(ln[:240] for ln in tcc[-3:]))
-            port = h.info().get("port") or 0
-            h.quit()
-            self.after_quit(port)
+                self.mark("update: the test reads the system log (log show)", own_step=True)
             r.log(self.put_in_place(self.next_installer))
+            self.mark("update: the test copies the new version over the old one (hdiutil, ditto)", own_step=not WIN)
             st2 = h.start(feed)
             new = re.search(r"Ymir (\S+) serving", h.new_log())
             r.check("version before", self.numbers.get("version", ""), old.group(1) if old else "")
@@ -624,8 +644,12 @@ class Smoke:
             ours, other = [], {}
             # Never excused, wherever it sits: a path named after the app, and a WebView2 store (its EBWebView folder)
             mine = re.compile(r"ymir|pywebview|useymir|\\Temp\\[^\\]+\\EBWebView", re.I)
+            r.log(f"steps of the test itself with no process of the app or of a web view alive: {sorted(self.idle_steps)}")
             for p in new:
                 why = next((reason for pattern, reason in noise if re.search(pattern, p)), None)
+                if why is None and self.first_seen.get(p) in self.idle_steps:
+                    why = (f"first there after a step of the test itself, while no process of the app or of a web "
+                           f"view was alive: '{self.first_seen[p]}'")
                 if why is None or mine.search(p):
                     ours.append(p)
                 else:
