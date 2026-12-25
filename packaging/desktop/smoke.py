@@ -260,6 +260,7 @@ class Smoke:
         self.app = self.cli = Path()
         self.stub = self.make_stub(self.work / "stub")
         self.before = self.listing()
+        self.first_seen: Dict[str, str] = {}      # a new path -> the part of the test after which it was first there
 
     # ------------------------------------------------------------ plumbing
 
@@ -369,7 +370,8 @@ class Smoke:
         (r"/Library/SafariSafeBrowsing(/|$)", "Safari's Safe Browsing data: macOS makes it when a web view first runs "
                                               "on the machine; it is shared by every app with a web view"),
         (r"/Library/Application Support/locationaccessstored", "macOS's location service"),
-        (r"/(T|C)/(assistantd|betaenrollmentagent)(/|$)", "temp folders of macOS's own agents"),
+        (r"/(T|C)/[a-z]+(d|agent)(/TemporaryItems)?$", "temp folders of macOS's own background services (their "
+                                                         "names end in d or agent: assistantd, duetexpertd, ...)"),
         (r"/Library/[^/]+/(group\.)?(com\.apple\.|\.?Apple|CloudKit|CrashReporter|DiagnosticReports|Knowledge|Biome|Assistant|"
          r"IdentityServices|Trial|DuetExpertCenter|IntelligencePlatform|DataDeliveryServices|Metadata)",
          "macOS's own services write under ~/Library all the time"),
@@ -451,6 +453,11 @@ class Smoke:
                 if d:
                     walk(Path(d), 2)
         return {p for p in out if not p.startswith(str(self.work))}
+
+    def mark(self, label: str) -> None:
+        """Note which new paths exist now, so the uninstall row can say after which part of the test each appeared."""
+        for p in self.listing() - self.before:
+            self.first_seen.setdefault(p, label)
 
     def traces(self) -> List[str]:
         """Paths of the listing whose NAME points at this app (the quick look; the row itself uses the full diff)."""
@@ -628,7 +635,13 @@ class Smoke:
                 r.log(f"not the app's ({len(paths)}): {why}. E.g. {paths[:4]}")
             r.log(f"leftover_paths={len(ours)}")
             for p in ours:
-                r.log(f"left: {p}")
+                try:
+                    st = Path(p).stat()
+                    kids = sorted(k.name for k in Path(p).iterdir())[:6] if Path(p).is_dir() else []
+                    more = f"changed {time.strftime('%H:%M:%SZ', time.gmtime(st.st_mtime))}, holds {kids}"
+                except OSError as e:
+                    more = f"cannot read it: {type(e).__name__}"
+                r.log(f"left: {p} (first there after: {self.first_seen.get(p, 'the uninstall itself')}; {more})")
             r.check("new paths outside YMIR_HOME that are the app's or that nobody can explain", [], ours[:40])
             homes = [str(p.parent) for p in (self.work / ODD).glob("*/ymir.db")]
             r.check("the office data is still there", True, len(homes) >= 3)
@@ -1156,6 +1169,7 @@ class Smoke:
     def main(self) -> int:
         self.row("install", self.install)
         self.sweep()
+        self.mark("install + first start")
         if self.status.get("install") != "PASS":
             print("the installed app did not come up: the other rows are not run (they would only time out)", flush=True)
         else:
@@ -1165,6 +1179,7 @@ class Smoke:
                 except Exception as e:  # noqa: BLE001  (one scenario that broke must not hide the others)
                     print(f"scenario {part.__name__} stopped: {e!r}", flush=True)
                 self.sweep()
+                self.mark(part.__name__)
         logs = self.out / "app-logs"
         logs.mkdir(exist_ok=True)
         for f in (self.work / ODD).glob("*/*.log"):
