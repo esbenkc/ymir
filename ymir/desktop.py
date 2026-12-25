@@ -226,28 +226,40 @@ def main(argv: Optional[list] = None) -> int:
         if os.environ.get("YMIR_DESKTOP_TEST"):
             threading.Thread(target=test_driver, args=(window, home, stop), name="test", daemon=True).start()
 
+    once = threading.Lock()
+
+    def shutdown() -> None:
+        """End what the app started. Runs when the window is about to close, because on macOS a Quit from the menu
+        ends the process inside the window toolkit and never comes back to this function; and again after the
+        window loop (then it does nothing)."""
+        if not once.acquire(blocking=False):
+            return
+        log.info("window closing: stopping")
+        stop.set()
+        if w:
+            w.stop.set()
+        ended = stream.kill_running()
+        if ended:
+            log.info("ended %d running turns; the next start runs them again", ended)
+        onboarding.demo_stop()
+        if MAC and getattr(sys, "frozen", False):
+            # macOS makes cache folders for the app's web view under ~/Library, and the web view's helper
+            # processes still write there for a moment after the window is gone. A small shell removes them 3 s
+            # from now.
+            import subprocess
+            gone = [str(Path.home() / "Library" / name / BUNDLE_ID) for name in ("Caches", "WebKit", "HTTPStorages")]
+            subprocess.Popen(["/bin/sh", "-c", 'sleep 3; rm -rf "$@"', "sh", *gone], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        info_file().unlink(missing_ok=True)
+        log.info("stopped")
+
+    window.events.closing += shutdown
     # Windows: the web view's store is a folder in YMIR_HOME. macOS has no such choice (it would be ~/Library), so
     # there the web view keeps nothing and webview-storage.json is the store.
     webview.start(helpers, private_mode=MAC, storage_path=str(home / "webview"))
-    log.info("window closed: stopping")
-    if MAC and getattr(sys, "frozen", False):
-        # macOS makes cache folders for the app's web view under ~/Library, and the web view's helper processes
-        # still write there for a moment after the window is gone. A small shell removes them 3 s from now.
-        import subprocess
-        gone = [str(Path.home() / "Library" / name / BUNDLE_ID) for name in ("Caches", "WebKit", "HTTPStorages")]
-        subprocess.Popen(["/bin/sh", "-c", 'sleep 3; rm -rf "$@"', "sh", *gone], stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    stop.set()
-    onboarding.demo_stop()
-    if w:
-        w.stop.set()
-    ended = stream.kill_running()
-    if ended:
-        log.info("ended %d running turns; the next start runs them again", ended)
+    shutdown()
     srv.stop()
-    info_file().unlink(missing_ok=True)
     lock.close()
-    log.info("stopped")
     logging.shutdown()
     # Leave now: a turn thread that still reads from its ended child must not keep a windowless app alive. On
     # Windows the job (osdep.die_with_children) ends whatever the turn had started.
