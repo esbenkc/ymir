@@ -5,7 +5,8 @@ name: Desktop app
 # three downloads; publishing the draft is a person's click.
 #
 # Signing is a switch: every signing step runs only when its secrets exist. Without them the builds are unsigned
-# (macOS: ad-hoc signature, which Apple Silicon needs to run any code).
+# (macOS: ad-hoc signature, which Apple Silicon needs to run any code). The job only knows WHETHER a secret exists
+# (the HAS_* flags); the secrets themselves are in the environment of the signing steps alone.
 #   macOS:   APPLE_CERT_P12 (base64 of a Developer ID Application .p12), APPLE_CERT_PASSWORD,
 #            APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD (notarization)
 #   Windows: WINDOWS_CERT_PFX (base64 of a code-signing .pfx), WINDOWS_CERT_PASSWORD
@@ -51,13 +52,9 @@ jobs:
         shell: bash
     env:
       PYTHONUNBUFFERED: "1"
-      APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
-      APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-      WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
-      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERT_P12 != '' }}
+      HAS_APPLE_NOTARY: ${{ secrets.APPLE_CERT_P12 != '' && secrets.APPLE_ID != '' }}
+      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,7 +74,10 @@ jobs:
           echo "NEXT=$(python -c "v='$v'.split('.'); v[-1]=str(int(v[-1])+1); print('.'.join(v))")" >> "$GITHUB_ENV"
 
       - name: macOS signing identity (only with secrets)
-        if: runner.os == 'macOS' && env.APPLE_CERT_P12 != ''
+        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
         run: |
           kc="$RUNNER_TEMP/build.keychain"
           echo "$APPLE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
@@ -91,10 +91,17 @@ jobs:
           echo "SIGN_ID=$(security find-identity -v -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -1)" >> "$GITHUB_ENV"
 
       - name: Build and package (this version, and the next one for the update check)
+        env:    # empty without the secret: build.py then leaves the Windows files unsigned
+          WINDOWS_CERT_PFX: ${{ runner.os == 'Windows' && secrets.WINDOWS_CERT_PFX || '' }}
+          WINDOWS_CERT_PASSWORD: ${{ runner.os == 'Windows' && secrets.WINDOWS_CERT_PASSWORD || '' }}
         run: python packaging/desktop/build.py --target "${{ matrix.target }}" --out out --also-next "$NEXT"
 
       - name: macOS notarization (only with secrets)
-        if: runner.os == 'macOS' && env.APPLE_CERT_P12 != '' && env.APPLE_ID != ''
+        if: runner.os == 'macOS' && env.HAS_APPLE_NOTARY == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           for f in out/Ymir-"$VERSION"-*.dmg; do
             xcrun notarytool submit "$f" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait

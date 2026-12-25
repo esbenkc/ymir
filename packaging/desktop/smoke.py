@@ -61,7 +61,9 @@ class Row:
         self.s, self.row, self.mode = smoke, row, mode
         self.checks: List[Dict[str, Any]] = []
         self.lines = [f"run={RUN} started={time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} row={row} "
-                      f"target={smoke.target} image={IMAGE} commit={COMMIT}"]
+                      f"target={smoke.target} image={IMAGE} commit={COMMIT}",
+                      "how: buttons are pressed by JavaScript through the app's test hook (YMIR_DESKTOP_TEST), not by "
+                      "a mouse; pictures are of the whole screen, taken by the operating system"]
 
     def check(self, name: str, want: Any, got: Any) -> bool:
         self.checks.append({"name": name, "want": want, "got": got})
@@ -71,8 +73,12 @@ class Row:
     def log(self, line: str) -> None:
         self.lines.append(line)
 
-    def shot(self) -> None:
+    def shot(self, alert_expected: bool = False) -> None:
+        """A picture of the screen. On macOS also: no system alert may be on it (a permission question, a
+        Gatekeeper dialog), unless the row is about that alert."""
         self.log(f"screenshot={self.s.shot(self.row)}")
+        if not WIN and not alert_expected:
+            self.check("system alerts on screen", [], self.s.alerts())
 
     def keep(self, data: Any) -> None:
         (self.s.out / f"{self.row}.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
@@ -102,14 +108,16 @@ class Home:
         self.claude = claude or smoke.stub
         self.mark = 0
 
-    def env(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-        e = {"YMIR_HOME": str(self.dir), "YMIR_DRIVER": "claude", "YMIR_CLAUDE_BIN": str(self.claude),
-             "YMIR_NO_WARM": "1", "YMIR_DESKTOP_TEST": "1", "YMIR_DEMO_ARGS": "--seed",
-             "YMIR_UPDATE_FEED": "http://127.0.0.1:9/none"}
+    def env(self, extra: Optional[Dict[str, Optional[str]]] = None) -> Dict[str, str]:
+        """The app's environment for this home. A value of None in `extra` drops that variable."""
+        e: Dict[str, Optional[str]] = {
+            "YMIR_HOME": str(self.dir), "YMIR_DRIVER": "claude", "YMIR_CLAUDE_BIN": str(self.claude),
+            "YMIR_NO_WARM": "1", "YMIR_DESKTOP_TEST": "1", "YMIR_DEMO_ARGS": "--seed",
+            "YMIR_UPDATE_FEED": "http://127.0.0.1:9/none"}
         e.update(extra or {})
-        return e
+        return {k: v for k, v in e.items() if v is not None}
 
-    def launch(self, extra: Optional[Dict[str, str]] = None) -> float:
+    def launch(self, extra: Optional[Dict[str, Optional[str]]] = None) -> float:
         e = self.env(extra)
         self.mark = len(self.log())
         t = time.time()
@@ -146,7 +154,7 @@ class Home:
             return None
         return wait(find, timeout)
 
-    def start(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    def start(self, extra: Optional[Dict[str, Optional[str]]] = None) -> Dict[str, Any]:
         t = self.launch(extra)
         m = self.loaded()
         ready = bool(m) and bool(wait(lambda: self.js("document.readyState") == "complete", 30, 0.5))
@@ -230,7 +238,8 @@ class Home:
                 body = f.read_text(encoding="utf-8", errors="replace")[:200000].lower() if f.stat().st_size < 2e6 else ""
             except OSError:              # a lock file the running app holds (Windows): it has no content to read
                 body = ""
-            if re.search(r"token|credential|oauth", f.name.lower()) or re.search(r"sk-ant|oauth_token|refresh_token", body):
+            if re.search(r"token|credential|oauth|sign-in\.log", f.name.lower()) \
+                    or re.search(r"sk-ant|oauth_token|refresh_token|oauth/authorize", body):
                 hits.append(str(f.relative_to(self.dir)))
         return hits
 
@@ -251,7 +260,7 @@ class Smoke:
                                         "download_bytes": self.installer.stat().st_size}
         self.app = self.cli = Path()
         self.stub = self.make_stub(self.work / "stub")
-        self.before = self.traces()
+        self.before = self.listing()
 
     # ------------------------------------------------------------ plumbing
 
@@ -298,6 +307,25 @@ class Smoke:
             return f"none ({e!r})"
         return path.name if path.exists() else "none"
 
+    ALERT_OWNERS = ("UserNotificationCenter", "CoreServicesUIAgent", "SecurityAgent", "universalAccessAuthWarn")
+
+    def alerts(self) -> List[str]:
+        """macOS: the system processes that show an alert window right now (a permission question comes from
+        UserNotificationCenter, a Gatekeeper dialog from CoreServicesUIAgent). Reads the window list, no click."""
+        jxa = ("ObjC.import('CoreGraphics');"
+               "var l=ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly,0)));"
+               "JSON.stringify(l.filter(function(w){var b=w.kCGWindowBounds||{};return b.Width>80&&b.Height>60;})"
+               ".map(function(w){return w.kCGWindowOwnerName;}))")
+        try:
+            out = run(["osascript", "-l", "JavaScript", "-e", jxa], timeout=30)
+            owners = json.loads(out.stdout)
+            return sorted({o for o in owners if o in self.ALERT_OWNERS})
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        # No window list (the scripting bridge refused): the alert helper only runs while it shows something.
+        up = run(["pgrep", "-x", "UserNotificationCenter"], timeout=15).stdout.split()
+        return ["UserNotificationCenter"] if up else []
+
     def port_free(self, port: int) -> bool:
         with socket.socket() as s:
             return s.connect_ex(("127.0.0.1", port)) != 0
@@ -312,6 +340,22 @@ class Smoke:
         for line in self.procs():            # the next row starts clean, and nothing stays on the runner
             run(["taskkill", "/F", "/PID", line.split()[0]] if WIN else ["kill", "-9", line.split()[0]])
 
+    def same_as(self, row: str, source: str) -> None:
+        """Two rows of the matrix that are ONE scenario of this test: the second gets the same files, and says so."""
+        for name in ("result.json", "log", "json", "png"):
+            src = self.out / f"{source}.{name}"
+            if not src.exists():
+                continue
+            data = src.read_bytes()
+            if name == "result.json":
+                d = json.loads(data)
+                d["row"] = row
+                data = json.dumps(d, indent=1).encode()
+            elif name == "log":
+                data += f"note: row {row} and row {source} are one scenario and one set of files in this test\n".encode()
+            (self.out / f"{row}.{name}").write_bytes(data)
+        self.status[row] = self.status.get(source, "FAIL")
+
     def row(self, name: str, fn: Callable[[Row], None], mode: Optional[str] = None) -> None:
         r = Row(self, name, mode)
         try:
@@ -320,41 +364,86 @@ class Smoke:
             r.check("ran without an error", "", repr(e))
         r.done()
 
-    def places(self) -> List[Path]:
-        """Every folder outside YMIR_HOME where a desktop app of this kind is known to leave files."""
-        home = Path.home()
-        if WIN:
-            local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
-            roam = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
-            return [local, local / "Programs", roam, roam / "Microsoft" / "Windows" / "Start Menu" / "Programs",
-                    home / "Desktop", home]
-        lib = home / "Library"
-        return [lib / n for n in ("Application Support", "Caches", "WebKit", "Preferences", "LaunchAgents",
-                                  "Saved Application State", "HTTPStorages", "Cookies", "Logs",
-                                  "Application Scripts", "Containers")] + [home]
+    # New paths that are not the app's: the system's own services, and this test's own tools. Every entry has its
+    # reason; a new path that matches none of them fails the row.
+    NOISE_MAC = [
+        (r"/Library/[^/]+/(com\.apple\.|\.?Apple|CloudKit|CrashReporter|DiagnosticReports|Knowledge|Biome|Assistant|"
+         r"IdentityServices|Trial|DuetExpertCenter|IntelligencePlatform|DataDeliveryServices|Metadata)",
+         "macOS's own services write under ~/Library all the time"),
+        (r"/Library/(Biome|Trial|Metadata|DuetExpertCenter|IntelligencePlatform|Daemon Containers|Group Containers|"
+         r"Containers|Assistants?|Suggestions|Spotlight|Shortcuts|Weather|News|Finance|Mail|Messages|Calendars|"
+         r"Accounts|Keychains|Passes|Sharing|StatusKit|SyncedPreferences|UnifiedAssetFramework|HomeKit|Translation|"
+         r"PersonalizationPortrait|AppleMediaServices|ResponseKit|Safari|Photos|Reminders|Stickers|LockdownMode|"
+         r"FrontBoard|studentd|CoreFollowUp|KeyboardServices|LanguageModeling|IdentityServices|PrivateCloudCompute|"
+         r"Cookies|Logs|Autosave Information|ContainerManager|DES|homeenergyd|GameKit|Developer|com\.apple\.[^/]+)(/|$)",
+         "folders of macOS's own services and of Xcode on the runner"),
+        (r"/Library/[^/]+/(org\.python\.python|Python|pip|com\.github\.|GitHub|actions|Homebrew|Microsoft|com\.microsoft\.)",
+         "the runner's tools; org.python.python is the Python that runs this test and the stand-in claude"),
+        (r"/(T|C|0|X)/(com\.apple\.|\.com\.apple\.|org\.python\.python|python|pip-|pyi?-?|tmp[a-z0-9_]{6,}|TemporaryItems|"
+         r"itunescloudd|studentd|xcrun_db|hsperfdata|homebrew|runner|actions|PSES-|\.dotnet|clr-debug|dotnet|mds|"
+         r"lsd|xpc|Cleanup At Startup|\.AddressBookLocks|icloud|powershell|vscode|node-|npm-|yarn|\.dat\.nosync)",
+         "the per-user temp and cache folders: system services and the test's own Python"),
+        (r"/Library/Caches/(pip|Homebrew|node|yarn|go-build|Yarn|typescript|ms-playwright|com\.github\.)",
+         "build-tool caches of the runner"),
+    ]
+    NOISE_WIN = [
+        (r"\\AppData\\Local\\Temp\\", "the per-user temp folder: PowerShell, pip, the installer's own unpack folder "
+                                       "(ns*.tmp) and the runner write and remove files here all the time (a web view "
+                                       "store there would show as ...\\EBWebView and is never excused)"),
+        (r"\\AppData\\Local\\(Microsoft|Packages|D3DSCache|ConnectedDevicesPlatform|CrashDumps|Comms|PeerDistRepub|"
+         r"Publishers|VirtualStore|PlaceholderTileLogoFolder|IconCache|NuGet|pip|Programs\\Python|GitHub|npm-cache|"
+         r"Google|Mozilla|Temp)(\\|$)", "Windows' own services, the WebView2/Edge runtime that Microsoft installs "
+                                         "for all apps, and the runner's tools"),
+        (r"\\AppData\\Roaming\\(Microsoft|Python|pip|npm|NuGet|GitHub|Code|Mozilla)(\\|$)",
+         "Windows' own services and the runner's tools"),
+        (r"HKEY_CURRENT_USER\\Software\\(Microsoft|Classes|Policies|Wow6432Node|Google|Mozilla|Python|RegisteredApplications|"
+         r"GitForWindows|Chromium)(\\|$)", "registry keys of Windows itself and of other programs on the runner"),
+    ]
 
-    def traces(self) -> List[str]:
-        """Paths in places() (two levels deep) whose name points at this app, plus the Windows uninstall key."""
-        words = re.compile(r"ymir|pywebview|useymir", re.I)
-        hits = set()
-        for root in self.places():
+    def listing(self) -> set:
+        """Every path up to 3 levels deep where a desktop app can leave something outside YMIR_HOME, whatever its
+        name: ~/Library, the per-user temp and cache folders and the home folder itself (macOS); AppData Local and
+        Roaming, the home folder and the keys under HKCU\\Software (Windows)."""
+        home = Path.home()
+        out: set = set()
+
+        def walk(root: Path, depth: int) -> None:
             try:
                 kids = list(root.iterdir())
             except OSError:
-                continue
+                return
             for k in kids:
-                if words.search(k.name):
-                    hits.add(str(k))
-                elif k.is_dir() and root != Path.home():
-                    try:
-                        hits.update(str(g) for g in k.iterdir() if words.search(g.name))
-                    except OSError:
-                        pass
+                out.add(str(k))
+                try:
+                    deeper = depth > 1 and k.is_dir() and not k.is_symlink()
+                except OSError:              # a folder of another program that this user may not read
+                    deeper = False
+                if deeper:
+                    walk(k, depth - 1)
         if WIN:
-            q = run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall", "/s", "/f", "Ymir"])
-            hits.update(ln.strip() for ln in q.stdout.splitlines() if ln.startswith("HKEY"))
-        # ~/.ymir counts too: every start of this test sets YMIR_HOME, so the app has no reason to make it.
-        return sorted(h for h in hits if not h.startswith(str(self.work)))
+            walk(Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local"), 3)
+            walk(Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming"), 3)
+            walk(home, 1)
+            tmp = self.work / "hkcu.reg"
+            run(["reg", "export", r"HKCU\Software", str(tmp), "/y"], timeout=300)
+            try:
+                for ln in tmp.read_text(encoding="utf-16", errors="replace").splitlines():
+                    if ln.startswith("[HKEY_CURRENT_USER\\Software\\") and ln.count("\\") <= 5:
+                        out.add(ln.strip("[]"))
+            except OSError:
+                out.add("(registry export failed)")
+        else:
+            walk(home / "Library", 3)
+            walk(home, 1)
+            for name in ("DARWIN_USER_TEMP_DIR", "DARWIN_USER_CACHE_DIR"):
+                d = run(["getconf", name]).stdout.strip()
+                if d:
+                    walk(Path(d), 2)
+        return {p for p in out if not p.startswith(str(self.work))}
+
+    def traces(self) -> List[str]:
+        """Paths of the listing whose NAME points at this app (the quick look; the row itself uses the full diff)."""
+        return sorted(p for p in self.listing() if re.search(r"ymir|pywebview|useymir", Path(p).name, re.I))
 
     def update(self) -> None:
         """The running version learns of the next one from a feed on this machine, then the next one is installed
@@ -362,8 +451,17 @@ class Smoke:
         if not self.next_installer:
             return
         import http.server
+        import socketserver
         import threading
         body = json.dumps({"tag_name": f"v{self.next_version}"}).encode()
+
+        class Server(http.server.ThreadingHTTPServer):
+            def server_bind(self) -> None:
+                # Not HTTPServer.server_bind: its socket.getfqdn() looks the host name up on the local network, and
+                # macOS 15 then asks 'Allow "Python" to find devices on local networks?' (seen in run 51833084266:
+                # the question named Python, the test's own interpreter, and sat on the update pictures).
+                socketserver.TCPServer.server_bind(self)
+                self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
         class Feed(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
@@ -374,7 +472,7 @@ class Smoke:
 
             def log_message(self, *a: Any) -> None:
                 pass
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Feed)
+        srv = Server(("127.0.0.1", 0), Feed)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         feed = {"YMIR_UPDATE_FEED": f"http://127.0.0.1:{srv.server_address[1]}/latest.json"}
         h = Home(self, "p4")                                             # the office that already has messages
@@ -393,6 +491,12 @@ class Smoke:
             r.log(f"feed=local (a server of this test on 127.0.0.1): tag_name v{self.next_version}; "
                   f"the public feed is untested until a release is published")
             self.shot("update-notice")
+            if not WIN:
+                r.check("system alerts on screen with the notice", [], self.alerts())
+                tcc = run(["log", "show", "--last", "15m", "--style", "compact", "--predicate",
+                           'eventMessage CONTAINS[c] "local network"'], timeout=120).stdout.strip().splitlines()
+                r.log(f"system log lines about 'local network' in the last 15 min: {max(0, len(tcc) - 1)}; last: "
+                      + " | ".join(ln[:240] for ln in tcc[-3:]))
             port = h.info().get("port") or 0
             h.quit()
             self.after_quit(port)
@@ -426,6 +530,8 @@ class Smoke:
                      f"Set-Content -LiteralPath '{copy}' -Stream Zone.Identifier -Value \"[ZoneTransfer]`r`nZoneId=3\""])
                 mark = run(["powershell", "-NoProfile", "-Command",
                             f"Get-Content -LiteralPath '{copy}' -Stream Zone.Identifier"]).stdout
+                r.log("this is the dialog of the runner's Windows edition (see image=); Windows 11 SmartScreen and "
+                      "Smart App Control are other dialogs and are not on any hosted runner")
                 r.check("the file carries the internet mark (Zone.Identifier 3)", True, "ZoneId=3" in mark)
                 sig = run(["powershell", "-NoProfile", "-Command",
                            f"(Get-AuthenticodeSignature -LiteralPath '{copy}').Status"]).stdout.strip()
@@ -441,7 +547,7 @@ class Smoke:
                 r.log(f"dialog=windows on screen 10 s after the double click: {titles}")
                 r.log(f"signature status of the file: {sig}")
                 r.log(f"the double click returned by itself within 12 s: {click.poll() is not None}")
-                r.check("signature status", "NotSigned" if not os.environ.get("WINDOWS_CERT_PFX") else "Valid", sig)
+                r.check("signature status", "Valid" if os.environ.get("HAS_WINDOWS_CERT") == "true" else "NotSigned", sig)
                 click.kill()
                 run(["taskkill", "/F", "/IM", copy.name])
                 run(["taskkill", "/F", "/IM", "smartscreen.exe"])
@@ -457,14 +563,16 @@ class Smoke:
                 verdict = run(["spctl", "-a", "-vv", str(copy)])
                 click = subprocess.Popen(["open", str(copy)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 time.sleep(12)                                           # a double click in the Finder; it may wait
-                r.shot()
+                r.shot(alert_expected=True)
+                r.log(f"system processes with an alert window on screen: {self.alerts()}")
                 r.log(f"`open` returned by itself within 12 s: {click.poll() is not None}")
                 click.kill()
                 started = [p for p in run(["ps", "-axo", "pid=,command="]).stdout.splitlines() if str(copy) in p]
                 r.log(f"dialog=see the picture; Gatekeeper's own verdict (spctl): {(verdict.stdout + verdict.stderr).strip()}")
                 r.log(f"the app started by itself: {bool(started)}")
-                r.check("Gatekeeper's verdict on the unsigned build", "rejected" if not os.environ.get("SIGN_ID") else "accepted",
-                        "accepted" if verdict.returncode == 0 else "rejected")
+                signed = os.environ.get("HAS_APPLE_NOTARY") == "true"
+                r.check("Gatekeeper's verdict on this build" + ("" if signed else " (unsigned)"),
+                        "accepted" if signed else "rejected", "accepted" if verdict.returncode == 0 else "rejected")
                 for p in started:
                     run(["kill", "-9", p.split()[0]])
                 run(["killall", "CoreServicesUIAgent"])                  # closes the system's dialog
@@ -475,8 +583,11 @@ class Smoke:
         """Remove the app the way its user does, then look for what is left outside YMIR_HOME. Fills uninstall, B11."""
         def scan(r: Row) -> None:
             self.sweep()
+            time.sleep(6)                                             # macOS: the app removes its caches 3 s after quit
             root = self.app if self.app.is_dir() else self.app.parent
-            r.log(f"traces before this run installed anything: {len(self.before)} {self.before}")
+            named = [p for p in self.before if re.search(r"ymir|pywebview|useymir", Path(p).name, re.I)]
+            r.log(f"listing before this run installed anything: {len(self.before)} paths, {len(named)} of them named "
+                  f"after the app {named}")
             un = root / "Uninstall Ymir.exe"
             if WIN and un.exists():
                 subprocess.run([str(un), "/S"], timeout=120)           # the uninstaller, without its window
@@ -486,25 +597,29 @@ class Smoke:
                 shutil.rmtree(root)                                     # macOS: the app goes to the Trash
                 r.log("removed by deleting the app")
             r.check("the app folder is gone", False, root.exists())
-            left = [p for p in self.traces() if p not in self.before]
-            r.log(f"leftover_paths={len(left)}")
-            for p in left:
+            new = sorted(self.listing() - self.before)
+            noise = self.NOISE_WIN if WIN else self.NOISE_MAC
+            ours, other = [], {}
+            # Never excused, wherever it sits: a path named after the app, and a WebView2 store (its EBWebView folder)
+            mine = re.compile(r"ymir|pywebview|useymir|\\Temp\\[^\\]+\\EBWebView", re.I)
+            for p in new:
+                why = next((reason for pattern, reason in noise if re.search(pattern, p)), None)
+                if why is None or mine.search(p):
+                    ours.append(p)
+                else:
+                    other.setdefault(why, []).append(p)
+            r.log(f"new paths since before the install (any name, 3 levels deep): {len(new)}")
+            for why, paths in other.items():
+                r.log(f"not the app's ({len(paths)}): {why}. E.g. {paths[:4]}")
+            r.log(f"leftover_paths={len(ours)}")
+            for p in ours:
                 r.log(f"left: {p}")
-            r.check("paths left outside YMIR_HOME", 0, len(left))
+            r.check("new paths outside YMIR_HOME that are the app's or that nobody can explain", [], ours[:40])
             homes = [str(p.parent) for p in (self.work / ODD).glob("*/ymir.db")]
             r.check("the office data is still there", True, len(homes) >= 3)
             r.log(f"data kept in {len(homes)} YMIR_HOME folders, e.g. {homes[:1]}")
         self.row("uninstall", scan)
-        for name in ("result.json", "log"):
-            src = self.out / f"uninstall.{name}"
-            if src.exists():
-                data = src.read_bytes()
-                if name == "result.json":
-                    d = json.loads(data)
-                    d["row"] = "B11"
-                    data = json.dumps(d, indent=1).encode()
-                (self.out / f"B11.{name}").write_bytes(data)
-        self.status["B11"] = self.status.get("uninstall", "FAIL")
+        self.same_as("B11", "uninstall")
 
     def diagnose(self, h: Home) -> None:
         """The app did not come up: print what the machine says about it (runner log only)."""
@@ -643,14 +758,40 @@ class Smoke:
             r.check("demo row is done", "done", h.api("/api/onboarding")["steps"]["demo"]["state"])
         self.row("demo", demo)
 
-        def b7(r: Row) -> None:
-            r.log(f"home={h.dir}")
-            r.check("the home has a space and letters outside ASCII", True, " " in ODD and not ODD.isascii())
-            r.check("first run worked there", "PASS", self.status.get("B5"))
-            r.check("the demo worked there", "PASS", self.status.get("demo"))
-            r.check("the log names the folder", True, ODD in h.log())
-            r.shot()
-        self.row("B7", b7)
+        def b7_place(r: Row) -> Dict[str, Any]:
+            """The program itself in a folder with a space and letters outside ASCII: started once from there."""
+            keep_app, keep_cli = self.app, self.cli
+            odd = self.work / ODD / "Program here"
+            try:
+                if WIN:      # NSIS: /D= is the last argument and takes the rest of the line, spaces and all
+                    subprocess.run(f'"{self.installer}" /S /D={odd}', timeout=300)
+                    self.app, self.cli = odd / "ymir-desktop.exe", odd / "ymir.exe"
+                else:
+                    odd.mkdir(parents=True, exist_ok=True)
+                    run(["ditto", str(keep_app), str(odd / "Ymir.app")], timeout=120)
+                    self.app, self.cli = odd / "Ymir.app", odd / "Ymir.app" / "Contents" / "MacOS" / "ymir"
+                h7 = Home(self, "b7")
+                st7 = h7.start()
+                py = re.search(r"python (.+?)\)", h7.new_log())
+                turn = h7.ymir("agents")
+                res = {"loaded": st7["loaded"], "python": py.group(1) if py else "", "cli_exit": turn.returncode,
+                       "folder": str(odd)}
+                time.sleep(1.5)
+                r.shot()
+                port7 = h7.info().get("port") or 0
+                h7.quit()
+                res["left"] = self.after_quit(port7)["n"]
+                self.sweep()
+                if WIN:      # remove that copy with its own uninstaller, then put the normal install back
+                    subprocess.run([str(odd / "Uninstall Ymir.exe"), "/S"], timeout=120)
+                    wait(lambda: not odd.exists(), 60, 0.5)
+                    subprocess.run([str(self.installer), "/S"], timeout=300)
+                else:
+                    shutil.rmtree(odd, ignore_errors=True)
+                res["removed"] = not odd.exists()
+                return res
+            finally:
+                self.app, self.cli = keep_app, keep_cli
 
         port = h.info().get("port") or 0
         for step in ("model", "you", "first"):
@@ -671,7 +812,11 @@ class Smoke:
         def p1(r: Row) -> None:
             r.check("rows before quit", ["done", "skipped", "skipped", "skipped"],
                     [before["steps"][s]["state"] for s in ("demo", "model", "you", "first")])
-            st2 = h.start()
+            # This start has no way out to the network: every proxy variable points at a dead port, and the update
+            # feed is the real public one. Row B6 reads what the app did with that.
+            dead = "http://127.0.0.1:9"
+            st2 = h.start({"YMIR_UPDATE_FEED": None, "HTTPS_PROXY": dead, "HTTP_PROXY": dead, "ALL_PROXY": dead,
+                           "https_proxy": dead, "http_proxy": dead, "NO_PROXY": None, "no_proxy": None})
             r.check("the window loaded again", True, st2["loaded"])
             r.check("no row is open, so the office opens", False, st2["page"].endswith("/welcome"))
             saved = json.loads((h.dir / "onboarding.json").read_text(encoding="utf-8"))
@@ -683,6 +828,23 @@ class Smoke:
             r.log(f"first open showed {ob['todo']} open rows; quit: {how}; processes_after_quit={after['n']}")
         self.row("onb-p1", p1)
 
+        def b7(r: Row) -> None:
+            r.log(f"home={h.dir}")
+            r.check("the home has a space and letters outside ASCII", True, " " in ODD and not ODD.isascii())
+            r.check("first run worked there", "PASS", self.status.get("B5"))
+            r.check("the demo worked there", "PASS", self.status.get("demo"))
+            r.check("quit and reopen worked there", "PASS", self.status.get("reopen"))
+            r.check("the log names the folder", True, ODD in h.log())
+            res = b7_place(r)
+            r.log(f"program folder={res['folder']}")
+            r.log(f"sys.executable={res['python']}")
+            r.check("the window loaded from that folder", True, res["loaded"])
+            r.check("the app's Python is inside that folder", True, ODD in res["python"])
+            r.check("the command line runs from that folder (ymir agents)", 0, res["cli_exit"])
+            r.check("processes left 5 s after quit", 0, res["left"])
+            r.check("that copy is removed again", True, res["removed"])
+            r.log("NOT covered: a user profile (C:\\Users\\<name>, /Users/<name>) with such a name; a runner cannot have one")
+
         def reopen(r: Row) -> None:
             r.log(f"processes_after_quit={after['n']} {after['left']}")
             r.check("processes left 5 s after quit", 0, after["n"])
@@ -692,10 +854,14 @@ class Smoke:
         self.row("reopen", reopen)
 
         def b6(r: Row) -> None:                                         # the office page asks for the update notice
-            wait(lambda: "update check" in h.new_log(), 40, 0.5)
+            wait(lambda: "update check" in h.new_log(), 60, 0.5)
             lines = [ln for ln in h.new_log().splitlines() if "update check" in ln]
-            r.log("the update feed of this run is a dead local port; app log: " + " | ".join(lines))
+            r.log("offline here means: the app was started with HTTP(S)_PROXY and ALL_PROXY on a dead port and with "
+                  "the public update feed; the runner's own network stays on. The update feed is the only address "
+                  "outside this machine that the app calls; the pages in the window come from 127.0.0.1")
+            r.log("app log: " + " | ".join(lines))
             r.check("the update check failed with one log line", 1, sum("update check failed" in ln for ln in lines))
+            r.check("it was the public feed that could not be reached", True, any("feed=remote" in ln for ln in lines))
             r.check("no update bar in the window", True, h.js("!document.getElementById('update-bar')"))
             r.check("the office opened all the same", "PASS", self.status.get("reopen"))
             r.check("the demo works without the network", "PASS", self.status.get("demo"))
@@ -705,6 +871,8 @@ class Smoke:
         self.row("B6", b6)
         h.quit()
         self.after_quit(port)
+        self.sweep()
+        self.row("B7", b7)                    # last: it installs a second copy, and no app may run while it does
         self.sweep()
 
     def p3(self) -> None:
@@ -725,7 +893,8 @@ class Smoke:
             files = h.token_files()
             r.log(f"token_files={len(files)} {files}")
             r.check("token-like files under the home", 0, len(files))
-            r.log("sign-in.log: " + (h.dir / "sign-in.log").read_text(encoding="utf-8", errors="replace")[-300:])
+            r.check("the sign-in's own output is not kept", False, (h.dir / "sign-in.log").exists())
+            r.log("app log: " + " | ".join(ln for ln in h.log().splitlines() if "sign-in:" in ln))
             r.shot()
         self.row("onb-p3", p3, "STUB")
 
@@ -755,16 +924,7 @@ class Smoke:
             h.click("#demo-back")
             r.log(f"port before the kill {port}, after {h.info().get('port')}")
         self.row("onb-p6", killed)
-        for name in ("result.json", "log", "json", "png"):             # B8 is the same run seen as a break case
-            src = self.out / f"onb-p6.{name}"
-            if src.exists():
-                data = src.read_bytes()
-                if name == "result.json":
-                    d = json.loads(data)
-                    d["row"] = "B8"
-                    data = json.dumps(d, indent=1).encode()
-                (self.out / f"B8.{name}").write_bytes(data)
-        self.status["B8"] = self.status.get("onb-p6", "FAIL")
+        self.same_as("B8", "onb-p6")
         port = h.info().get("port") or 0
         h.quit()
         self.after_quit(port)

@@ -29,6 +29,7 @@ elif argv == ["auth", "status", "--json"]:
     print(json.dumps({{"loggedIn": signed, "authMethod": "claude.ai" if signed else "none", "email": "never read"}}))
     sys.exit(0 if signed else 1)
 elif argv == ["auth", "login"]:
+    print("Opening browser to sign in. If the browser didn't open, visit: https://claude.ai/oauth/authorize?state=S3")
     state.write_text("signed in")
 else:
     sys.stdin.readline()
@@ -142,6 +143,7 @@ class ModelTest(Case):
         self.assertEqual((v["probe"]["state"], v["probe"]["auth"], v["steps"]["model"]["state"]),
                          ("ready", "claude.ai", "done"))
         self.assertNotIn("email", json.dumps(v))                          # only loggedIn and authMethod are read
+        self.assertFalse((self.home / "sign-in.log").exists())            # nothing the sign-in prints is stored
         self.assertEqual(set(self.calls()), {"--version", "auth status --json", "auth login"})
 
     def test_a_program_that_is_not_claude_code_is_passed_over(self):
@@ -177,7 +179,7 @@ class ModelTest(Case):
             time.sleep(0.05)
         onboarding.view(self.c)
         text = "".join(f.read_text(errors="replace") for f in self.home.rglob("*") if f.is_file() and f.suffix != ".db")
-        for word in ("token", "sk-ant", "oauth", "credential"):
+        for word in ("token", "sk-ant", "oauth", "credential", "authorize", "state=s3"):
             self.assertNotIn(word, text.lower())
 
 
@@ -190,6 +192,11 @@ class YouTest(Case):
         self.assertEqual((v["user"], v["about"]), ("Zoe Ostergard", "I run a small bakery.\n"))
         onboarding.profile("Zoe")                                         # no second field: the file stays
         self.assertEqual(onboarding.about_file().read_text(), "I run a small bakery.\n")
+        onboarding.profile("Zoe", "I run a small bakery.")                # the same text: no backup
+        self.assertEqual(list(self.home.glob("ABOUT_ME.md.bak-*")), [])
+        onboarding.profile("Zoe", "Two shops now.")                       # a change keeps the old file
+        self.assertEqual(onboarding.about_file().read_text(), "Two shops now.\n")
+        self.assertEqual([b.read_text() for b in self.home.glob("ABOUT_ME.md.bak-*")], ["I run a small bakery.\n"])
         with mock.patch.dict(os.environ, {"YMIR_USER": "Steve"}):
             self.assertEqual(store.user_name(), "Steve")
         with self.assertRaises(ValueError):

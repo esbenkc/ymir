@@ -210,18 +210,20 @@ def login(how: str = "browser") -> Dict[str, Any]:
                 script.chmod(0o700)
                 subprocess.Popen(["open", str(script)])
             return {"started": True, "running": False, "terminal": True}
-        out = open(store.home() / "sign-in.log", "a", encoding="utf-8")
-        p = subprocess.Popen([binary, "auth", "login"], stdin=subprocess.DEVNULL, stdout=out,
-                             stderr=subprocess.STDOUT, **osdep.QUIET)
+        # Nothing the sign-in prints is kept (it prints the authorize link): only that it ran, and how it ended.
+        p = subprocess.Popen([binary, "auth", "login"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, **osdep.QUIET)
         _login.update(proc=p, started=time.time(), ended=None)
+        log.info("sign-in: started Claude Code's own `auth login` (pid %d)", p.pid)
 
     def watch() -> None:
         try:
-            p.wait(LOGIN_LIMIT_S)
+            code: Any = p.wait(LOGIN_LIMIT_S)
         except subprocess.TimeoutExpired:
             p.kill()
-        out.close()
+            code = f"none (stopped after {LOGIN_LIMIT_S} s)"
         _login["ended"] = time.time()
+        log.info("sign-in: `auth login` ended after %.0f s, exit %s", _login["ended"] - _login["started"], code)
         probe()
     threading.Thread(target=watch, name="sign-in", daemon=True).start()
     return {"started": True, "running": True}
@@ -243,7 +245,12 @@ def profile(name: str, about: Optional[str] = None) -> None:
     tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
     osdep.replace(tmp, p)
     if about is not None and about.strip():
-        about_file().write_text(about.strip()[:20000] + "\n", encoding="utf-8")
+        f, text = about_file(), about.strip()[:20000] + "\n"
+        old = f.read_text(encoding="utf-8") if f.is_file() else None
+        if old is not None and old != text:      # the file may be older than the app and written by hand: keep it
+            f.with_name(f"{f.name}.bak-{time.strftime('%Y-%m-%d-%H%M%S')}").write_text(old, encoding="utf-8")
+        if old != text:
+            f.write_text(text, encoding="utf-8")
 
 
 # ---------------------------------------------------------------- the demo row

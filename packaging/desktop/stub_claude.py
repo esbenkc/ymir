@@ -23,7 +23,8 @@ if argv == ["auth", "status", "--json"]:
     out = signed_out.exists()
     print(json.dumps({"loggedIn": not out, "authMethod": "none" if out else "stub"}))
     sys.exit(1 if out else 0)
-if argv == ["auth", "login"]:
+if argv == ["auth", "login"]:   # like the real one, it prints a link; the app must not keep what it prints
+    print("Opening browser to sign in. If the browser didn't open, visit: https://example.com/oauth/authorize?state=stub")
     signed_out.unlink(missing_ok=True)
     sys.exit(0)
 if "--output-format" in argv and argv[argv.index("--output-format") + 1] == "text":

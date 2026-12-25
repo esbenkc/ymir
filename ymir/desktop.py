@@ -247,7 +247,10 @@ def main(argv: Optional[list] = None) -> int:
             # processes still write there for a moment after the window is gone. A small shell removes them 3 s
             # from now.
             import subprocess
+            import tempfile
+            tmp = Path(tempfile.gettempdir())                     # /var/folders/../T; its sibling C holds caches
             gone = [str(Path.home() / "Library" / name / BUNDLE_ID) for name in ("Caches", "WebKit", "HTTPStorages")]
+            gone += [str(tmp / BUNDLE_ID), str(tmp.parent / "C" / BUNDLE_ID)]
             subprocess.Popen(["/bin/sh", "-c", 'sleep 3; rm -rf "$@"', "sh", *gone], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         info_file().unlink(missing_ok=True)
