@@ -89,28 +89,24 @@ class VersionTest(unittest.TestCase):
         self.assertFalse(update.newer("0.0.9", "0.1.0"))
 
     def test_a_prerelease_or_a_word_is_never_newer(self) -> None:
-        for tag in ("0.2.0rc1", "0.2.0-beta", "nightly", "", "9.9.9; rm -rf /"):
+        for tag in ("0.2.0rc1", "0.2.0-beta", "nightly-20261225", "", "9.9.9; rm -rf /", 7, None, ["9"]):
             self.assertFalse(update.newer(tag, "0.1.0"), tag)
 
-    def test_the_link_stays_on_the_projects_own_pages(self) -> None:
-        ok = "https://github.com/esbenkc/ymir/releases/tag/v0.1.1"
-        self.assertEqual(update.safe_link(ok), ok)
-        self.assertEqual(update.safe_link("https://useymir.com/"), "https://useymir.com/")
-        for bad in ("https://evil.example/ymir.dmg", "http://github.com/esbenkc/ymir/releases", "https://github.com/someone/ymir",
-                    "https://github.com/esbenkc/ymir-evil/releases", "https://github.com.evil.example/esbenkc/ymir/",
-                    "https://user" + "@" + "github.com/esbenkc/ymir/",   # split: the privacy gate reads it as an email
-                    "javascript:alert(1)", "file:///etc/passwd", None, 7,
-                    "https://github.com:8443/esbenkc/ymir/"):
-            self.assertEqual(update.safe_link(bad), update.RELEASES, bad)
+    def test_the_page_is_built_from_a_plain_tag_only(self) -> None:
+        self.assertEqual(update.page("v0.1.1"), update.RELEASES + "/tag/v0.1.1")
+        self.assertEqual(update.page(" 0.2 "), update.RELEASES + "/tag/0.2")
+        for tag in ("v0.1.1/../../../evil/repo", "v0.1.1?x=1", "v0.1.1#frag", "0.1.1%2e%2e", "..", "v0.1.1\\evil", "", None, 7):
+            with self.assertRaises(ValueError, msg=tag):
+                update.page(tag)
 
 
 class NoticeTest(Case):
     def test_a_newer_release_gives_a_notice_with_its_number_and_link(self) -> None:
-        self.feed.release("v0.1.1", "https://github.com/esbenkc/ymir/releases/tag/v0.1.1")
+        self.feed.release("v0.1.1")
         with self.assertLogs("ymir.update", "INFO") as logs:
             v = self.view()
         self.assertEqual((v["on"], v["newer"], v["latest"], v["current"]), (True, True, "0.1.1", "0.1.0"))
-        self.assertEqual(v["url"], "https://github.com/esbenkc/ymir/releases/tag/v0.1.1")
+        self.assertEqual(v["url"], update.RELEASES + "/tag/v0.1.1")
         self.assertIn("feed=local", "\n".join(logs.output))
 
     def test_the_same_version_gives_no_notice(self) -> None:
@@ -171,10 +167,46 @@ class NoticeTest(Case):
                 self.assertFalse(self.view()["newer"], more)
 
     def test_a_feed_cannot_send_the_user_to_another_site(self) -> None:
-        self.feed.release("v0.1.1", "https://evil.example/Ymir.dmg")
-        v = self.view()
-        self.assertTrue(v["newer"])
-        self.assertEqual(v["url"], update.RELEASES)
+        hostile = ("https://evil.example/Ymir.dmg",
+                   "https://github.com/esbenkc/ymir/../../evil/repo/releases",
+                   "https://github.com/esbenkc/ymir/%2e%2e/%2e%2e/evil/repo/releases",
+                   "https://github.com/esbenkc/ymir/.%2E/%2E./evil/repo/releases",
+                   "https://github.com/esbenkc/ymir/..\\..\\evil\\repo",
+                   "https://github.com/esbenkc/ymir/\t../../evil/repo",
+                   "https://github.com/esbenkc/ymir/\n../../evil/repo",
+                   "https://github.com/esbenkc/ymir/releases/../../../evil/repo/releases/download/v9/Ymir.dmg",
+                   "javascript:alert(1)", "file:///etc/passwd", None, 7, ["x"])
+        for link in hostile:
+            self.feed.release("v0.1.1", link)
+            (Path(self.tmp.name) / "update.json").unlink(missing_ok=True)
+            v = self.view()
+            self.assertEqual((v["newer"], v["url"]), (True, update.RELEASES + "/tag/v0.1.1"), link)
+
+    def test_a_tag_that_carries_a_path_is_not_offered(self) -> None:
+        for tag in ("v9.9.9/../../../evil/repo", "v9.9.9?download=1", "9.9.9%2f..", "v9.9.9#x"):
+            self.feed.release(tag)
+            (Path(self.tmp.name) / "update.json").unlink(missing_ok=True)
+            with self.assertLogs("ymir.update", "INFO"):
+                self.assertFalse(self.view()["newer"], tag)
+
+    def test_a_changed_update_file_cannot_plant_a_link(self) -> None:
+        self.feed.release("v0.1.1")
+        self.assertTrue(self.view()["newer"])
+        f = Path(self.tmp.name) / "update.json"
+        d = json.loads(f.read_text())
+        d.update(url="https://evil.example/x", tag="v0.1.1/../../../evil/repo")
+        f.write_text(json.dumps(d))
+        v = update.view()
+        self.assertEqual((v["newer"], v["url"]), (False, None))
+
+    def test_settings_json_switches_the_check_off_without_a_request(self) -> None:
+        self.feed.release("v0.1.1")
+        (Path(self.tmp.name) / "settings.json").write_text('{"update_check": false}', encoding="utf-8")
+        self.assertEqual(update.view(), {"on": False, "newer": False})
+        self.wait_idle()
+        self.assertEqual(self.feed.hits, 0)
+        os.environ["YMIR_UPDATE_CHECK"] = "1"            # the env switch wins over the file
+        self.assertTrue(self.view()["newer"])
 
     def test_the_feed_is_asked_once_in_six_hours_and_again_after(self) -> None:
         self.feed.release("v0.1.1")

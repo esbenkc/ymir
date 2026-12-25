@@ -2,16 +2,17 @@
 
     GET /api/update -> {"on": true, "current": "0.1.0", "latest": "0.1.1", "newer": true, "url": "https://github.com/..."}
 
-The feed is one JSON document with `tag_name` and `html_url` (the shape of GitHub's releases/latest). Default:
+The feed is one JSON document with `tag_name` (the shape of GitHub's releases/latest). Default:
 https://api.github.com/repos/esbenkc/ymir/releases/latest. YMIR_UPDATE_FEED points at another feed (a test, a mirror).
 
-- On in the desktop app (YMIR_DESKTOP), off for `ymir serve`. YMIR_UPDATE_CHECK=1 turns it on, =0 turns it off.
+- On in the desktop app (YMIR_DESKTOP), off for `ymir serve`. Off for good: "update_check": false in
+  YMIR_HOME/settings.json. YMIR_UPDATE_CHECK=1 turns it on, =0 turns it off, whatever the file says.
 - The request carries nothing but the version in the User-Agent. One check per 6 hours; the answer is kept in
   YMIR_HOME/update.json, so a restart asks nobody. The check runs in the background: the first answer may say "not
   checked yet", and a start never waits for the network.
 - No release yet (404), no network, a broken feed: no notice and one log line. Nothing is shown to the user.
-- The link the notice opens must be on github.com/esbenkc/ymir or useymir.com. A feed that names another place
-  gets the releases page instead: a feed can tell the user that a version exists, it cannot send them anywhere.
+- The feed can say that a version exists. It cannot send the user anywhere: the app reads only the tag and builds
+  the link itself, github.com/esbenkc/ymir/releases/tag/<tag>. The feed's own "html_url" is not read.
 """
 from __future__ import annotations
 
@@ -43,6 +44,8 @@ def enabled() -> bool:
     v = (os.environ.get("YMIR_UPDATE_CHECK") or "").strip()
     if v in ("0", "1"):
         return v == "1"
+    if store.settings().get("update_check") is False:
+        return False
     return bool(os.environ.get("YMIR_DESKTOP"))
 
 
@@ -55,9 +58,9 @@ def current() -> str:
     return version()
 
 
-def parse(v: str) -> Optional[Tuple[int, ...]]:
+def parse(v: Any) -> Optional[Tuple[int, ...]]:
     """'v0.1.1' -> (0, 1, 1). None for anything that is not plain dotted numbers (a pre-release never counts as newer)."""
-    m = re.fullmatch(r"v?(\d+(?:\.\d+){0,3})", (v or "").strip())
+    m = re.fullmatch(r"v?(\d+(?:\.\d+){0,3})", v.strip()) if isinstance(v, str) else None
     return tuple(int(x) for x in m.group(1).split(".")) if m else None
 
 
@@ -69,19 +72,12 @@ def newer(latest: str, now: str) -> bool:
     return a + (0,) * (n - len(a)) > b + (0,) * (n - len(b))
 
 
-def safe_link(url: Any) -> str:
-    """The feed's link when it points at this project's own pages, else the releases page."""
-    try:
-        u = urlsplit(str(url))
-    except ValueError:
-        return RELEASES
-    host = (u.hostname or "").lower()
-    if u.scheme == "https" and not u.username and u.port in (None, 443):
-        if host == "github.com" and (u.path == "/esbenkc/ymir" or u.path.startswith("/esbenkc/ymir/")):
-            return u.geturl()
-        if host in ("useymir.com", "www.useymir.com"):
-            return u.geturl()
-    return RELEASES
+def page(tag: Any) -> str:
+    """The release page of a tag. Built here from the checked tag (digits, dots, an optional v), never taken from the
+    feed: a link in a feed can hide '..' or an encoded path that a browser resolves to another place."""
+    if parse(tag) is None:
+        raise ValueError("not a plain version tag")
+    return f"{RELEASES}/tag/{tag.strip()}"
 
 
 def _file():
@@ -128,7 +124,7 @@ def fetch(url: str) -> Dict[str, Any]:
         return {"error": "feed is not a JSON object with tag_name"}
     if d.get("draft") or d.get("prerelease") or parse(tag) is None:
         return {"error": f"feed names no plain release ({tag[:40]!r})", "none": True}
-    return {"latest": tag.strip().lstrip("v"), "url": safe_link(d.get("html_url"))}
+    return {"latest": tag.strip().lstrip("v"), "tag": tag.strip()}
 
 
 def check_now() -> Dict[str, Any]:
@@ -177,7 +173,7 @@ def view() -> Dict[str, Any]:
             threading.Thread(target=_background, name="update-check", daemon=True).start()
         if d.get("for") != current() or d.get("feed") != feed_url():
             d = {}                                         # an answer for another version or feed says nothing now
-    latest = d.get("latest")
-    is_newer = bool(latest) and newer(str(latest), current())
+    latest, tag = d.get("latest"), d.get("tag")
+    is_newer = isinstance(latest, str) and parse(tag) is not None and newer(latest, current())
     return {"on": True, "current": current(), "latest": latest if is_newer else None, "newer": is_newer,
-            "url": safe_link(d.get("url")) if is_newer else None, "checked": d.get("checked")}
+            "url": page(tag) if is_newer else None, "checked": d.get("checked")}
