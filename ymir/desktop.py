@@ -248,11 +248,14 @@ def main(argv: Optional[list] = None) -> int:
             # from now.
             import subprocess
             import tempfile
-            tmp = Path(tempfile.gettempdir())                     # /var/folders/../T; its sibling C holds caches
-            gone = [str(Path.home() / "Library" / name / BUNDLE_ID) for name in ("Caches", "WebKit", "HTTPStorages")]
-            gone += [str(tmp / BUNDLE_ID), str(tmp.parent / "C" / BUNDLE_ID)]
-            subprocess.Popen(["/bin/sh", "-c", 'sleep 3; rm -rf "$@"', "sh", *gone], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            lib, tmp = Path.home() / "Library", Path(tempfile.gettempdir())   # tmp = /var/folders/../T; C = caches
+            gone = [str(lib / name / BUNDLE_ID) for name in ("Caches", "WebKit", "HTTPStorages")]
+            for d in (tmp, tmp.parent / "C"):                     # the web view's helpers: com.apple.WebKit.X+<id>
+                gone += [str(d / BUNDLE_ID)] + [str(p) for p in d.glob(f"*+{BUNDLE_ID}")]
+            # ~/Library/WebKit itself goes too when the app's folder was the only thing in it (rmdir: only if empty)
+            subprocess.Popen(["/bin/sh", "-c", 'sleep 3; rm -rf "$@"; rmdir "$0" 2>/dev/null', str(lib / "WebKit"), *gone],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
         info_file().unlink(missing_ok=True)
         log.info("stopped")
 

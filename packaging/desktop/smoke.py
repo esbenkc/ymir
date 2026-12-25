@@ -367,7 +367,11 @@ class Smoke:
     # New paths that are not the app's: the system's own services, and this test's own tools. Every entry has its
     # reason; a new path that matches none of them fails the row.
     NOISE_MAC = [
-        (r"/Library/[^/]+/(com\.apple\.|\.?Apple|CloudKit|CrashReporter|DiagnosticReports|Knowledge|Biome|Assistant|"
+        (r"/Library/SafariSafeBrowsing(/|$)", "Safari's Safe Browsing data: macOS makes it when a web view first runs "
+                                              "on the machine; it is shared by every app with a web view"),
+        (r"/Library/Application Support/locationaccessstored", "macOS's location service"),
+        (r"/(T|C)/(assistantd|betaenrollmentagent)(/|$)", "temp folders of macOS's own agents"),
+        (r"/Library/[^/]+/(group\.)?(com\.apple\.|\.?Apple|CloudKit|CrashReporter|DiagnosticReports|Knowledge|Biome|Assistant|"
          r"IdentityServices|Trial|DuetExpertCenter|IntelligencePlatform|DataDeliveryServices|Metadata)",
          "macOS's own services write under ~/Library all the time"),
         (r"/Library/(Biome|Trial|Metadata|DuetExpertCenter|IntelligencePlatform|Daemon Containers|Group Containers|"
@@ -387,6 +391,11 @@ class Smoke:
          "build-tool caches of the runner"),
     ]
     NOISE_WIN = [
+        (r"\\AppData\\Local\\Temp\\~nsu", "the uninstaller's copy of itself (NSIS): it runs from there to remove the "
+                                          "program folder, and Windows deletes it at the next restart"),
+        (r"HKEY_CURRENT_USER\\Software\\Microsoft\\Edge(WebView|Update)(\\|$)",
+         "keys of the WebView2 runtime itself, written when any app first uses the system web view; shared, and no "
+         "app's uninstaller removes them"),
         (r"\\AppData\\Local\\Temp\\", "the per-user temp folder: PowerShell, pip, the installer's own unpack folder "
                                        "(ns*.tmp) and the runner write and remove files here all the time (a web view "
                                        "store there would show as ...\\EBWebView and is never excused)"),
@@ -414,10 +423,13 @@ class Smoke:
                 return
             for k in kids:
                 out.add(str(k))
-                try:
-                    deeper = depth > 1 and k.is_dir() and not k.is_symlink()
+                try:         # not through links: AppData\Local\Application Data is a junction back to AppData\Local
+                    link = k.is_symlink() or bool(getattr(k, "is_junction", lambda: False)())
+                    deeper = depth > 1 and not link and k.is_dir()
                 except OSError:              # a folder of another program that this user may not read
-                    deeper = False
+                    link, deeper = False, False
+                if link:
+                    out.discard(str(k))
                 if deeper:
                     walk(k, depth - 1)
         if WIN:
@@ -519,7 +531,9 @@ class Smoke:
         srv.shutdown()
 
     def unsigned(self) -> None:
-        """What the system shows when the download carries the 'from the internet' mark. Fills first-open-unsigned."""
+        """What the system shows when the download carries the 'from the internet' mark. Fills first-open-unsigned.
+        Runs after the uninstall row: macOS starts such an app from a translocated copy in the temp folder, and
+        that must not land in the uninstall row's list of new paths."""
         def row(r: Row) -> None:
             self.sweep()
             if WIN:
@@ -552,10 +566,12 @@ class Smoke:
                 run(["taskkill", "/F", "/IM", copy.name])
                 run(["taskkill", "/F", "/IM", "smartscreen.exe"])
             else:
-                copy = self.work / "Downloads" / "Ymir.app"
+                copy, mnt = self.work / "Downloads" / "Ymir.app", self.work / "mnt2"
                 shutil.rmtree(copy.parent, ignore_errors=True)
                 copy.parent.mkdir()
-                run(["ditto", str(self.app), str(copy)], timeout=120)
+                run(["hdiutil", "attach", str(self.installer), "-nobrowse", "-readonly", "-mountpoint", str(mnt)], timeout=120)
+                run(["ditto", str(mnt / "Ymir.app"), str(copy)], timeout=120)
+                run(["hdiutil", "detach", str(mnt)], timeout=60)
                 stamp = f"0083;{int(time.time()):x};Safari;{os.urandom(16).hex()}"
                 run(["xattr", "-r", "-w", "com.apple.quarantine", stamp, str(copy)], timeout=120)
                 got = run(["xattr", "-p", "com.apple.quarantine", str(copy)]).stdout.strip()
@@ -1141,7 +1157,7 @@ class Smoke:
         if self.status.get("install") != "PASS":
             print("the installed app did not come up: the other rows are not run (they would only time out)", flush=True)
         else:
-            for part in (self.p1, self.p3, self.p4, self.breaks, self.update, self.unsigned, self.uninstall):
+            for part in (self.p1, self.p3, self.p4, self.breaks, self.update, self.uninstall, self.unsigned):
                 try:
                     part()
                 except Exception as e:  # noqa: BLE001  (one scenario that broke must not hide the others)

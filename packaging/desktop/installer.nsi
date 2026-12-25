@@ -73,6 +73,7 @@ FunctionEnd
 Section "Uninstall"
   Call un.CloseRunning
   RMDir /r "$INSTDIR"
+  RMDir "$LOCALAPPDATA\Programs"         ; only when the installer made it and nothing else is in it (no /r)
   Delete "$SMPROGRAMS\Ymir.lnk"
   DeleteRegKey HKCU "${KEY}"
   IfSilent +2
