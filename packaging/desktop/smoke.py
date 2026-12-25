@@ -105,7 +105,7 @@ class Home:
     def env(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         e = {"YMIR_HOME": str(self.dir), "YMIR_DRIVER": "claude", "YMIR_CLAUDE_BIN": str(self.claude),
              "YMIR_NO_WARM": "1", "YMIR_DESKTOP_TEST": "1", "YMIR_DEMO_ARGS": "--seed",
-             "YMIR_UPDATE_URL": "http://127.0.0.1:9/none"}
+             "YMIR_UPDATE_FEED": "http://127.0.0.1:9/none"}
         e.update(extra or {})
         return e
 
@@ -512,17 +512,6 @@ class Smoke:
             r.shot()
         self.row("B7", b7)
 
-        def b6(r: Row) -> None:
-            lines = [ln for ln in h.log().splitlines() if "update check" in ln]
-            r.log("the update feed of this run is a dead local port; app log: " + " | ".join(lines))
-            r.check("the update check failed with one log line", 1, sum("update check failed" in ln for ln in lines))
-            r.check("the window opened all the same", "PASS", self.status.get("B5"))
-            r.check("the demo works without the network", "PASS", self.status.get("demo"))
-            r.check("no error on the app's stderr", "", (h.dir / "app-stderr.log").read_text(encoding="utf-8", errors="replace")[-400:]
-                    if (h.dir / "app-stderr.log").exists() else "")
-            r.shot()
-        self.row("B6", b6)
-
         port = h.info().get("port") or 0
         for step in ("model", "you", "first"):
             h.click(f'[data-skip="{step}"]')
@@ -561,6 +550,19 @@ class Smoke:
             r.check("the first-run state is still there", "done", h.api("/api/onboarding")["steps"]["demo"]["state"])
             r.shot()
         self.row("reopen", reopen)
+
+        def b6(r: Row) -> None:                                         # the office page asks for the update notice
+            wait(lambda: "update check" in h.log(), 40, 0.5)
+            lines = [ln for ln in h.log().splitlines() if "update check" in ln]
+            r.log("the update feed of this run is a dead local port; app log: " + " | ".join(lines))
+            r.check("the update check failed with one log line", 1, sum("update check failed" in ln for ln in lines))
+            r.check("no update bar in the window", True, h.js("!document.getElementById('update-bar')"))
+            r.check("the office opened all the same", "PASS", self.status.get("reopen"))
+            r.check("the demo works without the network", "PASS", self.status.get("demo"))
+            r.check("nothing on the app's stderr", "", (h.dir / "app-stderr.log").read_text(encoding="utf-8", errors="replace")[-400:]
+                    if (h.dir / "app-stderr.log").exists() else "")
+            r.shot()
+        self.row("B6", b6)
         h.quit()
         self.after_quit(port)
         self.sweep()

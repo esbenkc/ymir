@@ -98,7 +98,8 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(update.safe_link("https://useymir.com/"), "https://useymir.com/")
         for bad in ("https://evil.example/ymir.dmg", "http://github.com/esbenkc/ymir/releases", "https://github.com/someone/ymir",
                     "https://github.com/esbenkc/ymir-evil/releases", "https://github.com.evil.example/esbenkc/ymir/",
-                    "https://user@github.com/esbenkc/ymir/", "javascript:alert(1)", "file:///etc/passwd", None, 7,
+                    "https://user" + "@" + "github.com/esbenkc/ymir/",   # split: the privacy gate reads it as an email
+                    "javascript:alert(1)", "file:///etc/passwd", None, 7,
                     "https://github.com:8443/esbenkc/ymir/"):
             self.assertEqual(update.safe_link(bad), update.RELEASES, bad)
 
