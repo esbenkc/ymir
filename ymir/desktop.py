@@ -182,7 +182,7 @@ def main(argv: Optional[list] = None) -> int:
     except ImportError:
         print("ymir-desktop needs pywebview: pip install 'ymir-office[desktop]'", file=sys.stderr)
         return 2
-    from . import demo, llm, onboarding, server, stream, worker
+    from . import __version__, demo, llm, onboarding, server, stream, update, worker
     osdep.die_with_children()
     port = demo.pick_port(HOST, int(os.environ.get("YMIR_PORT") or server.DEFAULT_PORT))
     os.environ["YMIR_HOST"], os.environ["YMIR_PORT"] = HOST, str(port)   # agents.base_url() reads these
@@ -208,8 +208,8 @@ def main(argv: Optional[list] = None) -> int:
     srv = Server(sock, key, {"raise": show, "quit": window.destroy})
     srv.start()
     write_info({"pid": os.getpid(), "port": port, "url": url, "started": T0, "key": key})
-    log.info("serving %s after %.2f s (pid %d, home %s, driver %s, worker %s, frozen %s, python %s)", url,
-             time.time() - T0, os.getpid(), home, llm.driver_name(), "here" if w else "elsewhere",
+    log.info("Ymir %s serving %s after %.2f s (pid %d, home %s, driver %s, worker %s, frozen %s, python %s)",
+             __version__, url, time.time() - T0, os.getpid(), home, llm.driver_name(), "here" if w else "elsewhere",
              bool(getattr(sys, "frozen", False)), sys.executable)
     window.events.loaded += lambda: log.info("window loaded %.2f s after start (%s)", time.time() - T0,
                                              (window.get_current_url() or "").split("?")[0])
@@ -217,6 +217,7 @@ def main(argv: Optional[list] = None) -> int:
 
     def helpers() -> None:
         threading.Thread(target=keep_storage, args=(window, port, stop), name="storage", daemon=True).start()
+        threading.Thread(target=update.watch, args=(stop,), name="update", daemon=True).start()
         if os.environ.get("YMIR_DESKTOP_TEST"):
             threading.Thread(target=test_driver, args=(window, home, stop), name="test", daemon=True).start()
 

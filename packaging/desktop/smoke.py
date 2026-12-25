@@ -120,10 +120,12 @@ class Home:
             subprocess.Popen([str(self.s.app)], env=full, cwd=str(self.s.work), stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
-            cmd = ["open", "-n", str(self.s.app)]
+            cmd = ["open", "-n", "--stdout", str(self.dir / "app-stdout.log"), "--stderr", str(self.dir / "app-stderr.log")]
             for k, v in e.items():
                 cmd += ["--env", f"{k}={v}"]
-            subprocess.run(cmd, check=True, timeout=60)
+            r = run(cmd + [str(self.s.app)])
+            if r.returncode:
+                print(f"open failed ({r.returncode}): {r.stdout} {r.stderr}", flush=True)
         return t
 
     def log(self) -> str:
@@ -315,6 +317,9 @@ class Smoke:
         """The app did not come up: print what the machine says about it (runner log only)."""
         print(f"--- diagnose: no window for {h.dir}", flush=True)
         print("desktop.log:", h.log()[-3000:] or "(none)", flush=True)
+        for f in ("app-stdout.log", "app-stderr.log"):
+            if (h.dir / f).exists():
+                print(f"{f}:", (h.dir / f).read_text(encoding="utf-8", errors="replace")[-3000:] or "(empty)", flush=True)
         for p in sorted((self.work / ODD).parent.rglob("desktop.log")):
             print("found log:", p, flush=True)
         print("processes:", self.procs(), flush=True)
