@@ -32,7 +32,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import agents, bridges, context, llm, osdep, store
+from . import agents, bridges, context, llm, onboarding, osdep, store
 
 log = logging.getLogger("ymir")
 
@@ -145,8 +145,9 @@ def kill_switch() -> bool:
 
 
 def claim_next(c, budget: Budget, exclude: List[str] = ()) -> Optional[Dict[str, Any]]:
-    """The next job to run. None while the kill switch is set or the day's budget is used."""
-    if kill_switch():
+    """The next job to run. None while the kill switch is set, the day's budget is used, or the desktop app has no
+    signed-in model yet (the jobs wait in the queue and run when it has one)."""
+    if kill_switch() or not onboarding.model_ready():
         return None
     if budget.exhausted():
         if budget.announce():
@@ -642,11 +643,8 @@ class Worker:
 
 
 def self_cmd() -> List[str]:
-    """The command that starts a worker with this installation. In the desktop app (a frozen bundle) sys.executable
-    is the app itself, so the worker is the `ymir` program that sits next to it."""
-    if getattr(sys, "frozen", False):
-        return [str(Path(sys.executable).with_name("ymir.exe" if osdep.WINDOWS else "ymir")), "worker"]
-    return [sys.executable, "-u", "-m", "ymir.worker"]
+    """The command that starts a worker with this installation."""
+    return osdep.cli_cmd() + ["worker"]
 
 
 def take_lock() -> Optional[Any]:

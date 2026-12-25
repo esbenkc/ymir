@@ -35,7 +35,7 @@ from urllib.parse import quote, unquote
 
 from aiohttp import web
 
-from ymir import cards, focus, hooks, recent, store
+from ymir import cards, focus, hooks, onboarding, recent, store
 
 log = logging.getLogger("ymir.server")
 
@@ -440,7 +440,7 @@ def text_file(req: web.Request, path: Path) -> Optional[web.Response]:
 
 
 async def h_index(req: web.Request) -> web.StreamResponse:
-    p = static_dir() / "index.html"
+    p = static_dir() / ("welcome.html" if req.path.endswith("/welcome") else "index.html")
     if p.is_file():
         resp: web.StreamResponse = text_file(req, p) or web.FileResponse(p)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
@@ -915,6 +915,37 @@ async def h_retire(req: web.Request) -> web.Response:
     return jresp({"ok": True, "agent": await db(store.retire, req.match_info["handle"].lower())})
 
 
+async def h_onboarding(req: web.Request) -> web.Response:
+    return jresp(await db(onboarding.view))
+
+
+async def h_onboarding_do(req: web.Request) -> web.Response:
+    """The buttons of the first-run screen (ymir/onboarding.py): step, probe, login, profile, demo."""
+    what, b = req.match_info["what"], await jbody(req)
+    run = asyncio.get_running_loop().run_in_executor
+    if what == "step":
+        return jresp(await db(onboarding.step, str(b.get("step")), str(b.get("action"))))
+    if what == "probe":
+        await run(None, onboarding.probe)
+    elif what == "login":
+        await run(None, onboarding.login, "terminal" if b.get("action") == "terminal" else "browser")
+    elif what == "profile":
+        await run(None, onboarding.profile, b.get("name"), b.get("about"))
+        await db(onboarding.step, "you", "done")
+    elif what == "demo":
+        if b.get("action") == "stop":
+            await run(None, onboarding.demo_stop)
+        else:
+            try:
+                await run(None, onboarding.demo_start)
+            except OSError as e:
+                raise ApiError(str(e), 500)
+            await db(onboarding.step, "demo", "done")
+    else:
+        raise ApiError("unknown onboarding call", 404)
+    return jresp(await db(onboarding.view))
+
+
 @web.middleware
 async def guard(req: web.Request, handler: Callable) -> web.StreamResponse:
     """Public internet traffic through Tailscale Funnel gets nothing. Store errors become JSON."""
@@ -948,7 +979,8 @@ async def guard(req: web.Request, handler: Callable) -> web.StreamResponse:
 
 GETS = [
     ("/api/cards/{plugin}/{id}", h_card, True), ("/api/cards/{plugin}/{id}/{part}", h_card, True),
-    ("/", h_index, False), ("/login", h_login, False), ("/static/{path:.+}", h_static, False),
+    ("/", h_index, False), ("/welcome", h_index, False), ("/login", h_login, False),
+    ("/static/{path:.+}", h_static, False), ("/api/onboarding", h_onboarding, True),
     ("/media/{name}", h_media, True), ("/avatar/{handle}", h_avatar, True),
     ("/api/state", h_state, True), ("/api/children", h_children, True), ("/api/wait", h_wait, True),
     ("/api/search", h_search, True), ("/api/threads", h_threads, True),
@@ -958,6 +990,7 @@ GETS = [
     ("/api/voice", h_voice_status, True),
 ]
 POSTS = [
+    ("/api/onboarding/{what}", h_onboarding_do),
     ("/api/messages", h_post), ("/api/messages/{id}/click", h_click), ("/api/messages/{id}/react", h_react),
     ("/api/messages/{id}/secret", h_secret), ("/api/upload", h_upload), ("/api/voice", h_voice),
     ("/api/voice/clean", h_voice_clean), ("/api/avatar", h_set_avatar),

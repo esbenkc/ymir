@@ -204,8 +204,22 @@ def partial_reply(text: str) -> str:
 
 # ---------------------------------------------------------------- run
 
+def claude_places() -> List[str]:
+    """Where Claude Code may be, best first: YMIR_CLAUDE_BIN, the places its installers use, then PATH. An app
+    started from the Finder or the Start menu has a short PATH, so PATH alone misses most installs."""
+    home = Path.home()
+    exe = "claude.exe" if osdep.WINDOWS else "claude"
+    places = [os.environ.get("YMIR_CLAUDE_BIN") or "", str(home / ".local" / "bin" / exe)]
+    if osdep.WINDOWS:
+        places.append(str(Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / "npm" / "claude.cmd"))
+    else:
+        places += [str(home / ".claude" / "local" / "claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+    places.append(shutil.which("claude") or "")
+    return list(dict.fromkeys(p for p in places if p))
+
+
 def claude_bin() -> str:
-    b = os.environ.get("YMIR_CLAUDE_BIN") or shutil.which("claude")
+    b = next((p for p in claude_places() if Path(p).is_file()), None)
     if not b:
         raise RuntimeError("the claude driver needs Claude Code: install it and log in (`claude` on PATH), "
                            "or set YMIR_DRIVER=mock")
@@ -264,8 +278,10 @@ def kill_running() -> int:
     live = list(_running)
     for p in live:
         try:
+            if not osdep.WINDOWS:   # the turn's own children first (a tool that runs); Windows ends them by the job
+                subprocess.run(["pkill", "-KILL", "-P", str(p.pid)], check=False, timeout=5)
             p.kill()
-        except OSError:
+        except (OSError, subprocess.SubprocessError):
             pass
     return len(live)
 

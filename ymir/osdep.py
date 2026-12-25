@@ -148,6 +148,14 @@ def cli_dir() -> Optional[Path]:
     return None
 
 
+def cli_cmd() -> List[str]:
+    """The Ymir command line of this installation as a command for a child process. In the desktop app (a frozen
+    bundle) sys.executable is the window program, so it is the `ymir` program next to it."""
+    if getattr(sys, "frozen", False):
+        return [str(Path(sys.executable).with_name("ymir.exe" if WINDOWS else "ymir"))]
+    return [sys.executable, "-u", "-m", "ymir"]
+
+
 def shell_tools(rules: List[str]) -> List[str]:
     """Claude Code's shell tool on Windows is PowerShell (always when Git Bash is missing, and the model may pick it
     when both exist), with rules of the same shape as Bash rules. So there every Bash(...) rule gets a PowerShell

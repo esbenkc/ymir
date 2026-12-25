@@ -265,9 +265,20 @@ class FakeClaudeTest(HomeCase):
 
     def test_missing_claude_names_the_mock_driver(self):
         os.environ["YMIR_CLAUDE_BIN"] = ""
-        with mock.patch.object(stream.shutil, "which", return_value=None):
+        with mock.patch.object(stream.shutil, "which", return_value=None), \
+                mock.patch.object(stream, "claude_places", return_value=[]):    # never a real install on this machine
             with self.assertRaisesRegex(RuntimeError, "YMIR_DRIVER=mock"):
                 stream.run("hi", tag="ymir.odin")
+
+    def test_claude_is_found_where_its_installers_put_it_without_path(self):
+        home = self.d / "user"
+        (home / ".local" / "bin").mkdir(parents=True)
+        exe = home / ".local" / "bin" / ("claude.exe" if os.name == "nt" else "claude")
+        exe.write_text("")
+        os.environ["YMIR_CLAUDE_BIN"] = ""
+        with mock.patch.object(stream.shutil, "which", return_value=None), \
+                mock.patch.object(Path, "home", return_value=home):              # a Finder start: PATH has no claude
+            self.assertEqual(stream.claude_bin(), str(exe))
 
 
 class MockDriverTest(HomeCase):

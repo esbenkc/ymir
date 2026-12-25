@@ -11,6 +11,13 @@ YMIR_HOME/desktop.log (a windowed app has no terminal).
 
 POST /desktop/raise and /desktop/quit steer the running app (the second start, an updater, a test). Both need the
 X-Ymir-Desktop header with the key from desktop.json, so a web page in a browser cannot call them.
+
+Drafts, column widths and read marks live in the web view's local storage, which belongs to one origin, and the
+origin includes the port. So the app keeps a copy in YMIR_HOME/webview-storage.json and, when it had to take another
+port, GET /desktop/start puts the copy back before the office loads.
+
+YMIR_DESKTOP_TEST=1 (the smoke test only): JavaScript written to YMIR_HOME/desktop-eval.js runs in the window and its
+result lands in desktop-eval.out, so a test can press the real buttons.
 """
 from __future__ import annotations
 
@@ -44,6 +51,22 @@ def write_info(d: Dict[str, Any]) -> None:
     osdep.replace(tmp, info_file())
 
 
+def storage_file() -> Path:
+    return store.home() / "webview-storage.json"
+
+
+START_PAGE = """<!doctype html><meta charset="utf-8"><title>Ymir</title><script>
+(function () {
+  var saved = %s, to = %s;
+  try {
+    if (saved && String(saved.port) !== location.port)
+      for (var k in saved.items) if (localStorage.getItem(k) === null) localStorage.setItem(k, saved.items[k]);
+  } catch (e) {}
+  location.replace(to);
+})();
+</script>"""
+
+
 def tell(what: str) -> bool:
     """Send `raise` or `quit` to the app that runs on this YMIR_HOME. False when it does not answer."""
     try:
@@ -65,6 +88,21 @@ class Server:
         self.up = threading.Event()
         self.thread = threading.Thread(target=self._run, name="server", daemon=True)
 
+    async def _start(self, req: Any) -> Any:
+        """The window's first page: put the saved local storage back when the port changed, then go on."""
+        from aiohttp import web
+
+        from . import server
+        if not (server.is_loopback(req) and server.is_local_page(req)):
+            raise web.HTTPNotFound()
+        try:
+            saved = json.loads(storage_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = None
+        to = "/welcome" if req.query.get("to") == "welcome" else "/"
+        return web.Response(text=START_PAGE % (json.dumps(saved).replace("</", "<\\/"), json.dumps(to)),
+                            content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
+
     async def _tell(self, req: Any) -> Any:
         from aiohttp import web
 
@@ -83,6 +121,7 @@ class Server:
         asyncio.set_event_loop(self.loop)
         app = server.make_app()
         app.router.add_post("/desktop/{what}", self._tell)
+        app.router.add_get("/desktop/start", self._start)
         self.runner = web.AppRunner(app, access_log=None)
         self.loop.run_until_complete(self.runner.setup())
         self.loop.run_until_complete(web.SockSite(self.runner, self.sock).start())
@@ -99,7 +138,36 @@ class Server:
         self.thread.join(5)
 
 
+def keep_storage(window: Any, port: int, stop: threading.Event) -> None:
+    """Every few seconds: copy the window's local storage to storage_file() (only when it changed)."""
+    last = None
+    while not stop.wait(3):
+        try:
+            items = window.evaluate_js("JSON.stringify(Object.assign({}, localStorage))")
+        except Exception:  # noqa: BLE001  (the window is closing, or the page is between two loads)
+            continue
+        if isinstance(items, str) and items != last and "127.0.0.1" in (window.get_current_url() or ""):
+            last = items
+            tmp = storage_file().with_suffix(".tmp")
+            tmp.write_text(json.dumps({"port": port, "items": json.loads(items)}), encoding="utf-8")
+            osdep.replace(tmp, storage_file())
+
+
+def test_driver(window: Any, home: Path, stop: threading.Event) -> None:
+    inbox, out = home / "desktop-eval.js", home / "desktop-eval.out"
+    while not stop.wait(0.2):
+        if inbox.exists():
+            try:
+                js = inbox.read_text(encoding="utf-8")
+                inbox.unlink()
+                res = window.evaluate_js(js)
+            except Exception as e:  # noqa: BLE001  (the test reads the error)
+                res = {"error": repr(e)}
+            out.write_text(json.dumps(res, default=str), encoding="utf-8")
+
+
 def main(argv: Optional[list] = None) -> int:
+    os.environ["YMIR_DESKTOP"] = "1"          # the first-run screen and the "no model yet" queue (ymir/onboarding.py)
     home = store.home()
     home.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
@@ -114,15 +182,18 @@ def main(argv: Optional[list] = None) -> int:
     except ImportError:
         print("ymir-desktop needs pywebview: pip install 'ymir-office[desktop]'", file=sys.stderr)
         return 2
-    from . import demo, llm, server, stream, worker
+    from . import demo, llm, onboarding, server, stream, worker
     osdep.die_with_children()
     port = demo.pick_port(HOST, int(os.environ.get("YMIR_PORT") or server.DEFAULT_PORT))
     os.environ["YMIR_HOST"], os.environ["YMIR_PORT"] = HOST, str(port)   # agents.base_url() reads these
     sock = server.bind(HOST, port)
-    store.connect().close()
+    c = store.connect()
+    first_run = onboarding.view(c)["start"] == "welcome"      # also starts the model probe, on its own thread
+    c.close()
     w = worker.start_thread()
     url = f"http://{HOST}:{port}/"
-    window = webview.create_window("Ymir", url, width=1280, height=832, min_size=(640, 480))
+    window = webview.create_window("Ymir", f"{url}desktop/start?to={'welcome' if first_run else 'office'}",
+                                   width=1280, height=832, min_size=(640, 480))
 
     def show() -> None:
         window.restore()
@@ -135,10 +206,20 @@ def main(argv: Optional[list] = None) -> int:
     log.info("serving %s after %.2f s (pid %d, home %s, driver %s, worker %s, frozen %s, python %s)", url,
              time.time() - T0, os.getpid(), home, llm.driver_name(), "here" if w else "elsewhere",
              bool(getattr(sys, "frozen", False)), sys.executable)
-    window.events.loaded += lambda: log.info("window loaded %.2f s after start", time.time() - T0)
+    window.events.loaded += lambda: log.info("window loaded %.2f s after start (%s)", time.time() - T0,
+                                             (window.get_current_url() or "").split("?")[0])
+    stop = threading.Event()
+
+    def helpers() -> None:
+        threading.Thread(target=keep_storage, args=(window, port, stop), name="storage", daemon=True).start()
+        if os.environ.get("YMIR_DESKTOP_TEST"):
+            threading.Thread(target=test_driver, args=(window, home, stop), name="test", daemon=True).start()
+
     # Not private: drafts, column widths and the read marks live in the web view's local storage.
-    webview.start(private_mode=False, storage_path=str(home / "webview"))
+    webview.start(helpers, private_mode=False, storage_path=str(home / "webview"))
     log.info("window closed: stopping")
+    stop.set()
+    onboarding.demo_stop()
     if w:
         w.stop.set()
     ended = stream.kill_running()
@@ -147,7 +228,11 @@ def main(argv: Optional[list] = None) -> int:
     srv.stop()
     info_file().unlink(missing_ok=True)
     lock.close()
-    return 0
+    log.info("stopped")
+    logging.shutdown()
+    # Leave now: a turn thread that still reads from its ended child must not keep a windowless app alive. On
+    # Windows the job (osdep.die_with_children) ends whatever the turn had started.
+    os._exit(0)
 
 
 if __name__ == "__main__":

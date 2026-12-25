@@ -52,9 +52,28 @@ def home() -> Path:
     return p
 
 
+_settings: Dict[str, Any] = {"key": None, "d": {}}
+
+
+def settings() -> Dict[str, Any]:
+    """YMIR_HOME/settings.json: what you set in the app (today: your name). Read again when the file changed."""
+    p = home() / "settings.json"
+    try:
+        key = (str(p), p.stat().st_mtime_ns)
+    except OSError:
+        return {}
+    if _settings["key"] != key:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        _settings.update(key=key, d=d if isinstance(d, dict) else {})
+    return _settings["d"]
+
+
 def user_name() -> str:
-    """Display name of the human (YMIR_USER, default 'You')."""
-    return (os.environ.get("YMIR_USER") or "").strip() or "You"
+    """Display name of the human: YMIR_USER, else the name saved in the app (settings.json), else 'You'."""
+    return (os.environ.get("YMIR_USER") or "").strip() or str(settings().get("user") or "").strip()[:40] or "You"
 
 
 def ceo_name() -> str:

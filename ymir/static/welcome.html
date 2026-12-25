@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="static/app.css">
+  <script>
+    (function () {
+      var t = localStorage.getItem("ymir-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      if (t === "dark") document.documentElement.classList.add("dark");
+    })();
+  </script>
+  <style>
+    body{overflow:auto;background:var(--paper)}
+    .wel{max-width:680px;margin:0 auto;padding:56px 24px 40px}
+    .wel h1{margin:0 0 6px;font-size:28px;font-weight:650;letter-spacing:-.02em}
+    .wel .sub{margin:0 0 28px;color:var(--moss)}
+    .rows{display:flex;flex-direction:column;gap:12px}
+    .row{display:grid;grid-template-columns:22px 1fr;gap:4px 14px;padding:18px 20px;background:var(--surface);
+      border:1px solid var(--line);border-radius:14px}
+    .row .light{width:12px;height:12px;margin-top:6px;border-radius:50%;background:var(--sage)}
+    .row[data-state="done"] .light{background:var(--cs-good)}
+    .row[data-state="skipped"] .light{background:transparent;border:2px solid var(--sage)}
+    .row[data-light="amber"] .light{background:var(--cs-warn)}
+    .row[data-light="red"] .light{background:var(--cs-bad)}
+    .row h2{margin:0;font-size:16px;font-weight:600}
+    .row .body{grid-column:2;display:flex;flex-direction:column;gap:10px;color:var(--moss)}
+    .row .body p{margin:0}
+    .row .acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+    .row .fact{font-size:13px;color:var(--sage);overflow-wrap:anywhere}
+    .row .tries{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+    .row .cs-in{width:100%;max-width:420px}
+    .row textarea.cs-in{min-height:76px;max-width:none;padding:8px 10px;resize:vertical}
+    .link{background:none;border:0;padding:0;color:var(--sage);cursor:pointer;text-decoration:underline}
+    .foot{display:flex;justify-content:flex-end;margin-top:22px}
+    .demo{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--surface)}
+    .demo-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 16px;
+      background:var(--ink);color:var(--surface);font-size:14px}
+    .demo iframe{flex:1;width:100%;border:0}
+  </style>
+  <title>Ymir</title>
+</head>
+<body>
+  <main id="wel" class="wel">
+    <h1 data-s="onb.title"></h1>
+    <p class="sub" data-s="onb.sub"></p>
+    <div id="rows" class="rows"></div>
+    <div class="foot"><button id="open-office" class="cs-btn outline" type="button" data-s="onb.open_office"></button></div>
+  </main>
+  <div id="demo" class="demo" hidden>
+    <div class="demo-bar"><span data-s="onb.demo_bar.line"></span>
+      <button id="demo-back" class="cs-btn outline sm" type="button" data-s="onb.demo_bar.back"></button></div>
+    <iframe id="demo-frame" title="Ymir demo office"></iframe>
+  </div>
+  <script src="static/welcome.js"></script>
+</body>
+</html>

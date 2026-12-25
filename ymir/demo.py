@@ -391,6 +391,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception as e:  # the server keeps running; say what broke
             print(f"demo player stopped: {e!r}", file=sys.stderr, flush=True)
 
+    parent = os.environ.get("YMIR_PARENT_PID")
+    if parent:   # the demo of the desktop app: it must not outlive the app, also when the app is killed
+        from . import osdep
+
+        def leave_with_parent() -> None:
+            while osdep.pid_alive(int(parent)):
+                time.sleep(2)
+            os._exit(0)
+        threading.Thread(target=leave_with_parent, name="parent-watch", daemon=True).start()
     print(f"Demo office in {home} (mock driver, nothing leaves this machine)", flush=True)
     threading.Thread(target=run, name="demo-player", daemon=True).start()
     from . import server

@@ -2761,6 +2761,31 @@
     S.booted = true;
     renderAll();
     poll();
+    setup();
+    window.addEventListener("focus", setup);
+  }
+
+  // The desktop app's first run (ymir/onboarding.py, static/welcome.js): a bar while rows of the first-run screen
+  // are open, a line above the message box while no model is connected (messages wait), and the suggested first
+  // message that the first-run screen handed over. Outside the desktop app the server says show: false.
+  async function setup() {
+    let o, T = {};
+    try { o = await kapi("onboarding"); } catch (e) { return; }
+    let pre = null;
+    try { pre = sessionStorage.getItem("ymir-prefill"); sessionStorage.removeItem("ymir-prefill"); } catch (e) { /* no storage */ }
+    if (pre) MAIN.prefillText(pre);
+    if (o.show || o.model_waits) { try { T = await (await fetch("static/strings.json")).json(); } catch (e) { /* ids show */ } }
+    const t = (id) => T[id] || `[${id}]`;
+    const put = (id, on, make) => {
+      const old = document.getElementById(id);
+      if (old) old.remove();
+      if (on) make();
+    };
+    put("setup-bar", o.show, () => $("#main").prepend(h("a", { id: "setup-bar", class: "setup-bar", href: "welcome",
+      text: `${t("onb.bar.finish")} (${4 - o.todo} / 4)` })));
+    put("no-model", o.model_waits, () => $("#main-compose").before(h("div", { id: "no-model", class: "no-model" },
+      h("span", { text: t("office.no_model") }),
+      h("a", { class: "cs-btn outline sm", href: "welcome", text: t("office.no_model.button") }))));
   }
 
   boot();
