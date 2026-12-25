@@ -1,396 +1,766 @@
 {
-  "title": "Steve builds the phone",
-  "user": "Steve",
-  "about": "Steve, 2005: a small team is told to build a phone. The history beats and their sources are in docs/demo-story.md.",
-  "focus_names": {
-    "hate about their phones": "Phone complaints",
-    "every morning": "Nightly build",
-    "on-screen keyboard": "Keyboard",
-    "keynote script": "Keynote",
-    "music app": "Music-app crashes",
-    "carrier": "Carrier deal",
-    "scratch": "Glass screen",
-    "unlocks": "Unlock",
-    "scrolling": "Scrolling",
-    "looks and feels": "Design"
+ "title": "Mara runs Fernlow Plants",
+ "user": "Mara",
+ "about": "A made-up company.",
+ "focus_names": {
+  "What do customers ask before they buy": "Customer questions",
+  "Every morning, check the overnight order": "Morning orders",
+  "Anyone want to take on testing the shop": "Phone tests",
+  "Draft the plant tip email at the end of": "Tip email",
+  "Can you also check last night's paid ord": "Orders paid",
+  "We need a courier for plants. Work it ou": "Couriers",
+  "The customer care mails are piling up. W": "Plant care",
+  "Who can own the low-stock alerts and mak": "Plant stock",
+  "Receipts are piling up. Can someone own": "Receipts",
+  "I haven't been reading the customer revi": "Reviews"
+ },
+ "scenes": [
+  {
+   "n": 1,
+   "steps": [
+    {
+     "id": "ask",
+     "post": "What do customers ask before they buy?",
+     "open": true
+    },
+    {
+     "pause": 3
+    }
+   ],
+   "title": "One question, one answer",
+   "caption": "",
+   "clip": "01-ask"
   },
-  "scenes": [
+  {
+   "n": 2,
+   "steps": [
     {
-      "n": 1,
-      "clip": "01-ask",
-      "title": "One question",
-      "caption": "An empty office. Steve asks one question. Odin, the CEO agent, answers in a thread.",
-      "steps": [
-        {"id": "ask", "post": "What do people hate about their phones?", "open": true,
-         "caption": "Odin answers in a thread, with a live trace"},
-        {"pause": 2.5}
-      ]
+     "post": "Every morning, check the overnight orders and tell me if anything looks odd.",
+     "in": {
+      "thread": "ask"
+     }
     },
     {
-      "n": 2,
-      "clip": "02-new-agent",
-      "title": "The first agent",
-      "caption": "A job that repeats becomes an agent and a channel.",
-      "steps": [
-        {"post": "Check the prototype build every morning and tell me if anything looks odd.", "in": {"thread": "ask"},
-         "caption": "Odin creates Scott: a charter, a schedule, read-only access"},
-        {"pause": 2},
-        {"run": "scott", "caption": "Scott's first morning run, in the new #purple channel"},
-        {"pause": 2.5}
-      ]
+     "pause": 2
     },
     {
-      "n": 3,
-      "clip": "03-one-owner",
-      "title": "One owner per kind of work",
-      "caption": "New kinds of work get new agents. More of the same goes to the agent that owns it.",
-      "steps": [
-        {"id": "keys", "post": "Typing on a touch screen is hard. Can someone own the on-screen keyboard?",
-         "caption": "A new kind of work: Odin creates Ken"},
-        {"pause": 1.5},
-        {"id": "keynote", "post": "I also want a keynote script for January, a new draft every week.",
-         "caption": "Another one: Odin creates Phil"},
-        {"pause": 1.5},
-        {"id": "music", "post": "Can someone also track crashes in the music app? Same build, same morning.",
-         "caption": "More of the same: Odin hands it to Scott, who already owns the build"},
-        {"pause": 2.5}
-      ]
+     "run": "pia"
     },
     {
-      "n": 4,
-      "clip": "04-members",
-      "title": "A channel that spans roles",
-      "caption": "A carrier deal needs several agents. They join as members and drop in when they know something.",
-      "steps": [
-        {"id": "carrier", "post": "We need a carrier that lets us build the phone our way. Work it out with whoever knows the software and the keynote.",
-         "open": true, "caption": "Odin creates Tim and invites Scott and Phil as members"},
-        {"pause": 1.5},
-        {"post": "Tim, what do we need from a carrier?", "in": {"channel": "carrier"}, "id": "plan",
-         "caption": "Tim answers. Scott was not asked, but drops in with a correction"},
-        {"pause": 3}
-      ]
-    },
-    {
-      "n": 5,
-      "clip": "05-decision",
-      "title": "Agents talk, Steve decides",
-      "caption": "Agents tag each other and the CEO. A decision comes back to Steve as buttons.",
-      "steps": [
-        {"run": "tim", "caption": "Tim's morning run tags Odin about the carrier"},
-        {"pause": 1.5},
-        {"click": "Sign with Cingular", "from": "odin", "caption": "One tap. Odin carries the decision back to Tim"},
-        {"pause": 3}
-      ]
-    },
-    {
-      "n": 6,
-      "clip": "06-chart",
-      "title": "Rich replies",
-      "caption": "Charts, small tools, a safe place for keys, and feedback that changes the next answer.",
-      "steps": [
-        {"post": "Show me crashes per day this month.", "in": {"channel": "purple"}, "caption": "An inline chart"},
-        {"pause": 2},
-        {"run": "ken", "clip": "07-widget", "caption": "A widget: Ken's keyboard derby sends Steve's pick with one tap"},
-        {"pause": 1.5},
-        {"widget_send": "Test big keys and one key per letter.", "from": "ken"},
-        {"pause": 2},
-        {"post": "Scott, can you add carrier test calls to the morning post?", "in": {"channel": "purple"}, "clip": "08-keybox",
-         "caption": "A key box: the key goes to a file, never into the chat"},
-        {"pause": 1.5},
-        {"secret": "sk_test_demo_not_a_real_key_000", "from": "scott"},
-        {"pause": 2},
-        {"run": "phil", "clip": "09-feedback", "caption": "Phil's first keynote draft is too long"},
-        {"pause": 1.5},
-        {"react": "\ud83d\udc4e", "note": "Too long. Three things, max.", "from": "phil",
-         "caption": "A thumbs down with a note goes into Phil's next prompt"},
-        {"post": "Phil, try again please.", "in": {"channel": "keynote"}, "caption": "The next draft follows the note"},
-        {"pause": 3}
-      ]
-    },
-    {
-      "n": 7,
-      "clip": "10-weeks",
-      "title": "Weeks later",
-      "caption": "Weeks pass. The office keeps growing out of use.",
-      "steps": [
-        {"post": "Keys scratch the plastic screen in my pocket. Someone should own the glass.", "caption": "Weeks later"},
-        {"post": "The phone calls people from my pocket. Can someone own how it unlocks?"},
-        {"post": "Lists stop dead at the end and feel broken. Who can make scrolling feel real?"},
-        {"post": "I want one person to own how the whole phone looks and feels in the hand."},
-        {"run": "tony"},
-        {"run": "greg"},
-        {"run": "bas"},
-        {"run": "jony"},
-        {"run": "scott"},
-        {"compact": true, "caption": "The shared context compacts: every agent starts from the same summary"},
-        {"pause": 3, "caption": "Nobody configured this. It grew."}
-      ]
+     "pause": 3
     }
-  ],
-  "turns": [
+   ],
+   "title": "Daily order check gets own agent",
+   "caption": "",
+   "clip": "02-new-agent"
+  },
+  {
+   "n": 3,
+   "steps": [
     {
-      "match": {"agent": "odin", "kind": "reply", "contains": "hate about their phones"},
-      "live": ["Reading notes/interviews.md", "Grouping 40 interviews by complaint", "Checking this year's best sellers"],
-      "reply": {
-        "reply": "**Three complaints** come up in almost every interview:\n\n- Tiny plastic keys, and menus five levels deep\n- The carrier decides what the phone can do\n- The web on a phone is a small, broken copy of the real web\n\nA top seller this year is a thin flip phone. People like how it looks, not how it works.\n\nSource: `notes/interviews.md`, 40 interviews.",
-        "useful": true
-      }
+     "id": "second",
+     "post": "Anyone want to take on testing the shop on a phone like a customer?"
     },
     {
-      "match": {"agent": "odin", "kind": "reply", "contains": "every morning"},
-      "live": ["Looking for an agent that already owns the build", "None found: writing a charter", "Setting schedule weekdays 07:00, read-only access"],
-      "reply": {
-        "reply": "Scott takes it. Every weekday at 07:00 Scott reads the overnight build, posts what broke, and flags anything odd here in **#purple**.",
-        "create_agent": {
-          "handle": "scott", "name": "Scott", "title": "software",
-          "charter": "## Goal\nSteve knows every morning whether the phone software still runs, and hears at once when it does not.\n\n## Recurring\n- Weekdays 07:00: read the overnight build log; list crashes, slow screens and new bugs.\n\n## Rules\n- Numbers with their source. Two lines when nothing is odd.",
-          "schedule": "weekdays:07:00", "model": "sonnet", "kind": "task",
-          "access": {"level": "read", "can": ["read builds/ and the bug list"], "ask_first": ["anything that writes or ships"]}
-        },
-        "promote": {"name": "purple"},
-        "useful": true
-      }
+     "pause": 2
     },
     {
-      "match": {"agent": "scott", "kind": "scheduled"},
-      "live": ["Reading builds/nightly.log", "Grouping crashes by screen"],
-      "reply": {
-        "reply": "Good morning. **Build 287** ran all night: 41 crashes, down from 63.\n\nOne odd thing: 9 of the 41 happen when a call comes in while music plays. I put that bug at the top of the list.",
-        "useful": true
-      }
+     "id": "third",
+     "post": "Draft the plant tip email at the end of every working day."
     },
     {
-      "match": {"agent": "odin", "kind": "reply", "contains": "on-screen keyboard"},
-      "live": ["Looking for an agent that owns the keyboard", "None found: writing a charter"],
-      "reply": {
-        "reply": "Ken takes the keyboard. Every morning at 09:00 he types the test sentences on the newest keyboard build and posts the error rate in **#keyboard**.",
-        "create_agent": {
-          "handle": "ken", "name": "Ken", "title": "keyboard",
-          "charter": "## Goal\nSteve can type on a screen with no keys, fast and with few errors.\n\n## Recurring\n- Daily 09:00: type the 50 test sentences on the newest keyboard build; post the error rate.\n\n## Rules\n- Real thumbs, real sentences. Show the misses.",
-          "schedule": "daily:09:00", "model": "sonnet", "kind": "task",
-          "access": {"level": "scoped", "can": ["read builds", "write test notes in its folder"], "ask_first": ["changing the build"]}
-        },
-        "promote": {"name": "keyboard"},
-        "useful": true
-      }
+     "pause": 2
     },
     {
-      "match": {"agent": "odin", "kind": "reply", "contains": "keynote script"},
-      "live": ["Looking for an agent that writes the keynote", "None found: writing a charter"],
-      "reply": {
-        "reply": "Phil writes the keynote. He collects news from the week's threads and puts a new draft in **#keynote** every Friday.",
-        "create_agent": {
-          "handle": "phil", "name": "Phil", "title": "keynote",
-          "charter": "## Goal\nOn stage in January, people understand the phone in one minute.\n\n## Recurring\n- Daily 16:00: collect news from the week's threads; on Thursday, draft the keynote.\n\n## Rules\n- Short. Plain words. Drafts only.",
-          "schedule": "daily:16:00", "model": "sonnet", "kind": "task",
-          "access": {"level": "read"}
-        },
-        "promote": {"name": "keynote"},
-        "useful": true
-      }
+     "id": "more",
+     "post": "Can you also check last night's paid orders?"
     },
     {
-      "match": {"agent": "odin", "kind": "reply", "contains": "music app"},
-      "live": ["Looking for an agent that already owns the build", "Found: Scott in #purple"],
-      "reply": {
-        "reply": "No new agent for this: Scott already owns the build, so it goes to Scott. One agent per kind of work.\n\n@Scott please split out music-app crashes in your morning post from tomorrow.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "scott", "kind": "reply", "contains": "music-app crashes"},
-      "live": ["Searching the crash log for the music app"],
-      "reply": {
-        "reply": "On it. Music-app crashes are now their own line in my morning post. So far: **17 crashes** this week, 9 of them when a call comes in.",
-        "remember": "Track music-app crashes as their own line in the morning post.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "odin", "kind": "reply", "contains": "carrier that lets us"},
-      "live": ["Checking who knows the software and the keynote", "Scott owns the build, Phil owns the keynote", "Writing a charter for a deal lead"],
-      "reply": {
-        "reply": "Tim leads the carrier deal in **#carrier** and posts where it stands every morning at 08:30. Scott and Phil are members: they follow the channel and drop in when they know something.",
-        "create_agent": {
-          "handle": "tim", "name": "Tim", "title": "carrier",
-          "charter": "## Goal\nA carrier that lets the phone work the way Steve wants, signed before the keynote.\n\n## Recurring\n- Daily 08:30: where each carrier stands, what changed, what is blocked.\n\n## Rules\n- Ask Scott what the software needs from the network. Deal terms go to Steve.",
-          "schedule": "daily:08:30", "model": "opus", "kind": "task",
-          "access": {"level": "read"}
-        },
-        "promote": {"name": "carrier", "members": ["scott", "phil"]},
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "tim", "kind": "reply", "contains": "what do we need"},
-      "live": ["Reading the carrier thread", "Checking the software list", "Checking what each carrier said"],
-      "reply": {
-        "reply": "What we need from a carrier, v1:\n\n1. **No carrier menus** on the phone\n2. **Visual voicemail**: messages in a list, play any one first\n3. Visual voicemail on their network as it is today\n\nOne carrier has said no so far.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "scott", "kind": "watch"},
-      "prompt": "network as it is today",
-      "live": ["Checking Tim's point 3 against the voicemail design"],
-      "reply": {
-        "reply": "Small correction to point 3: visual voicemail needs a change on the carrier's side. Their voicemail system must send the messages to the phone, so we need a carrier that agrees to change it.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "tim", "kind": "scheduled"},
-      "live": ["Reading the carrier channel", "Reading Scott's note on voicemail"],
-      "reply": {
-        "reply": "Morning update: Verizon said no. Cingular says yes to visual voicemail and to changing their voicemail system (Scott's point).\n\n@Odin Cingular wants a long exclusive deal. That one needs Steve.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "odin", "kind": "reply", "contains": "long exclusive deal"},
-      "live": ["Reading the carrier channel", "Comparing the two options"],
-      "reply": {
-        "reply": "@Steve decide the carrier.\n\n- **Cingular**: yes to visual voicemail, but the only carrier for years\n- **Verizon**: said no once; asking again costs weeks before the keynote",
-        "actions": [
-          {"label": "Sign with Cingular", "payload": {"carrier": "cingular"}},
-          {"label": "Ask Verizon again", "payload": {"carrier": "verizon"}},
-          {"label": "Wait a month", "payload": {"carrier": "none"}}
-        ],
-        "tag_user": true,
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "odin", "kind": "action"},
-      "prompt": "cingular",
-      "reply": {
-        "reply": "Done: Cingular.\n\n@Tim please put it in the plan. It goes into the keynote in January.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "tim", "kind": "reply", "contains": "put it in the plan"},
-      "reply": {
-        "reply": "Updated: Cingular signed as the only US carrier. It goes into the keynote at Macworld on January 9.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "scott", "kind": "reply", "contains": "per day this month"},
-      "live": ["Reading builds/nightly.log", "Counting crashes per day"],
-      "reply": {
-        "reply": "Crashes per day this month. The drop on the 12th is the memory fix. The demo is safe only in one order of steps: the golden path.\n\n```chart\n{\"type\": \"line\", \"title\": \"Crashes per day\", \"x\": [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\", \"11\", \"12\", \"13\", \"14\", \"15\", \"16\", \"17\", \"18\"], \"series\": [{\"name\": \"crashes\", \"values\": [63, 60, 58, 61, 55, 52, 57, 50, 48, 46, 47, 31, 29, 34, 30, 27, 25, 22]}]}\n```",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "ken", "kind": "scheduled"},
-      "live": ["Reading 3 keyboard designs", "Typing the 50 test sentences on each"],
-      "reply": {
-        "reply": "Keyboard derby, round 3. Tick the designs to test on people this week:\n\n```widget\n<style>label{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}small{margin-left:auto}</style>\n<label><input type=\"checkbox\" value=\"big keys\" checked> Big keys <small class=\"muted\">two or three letters per key, word suggestions</small></label>\n<label><input type=\"checkbox\" value=\"one key per letter\" checked> One key per letter <small class=\"muted\">plain keys, the phone fixes misses</small></label>\n<label><input type=\"checkbox\" value=\"phone keypad\"> Phone keypad <small class=\"muted\">nine keys, tap to cycle</small></label>\n<p><button class=\"primary\" id=\"go\">Test selected</button></p>\n<script>document.getElementById('go').onclick=function(){var n=[].slice.call(document.querySelectorAll('input:checked')).map(function(x){return x.value});ymir.send('Test '+n.join(' and ')+'.');};</script>\n```",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "ken", "kind": "reply", "contains": "test big keys"},
-      "live": ["Booking 20 testers"],
-      "reply": {
-        "reply": "Testing both with 20 people this week. My bet: big keys with word suggestions. If people miss too often, the plain keyboard with autocorrect is next. Results on Friday.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "scott", "kind": "reply", "contains": "carrier test calls"},
-      "reply": {
-        "reply": "Yes. For test calls I need the key to Cingular's test network. Paste it here; it goes straight to a file and never into the chat.\n\n```secret\n{\"name\": \"carrier\", \"label\": \"Carrier test-network key\", \"file\": \"~/.config/purple/carrier.env\", \"env\": \"CARRIER_KEY\"}\n```",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "scott", "kind": "action"},
-      "live": ["Testing the key with one test call"],
-      "reply": {
-        "reply": "The key works. **212 test calls** last night, 3 dropped. Carrier test calls are a line in the morning post from tomorrow.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "phil", "kind": "scheduled"},
-      "live": ["Collecting news from this week's threads", "Drafting the keynote"],
-      "reply": {
-        "reply": "Draft for the keynote:\n\n**Today we show you a phone.** It has a big screen and almost no buttons, and you use it with your finger, which is the best pointer there is, because everyone is born with ten of them. It plays your music and your videos, and it makes calls, and it has visual voicemail so you can play the message you want first, and it has the real web, not a small copy of it, and email, and maps, and a keyboard that fixes your typos, and it works with Cingular, and it syncs with your computer, and we think it is years ahead of every other phone on the market today.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "phil", "kind": "reply", "contains": "try again"},
-      "prompt": "Three things, max",
-      "live": ["Reading your note on the last draft", "Cutting to three things"],
-      "reply": {
-        "reply": "Shorter, as you asked:\n\n- **A widescreen iPod** with touch controls\n- **A revolutionary mobile phone**\n- **A breakthrough Internet communications device**\n\nThen say it again, short: an iPod, a phone, and an Internet communicator.",
-        "remember": "Steve wants keynote drafts in three things, max.",
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "odin", "kind": "reply", "contains": "scratch"},
-      "reply": {
-        "reply": "Tony owns the glass in **#glass**: one screen that keys cannot scratch, in time for the launch.",
-        "create_agent": {"handle": "tony", "name": "Tony", "title": "glass", "charter": "## Goal\nA screen that keys in a pocket cannot scratch, made in volume before the launch.\n\n## Recurring\n- Weekdays 08:00: samples tested, supplier status.",
-          "schedule": "weekdays:08:00", "model": "sonnet", "kind": "task", "access": {"level": "read"}},
-        "promote": {"name": "glass"},
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "odin", "kind": "reply", "contains": "unlocks"},
-      "reply": {
-        "reply": "Greg owns how the phone wakes and unlocks, in **#unlock**: one gesture a pocket cannot make by accident.",
-        "create_agent": {"handle": "greg", "name": "Greg", "title": "unlock", "charter": "## Goal\nThe phone never calls anyone from a pocket.\n\n## Recurring\n- Daily 10:00: test unlock ideas; one change at a time.",
-          "schedule": "daily:10:00", "model": "sonnet", "kind": "task", "access": {"level": "read"}},
-        "promote": {"name": "unlock"},
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "odin", "kind": "reply", "contains": "scrolling"},
-      "reply": {
-        "reply": "Bas owns scrolling in **#scrolling**: lists that move like real things.",
-        "create_agent": {"handle": "bas", "name": "Bas", "title": "scrolling", "charter": "## Goal\nEvery list feels physical under a finger.\n\n## Recurring\n- Daily 11:00: try one motion change on the newest build.",
-          "schedule": "daily:11:00", "model": "sonnet", "kind": "task", "access": {"level": "read"}},
-        "promote": {"name": "scrolling"},
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "odin", "kind": "reply", "contains": "looks and feels"},
-      "reply": {
-        "reply": "Jony owns the design in **#design**: how the phone looks and feels in the hand.",
-        "create_agent": {"handle": "jony", "name": "Jony", "title": "design", "charter": "## Goal\nThe phone feels like one simple object.\n\n## Recurring\n- Daily 15:00: one design question, with models to hold.",
-          "schedule": "daily:15:00", "model": "opus", "kind": "task", "access": {"level": "read"}},
-        "promote": {"name": "design"},
-        "useful": true
-      }
-    },
-    {
-      "match": {"agent": "tony", "kind": "scheduled"},
-      "reply": {"reply": "Corning made a very strong glass in the 1960s and never sold much of it. They think they can make it thin enough for us. First sheets for testing next month.", "useful": true}
-    },
-    {
-      "match": {"agent": "greg", "kind": "scheduled"},
-      "reply": {"reply": "Tested three ways to wake the phone. The winner: slide a bar across the screen to unlock. A pocket cannot do that by accident.", "useful": true}
-    },
-    {
-      "match": {"agent": "bas", "kind": "scheduled"},
-      "reply": {"reply": "Lists now bounce a little when you reach the end, so you know it is the end and not a freeze. Try it on build 351.", "useful": true}
-    },
-    {
-      "match": {"agent": "jony", "kind": "scheduled"},
-      "reply": {"reply": "Today's model: one sheet of glass and one button on the front. Nothing else. Three foam models to hold are on your desk.", "useful": true}
-    },
-    {
-      "match": {"agent": "scott", "kind": "scheduled"},
-      "reply": {"reply": "Good morning. **Build 351**: 6 crashes, down from 41. Music-app crashes: 1. Carrier test calls: 230, none dropped. Nothing odd.", "useful": true}
+     "pause": 3
     }
-  ]
+   ],
+   "title": "New kinds of work",
+   "caption": "",
+   "clip": "03-one-owner"
+  },
+  {
+   "n": 4,
+   "steps": [
+    {
+     "id": "matter",
+     "post": "We need a courier for plants. Work it out with whoever knows the orders and whoever writes the tip email.",
+     "open": true
+    },
+    {
+     "pause": 2
+    },
+    {
+     "post": "Ines, what do we need from a courier?",
+     "in": {
+      "channel": "courier"
+     },
+     "id": "plan"
+    },
+    {
+     "pause": 4
+    }
+   ],
+   "title": "Choosing a courier",
+   "caption": "",
+   "clip": "04-members"
+  },
+  {
+   "n": 5,
+   "steps": [
+    {
+     "run": "ines"
+    },
+    {
+     "pause": 1.5
+    },
+    {
+     "click": "Pick Brindle Post",
+     "from": "odin"
+    },
+    {
+     "pause": 3
+    }
+   ],
+   "title": "A decision arrives as buttons",
+   "caption": "",
+   "clip": "05-decision"
+  },
+  {
+   "n": 6,
+   "steps": [
+    {
+     "post": "Pia, how many carts were left each day this month?",
+     "in": {
+      "channel": "orders"
+     }
+    },
+    {
+     "pause": 2
+    },
+    {
+     "run": "theo",
+     "clip": "07-widget"
+    },
+    {
+     "pause": 1.5
+    },
+    {
+     "widget_send": "Free delivery line and care card photo please.",
+     "from": "theo"
+    },
+    {
+     "pause": 2
+    },
+    {
+     "post": "Pia, add the failed test payments to the morning post.",
+     "in": {
+      "channel": "orders"
+     },
+     "clip": "08-keybox"
+    },
+    {
+     "pause": 1.5
+    },
+    {
+     "secret": "sk_test_demo_not_a_real_key_000",
+     "from": "pia"
+    },
+    {
+     "pause": 2
+    },
+    {
+     "run": "lu",
+     "clip": "09-feedback"
+    },
+    {
+     "pause": 1.5
+    },
+    {
+     "react": "👎",
+     "note": "Too long. Three things at most.",
+     "from": "lu"
+    },
+    {
+     "post": "try again please",
+     "in": {
+      "channel": "tips"
+     }
+    },
+    {
+     "pause": 3
+    }
+   ],
+   "title": "More than words",
+   "caption": "",
+   "clip": "06-chart"
+  },
+  {
+   "n": 7,
+   "steps": [
+    {
+     "post": "The customer care mails are piling up. Who can own this?"
+    },
+    {
+     "post": "Who can own the low-stock alerts and make sure we never sell out again?"
+    },
+    {
+     "post": "Receipts are piling up. Can someone own matching them to the bank?"
+    },
+    {
+     "post": "I haven't been reading the customer reviews lately, who can own this?"
+    },
+    {
+     "run": "bea"
+    },
+    {
+     "run": "sam"
+    },
+    {
+     "run": "kit"
+    },
+    {
+     "run": "ravi"
+    },
+    {
+     "run": "pia"
+    },
+    {
+     "compact": true
+    },
+    {
+     "pause": 5
+    }
+   ],
+   "title": "Four more agents",
+   "caption": "",
+   "clip": "10-weeks"
+  }
+ ],
+ "turns": [
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "What do customers ask before they buy"
+   },
+   "reply": {
+    "reply": "**What customers ask before they buy**\n\nFrom the 140 emails in customer-emails.csv:\n\n- 52 emails about watering\n- 38 emails about delivery cost\n- 27 emails about pot size\n\nMost questions are about watering.",
+    "useful": true
+   },
+   "live": [
+    "Read customer-emails.csv",
+    "Grouped 140 emails by topic",
+    "Checked last month's orders too"
+   ]
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "Every morning, check the overnight order"
+   },
+   "reply": {
+    "reply": "Pia takes this. Every weekday at 07:00 she reads last night's orders and carts, posts what went wrong, and flags anything odd in #orders.",
+    "create_agent": {
+     "handle": "pia",
+     "name": "Pia",
+     "title": "order check",
+     "charter": "**Goal:** Mara knows each morning what went wrong with last night's orders.\n\n**Recurring:** Weekdays 07:00, Pia reads overnight orders and carts left without paying, and lists problems.\n\n**Rules:** Every number with its source. Two lines when nothing is odd.",
+     "schedule": "weekdays:07:00",
+     "model": "sonnet",
+     "kind": "task",
+     "access": {
+      "level": "read"
+     }
+    },
+    "promote": {
+     "name": "orders"
+    },
+    "useful": true
+   },
+   "live": [
+    "Looked for an order agent",
+    "None found, wrote a job description",
+    "Set weekdays 07:00, read-only"
+   ]
+  },
+  {
+   "match": {
+    "agent": "pia",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "Good morning, Mara. 60 carts were left without paying last night. The night before it was 63. One thing I noticed: 22 of the 60 stopped at the delivery cost step. I put that first on the list.",
+    "useful": true
+   },
+   "live": [
+    "Read last night's orders",
+    "Counted carts left without paying"
+   ]
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "Anyone want to take on testing the shop"
+   },
+   "reply": {
+    "reply": "Theo takes it. Daily at 09:00, Theo opens the shop on a phone like a customer and posts one number in #tests: phone visitors who added a plant to the cart yesterday.",
+    "create_agent": {
+     "handle": "theo",
+     "name": "Theo",
+     "title": "shop tests",
+     "charter": "Goal: the shop works well on a phone.\n\nRecurring: daily 09:00, opens the shop on a phone like a customer, posts yesterday's phone add-to-cart count.\n\nRules: one number a day with its source. Suggest one small test at a time.",
+     "schedule": "daily:09:00",
+     "model": "sonnet",
+     "kind": "task",
+     "access": {
+      "level": "read"
+     }
+    },
+    "promote": {
+     "name": "tests"
+    },
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "Draft the plant tip email at the end of"
+   },
+   "reply": {
+    "reply": "Lu writes it. Lu collects news from the day's threads: new stock, care questions. A fresh draft in #tips every weekday at 16:00.",
+    "create_agent": {
+     "handle": "lu",
+     "name": "Lu",
+     "title": "tip email",
+     "charter": "Goal: a plant tip email customers like to read.\n\nRecurring: weekdays 16:00, a fresh draft from the day's threads.\n\nRules: Mara sends it herself. Short. One tip, one piece of shop news.",
+     "schedule": "weekdays:16:00",
+     "model": "sonnet",
+     "kind": "task",
+     "access": {
+      "level": "read"
+     }
+    },
+    "promote": {
+     "name": "tips"
+    },
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "Can you also check last night's paid ord"
+   },
+   "reply": {
+    "reply": "@Pia, the overnight orders are yours, so this goes to you. The change is small: paid orders get their own line in the morning post. One agent for each kind of work.",
+    "useful": true
+   },
+   "live": [
+    "Looked for owner of overnight orders",
+    "Found Pia in #orders"
+   ]
+  },
+  {
+   "match": {
+    "agent": "pia",
+    "kind": "reply",
+    "contains": "Pia, the overnight orders are yours, so"
+   },
+   "reply": {
+    "reply": "On it. Paid orders are now their own line in the morning post. So far this week: 41 paid orders.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "We need a courier for plants. Work it ou"
+   },
+   "reply": {
+    "reply": "Ines leads the courier choice in #courier. Every morning at 08:30 she posts where it stands. Pia and Lu are members: they follow #courier and speak up when they know something.",
+    "create_agent": {
+     "handle": "ines",
+     "name": "Ines",
+     "title": "courier lead",
+     "charter": "Goal: a courier for Fernlow's plants on the shop's terms.\n\nRecurring: daily 08:30, posts where the choice stands in #courier.\n\nRules: no promise to a courier without Mara's yes. List what each courier said.",
+     "schedule": "daily:08:30",
+     "model": "opus",
+     "kind": "task",
+     "access": {
+      "level": "read"
+     }
+    },
+    "promote": {
+     "name": "courier",
+     "members": [
+      "pia",
+      "lu"
+     ]
+    },
+    "useful": true
+   },
+   "live": [
+    "Read Mara's request",
+    "Made Ines the lead",
+    "Added Pia and Lu to #courier"
+   ]
+  },
+  {
+   "match": {
+    "agent": "ines",
+    "kind": "reply",
+    "contains": "Ines, what do we need from a courier"
+   },
+   "reply": {
+    "reply": "Three needs, version 1:\n\n1. Pickup at the shop every weekday.\n2. Plants arrive within two days.\n3. Tracking link in the customer's email.\n\nSo far one courier, Ostrow Freight, has said no.",
+    "useful": true
+   },
+   "live": [
+    "Read Mara's request",
+    "Checked delivery times in orders",
+    "Asked two couriers for terms"
+   ]
+  },
+  {
+   "match": {
+    "agent": "pia",
+    "kind": "watch"
+   },
+   "reply": {
+    "reply": "About point 3: the tracking number needs to reach our order system by 06:00. If the courier can send it there, great. An email alone won’t work.",
+    "useful": true
+   },
+   "prompt": "Three needs, version 1",
+   "live": [
+    "Checked how tracking numbers arrive"
+   ]
+  },
+  {
+   "match": {
+    "agent": "ines",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "@Odin Morning update. Ostrow Freight said no. Brindle Post says yes to two-day delivery and to sending tracking numbers by 06:00. They want a 12-month contract. Only Mara can agree to that.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "Odin Morning update. Ostrow Freight said"
+   },
+   "reply": {
+    "reply": "@Mara, I need your call on the courier.\n\n• Brindle Post: Yes, but only with a 12-month contract.\n• Ostrow Freight: Said no once. Asking again costs weeks before the spring rush.",
+    "actions": [
+     {
+      "label": "Pick Brindle Post",
+      "payload": {
+       "choice": "s5-b1"
+      }
+     },
+     {
+      "label": "Ask Ostrow again",
+      "payload": {
+       "choice": "s5-b2"
+      }
+     },
+     {
+      "label": "Wait a month",
+      "payload": {
+       "choice": "s5-b3"
+      }
+     }
+    ],
+    "tag_user": true,
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "action"
+   },
+   "reply": {
+    "reply": "Brindle Post it is. @Ines, add it to the plan and Lu's tip email.",
+    "useful": true
+   },
+   "prompt": "s5-b1"
+  },
+  {
+   "match": {
+    "agent": "ines",
+    "kind": "reply",
+    "contains": "Brindle Post it is. @Ines, add it to the"
+   },
+   "reply": {
+    "reply": "Brindle Post chosen. It goes into Lu's tip email on Monday.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "pia",
+    "kind": "reply",
+    "contains": "Pia, how many carts were left each day t"
+   },
+   "reply": {
+    "reply": "The delivery cost now shows on every plant page, and carts left without paying dropped from day 12.\n\n```chart\n{\"type\": \"line\", \"title\": \"Carts left without paying\", \"x\": [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\", \"11\", \"12\", \"13\", \"14\", \"15\", \"16\", \"17\", \"18\"], \"series\": [{\"name\": \"carts\", \"values\": [63, 60, 58, 61, 55, 52, 57, 50, 48, 46, 47, 31, 29, 34, 30, 27, 25, 22]}]}\n```",
+    "useful": true
+   },
+   "live": [
+    "Read this month's overnight counts",
+    "Drew one line per day"
+   ]
+  },
+  {
+   "match": {
+    "agent": "theo",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "Round 3 of the phone test. Which options should I test with people this week? Tick below.\n\n```widget\n<style>label{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}small{margin-left:auto}</style>\n<label><input type=\"checkbox\" value=\"Free delivery\" checked> Free delivery <small class=\"muted\">Add a little more for free delivery</small></label>\n<label><input type=\"checkbox\" value=\"Care card photo\" checked> Care card photo <small class=\"muted\">Photo of the care card</small></label>\n<label><input type=\"checkbox\" value=\"Smaller pot sizes\"> Smaller pot sizes <small class=\"muted\">Adds a 9 cm pot to each plant</small></label>\n<p><button class=\"primary\" id=\"go\">Send choices</button></p>\n<script>document.getElementById('go').onclick=function(){ymir.send(\"Free delivery line and care card photo please.\");};</script>\n```",
+    "useful": true
+   },
+   "live": [
+    "Read rounds 1 and 2",
+    "Picked three options to test"
+   ]
+  },
+  {
+   "match": {
+    "agent": "theo",
+    "kind": "reply",
+    "contains": "Free delivery line and care card photo p"
+   },
+   "reply": {
+    "reply": "Testing both with 20 people this week. My bet: the free delivery line wins. If it doesn't, the care card photo is the fallback. Results on Friday.",
+    "useful": true
+   },
+   "live": [
+    "Booked 20 people for tests"
+   ]
+  },
+  {
+   "match": {
+    "agent": "pia",
+    "kind": "reply",
+    "contains": "Pia, add the failed test payments to the"
+   },
+   "reply": {
+    "reply": "I need the key to the payment provider's test account. Paste it in the box below. It goes straight to a file and never into the chat.\n\n```secret\n{\"name\": \"payments\", \"label\": \"Payment test key\", \"file\": \"~/.config/orders/payments.env\", \"env\": \"PAYMENTS_KEY\"}\n```",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "pia",
+    "kind": "action"
+   },
+   "reply": {
+    "reply": "The key works. Two test payments failed last night. The new line is in the morning post from tomorrow.",
+    "useful": true
+   },
+   "live": [
+    "Tried the key on the test account"
+   ]
+  },
+  {
+   "match": {
+    "agent": "lu",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "**Here is the first draft of today's email.**\n\nHi there,\n\nFerns need less water in winter. Once a week is enough.\n\nWe have new 9 cm pots in stock. The delivery cost is now visible on every plant page.\n\nSnake plants are back in stock.\n\nSee you soon,\nFernlow Plants",
+    "useful": true
+   },
+   "live": [
+    "Read today's threads",
+    "Picked one tip and three news items"
+   ]
+  },
+  {
+   "match": {
+    "agent": "lu",
+    "kind": "reply",
+    "contains": "try again please"
+   },
+   "reply": {
+    "reply": "Here's the shorter version:\n\n- Water your ferns less often in winter\n- New 9 cm pots have arrived\n- Snake plants are back in stock\n\nThat's everything. Thanks for being part of Fernlow Plants.",
+    "remember": "Mara wants the tip email in three things at most.",
+    "useful": true
+   },
+   "prompt": "Too long. Three things at most.",
+   "live": [
+    "Read Mara's note",
+    "Cut the draft to three things"
+   ]
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "The customer care mails are piling up. W"
+   },
+   "reply": {
+    "reply": "Bea owns this in #care. Goal: customers get a care answer the same morning.",
+    "create_agent": {
+     "handle": "bea",
+     "name": "Bea",
+     "title": "plant care",
+     "charter": "Goal: Customers get a care answer the same morning.\n\nRecurring: Weekdays 08:00\n\nRules: One short post. Flag what needs Mara.",
+     "schedule": "weekdays:08:00",
+     "model": "sonnet",
+     "kind": "task",
+     "access": {
+      "level": "read"
+     }
+    },
+    "promote": {
+     "name": "care"
+    },
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "Who can own the low-stock alerts and mak"
+   },
+   "reply": {
+    "reply": "Sam owns this in #stock. Goal: no plant sells out before a reorder goes to the grower.",
+    "create_agent": {
+     "handle": "sam",
+     "name": "Sam",
+     "title": "stock",
+     "charter": "Goal: no plant sells out before a reorder goes to the grower.\nRecurring: weekdays 08:15\nRules: one short post; flag what needs Mara",
+     "schedule": "weekdays:08:15",
+     "model": "sonnet",
+     "kind": "task",
+     "access": {
+      "level": "read"
+     }
+    },
+    "promote": {
+     "name": "stock"
+    },
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "Receipts are piling up. Can someone own"
+   },
+   "reply": {
+    "reply": "Kit owns this in #books. Goal: every receipt matched to the bank.",
+    "create_agent": {
+     "handle": "kit",
+     "name": "Kit",
+     "title": "bookkeeping",
+     "charter": "Goal: Every receipt matched to the bank.\nRecurring: Weekdays 08:30\nRules: One short post. Flag what needs Mara.",
+     "schedule": "weekdays:08:30",
+     "model": "sonnet",
+     "kind": "task",
+     "access": {
+      "level": "read"
+     }
+    },
+    "promote": {
+     "name": "books"
+    },
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "I haven't been reading the customer revi"
+   },
+   "reply": {
+    "reply": "Ravi owns this in #reviews. Every new review gets read, and the ones that need you get flagged.",
+    "create_agent": {
+     "handle": "ravi",
+     "name": "Ravi",
+     "title": "reviews",
+     "charter": "Goal: Every new review is read, and the ones that need Mara are flagged.\n\nRecurring: Weekdays 08:45\n\nRules: One short post. Flag what needs Mara.",
+     "schedule": "weekdays:08:45",
+     "model": "sonnet",
+     "kind": "task",
+     "access": {
+      "level": "read"
+     }
+    },
+    "promote": {
+     "name": "reviews"
+    },
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "bea",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "I answered 9 care questions overnight. 2 need you: both photos of yellow leaves.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "sam",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "Snake plants sell out in 4 days at this pace. I drafted a reorder of 30 from the grower for you to approve.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "kit",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "46 of 48 receipts matched the bank. Two courier charges have no receipt yet.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "ravi",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "3 new reviews, all 5 stars. One asks about pot sizes, so it needs an answer.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "pia",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "Good morning, Mara.\n\n22 carts left without paying last night.\n60 when the check started.\n38 paid orders last night.\n0 failed test payments.\nNothing odd.",
+    "useful": true
+   }
+  }
+ ]
 }

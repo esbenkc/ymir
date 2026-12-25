@@ -1527,8 +1527,8 @@
   // CEO agent is ready, and every other agent and channel grows out of what you ask.
   const FIRST_TRIES = [
     "What can you do for me?",
-    "Check the new signups every morning and tell me if anything looks odd.",
-    "Draft a short weekly update for my customers from this week's threads.",
+    "Check my inbox every morning and tell me what needs a reply.",
+    "Draft a summary of today's threads at the end of each day.",
   ];
   function emptyEl() {
     if (S.view.kind === "channel") return h("div", { class: "empty" }, h("h2", { text: "Nothing here yet" }), h("p", { text: "The agent posts here when it has something useful. You can write here too." }));

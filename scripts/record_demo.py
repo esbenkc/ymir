@@ -47,7 +47,7 @@ from typing import Any, Dict, List, Optional, Tuple
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 FONTS = Path(__file__).resolve().parent / "fonts"
-SCREENS = {"light": "carrier", "dark": "purple", "phone": "keynote"}   # the channel each screenshot shows
+SCREENS = {"light": "courier", "dark": "orders", "phone": "tips"}   # the channel each screenshot shows
 
 # The page the camera films, and the frame it writes.
 V_W, V_H, DPR = 920, 450, 3        # CSS px; above the 760 px phone layout, so the desktop layout with all three columns
