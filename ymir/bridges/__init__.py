@@ -53,7 +53,7 @@ def _state_file():
 
 def _last_id() -> int:
     try:
-        return int(json.loads(_state_file().read_text()).get("last_id", 0))
+        return int(json.loads(_state_file().read_text(encoding="utf-8")).get("last_id", 0))
     except (OSError, ValueError, AttributeError):
         return -1
 

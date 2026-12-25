@@ -854,7 +854,7 @@ def create_agent(c: sqlite3.Connection, *, handle: str, name: str, title: str, c
                   "last_activity,status,created,created_by,rev) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (h, name.strip()[:24], title.strip()[:40], kind, model, charter, home_msg_id, schedule,
                    next_run(schedule) if schedule else None, now, "active", now, created_by, bump(c)))
-        (agent_dir(h) / "charter.md").write_text(charter)
+        (agent_dir(h) / "charter.md").write_text(charter, encoding="utf-8")
         sync_channels(c)
         return get_agent(c, h)
 
@@ -875,7 +875,7 @@ def update_agent(c: sqlite3.Connection, handle: str, **fields: Any) -> Dict[str,
         sets = ", ".join(f"{k}=?" for k in fields) + ", rev=?"
         c.execute(f"UPDATE agents SET {sets} WHERE handle=?", (*fields.values(), bump(c), handle.lower()))
         if "charter" in fields:
-            (agent_dir(handle) / "charter.md").write_text(fields["charter"])
+            (agent_dir(handle) / "charter.md").write_text(fields["charter"], encoding="utf-8")
         sync_channels(c)
         return get_agent(c, handle)
 
@@ -1203,7 +1203,7 @@ def channel_takeaway(name: str) -> Dict[str, Any]:
     """Odin's newest sweep line about a channel (agents/odin/overview.md: '## <date> sweep' then '- #name (Agent): ...'):
     {text, at}. The ⋯ overview shows it as the channel's takeaway. {} when there is none."""
     try:
-        lines = (agent_dir(ODIN) / "overview.md").read_text().splitlines()
+        lines = (agent_dir(ODIN) / "overview.md").read_text(encoding="utf-8").splitlines()
     except OSError:
         return {}
     at, hit = "", {}
@@ -1227,7 +1227,7 @@ def avatar_why(handle: str) -> str:
     """The agent's own line about why it chose its picture (avatars/<handle>.txt), or ''."""
     h = _handle(handle)
     try:
-        return (avatar_dir() / f"{h}.txt").read_text().strip()[:400] if h else ""
+        return (avatar_dir() / f"{h}.txt").read_text(encoding="utf-8").strip()[:400] if h else ""
     except OSError:
         return ""
 

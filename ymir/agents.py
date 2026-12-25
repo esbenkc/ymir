@@ -63,7 +63,8 @@ def cli() -> str:
     """How an agent runs the Ymir CLI from its shell. The claude driver puts the folder of the worker's Python first
     on the agent's PATH, so the `ymir` script installed next to it (venv, pipx, uv tool) is the one that runs.
     A source checkout without that script falls back to `<python> -m ymir`."""
-    return "ymir" if (Path(sys.executable).parent / "ymir").exists() else f"{shlex.quote(sys.executable)} -m ymir"
+    here = Path(sys.executable).parent
+    return "ymir" if any((here / n).exists() for n in ("ymir", "ymir.exe")) else f"{shlex.quote(sys.executable)} -m ymir"
 
 
 def cli_prefixes() -> List[str]:
@@ -104,11 +105,11 @@ def remember(handle: str, lesson: str, now: Optional[float] = None) -> None:
     if not lesson:
         return
     f = memory_file(handle)
-    lines = f.read_text().splitlines() if f.exists() else []
+    lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
     lines.append(f"- {datetime.fromtimestamp(now or time.time()).strftime('%Y-%m-%d')}: {lesson}")
     while len(lines) > 1 and sum(len(x.split()) for x in lines) > MEMORY_WORDS:
         lines.pop(0)
-    f.write_text("\n".join(lines) + "\n")
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- conversation
@@ -433,7 +434,7 @@ def access(handle: str) -> Dict[str, Any]:
         return {"level": ceo_level(), "tools": [f"Bash({pre} {sub}:*)" for pre in cli_prefixes() for sub in CEO_CLI],
                 "can": [], "ask_first": []}
     try:
-        d = json.loads(access_file(handle).read_text())
+        d = json.loads(access_file(handle).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         d = {}
     lvl = d.get("level") if d.get("level") in ACCESS_LEVELS else "read"
@@ -481,9 +482,9 @@ def set_access(handle: str, spec: Dict[str, Any], *, by: Optional[str] = None) -
                             "because it is more than its own access; the user must approve it")
     f = access_file(handle)
     if f.exists():
-        f.with_name(f"{f.name}.bak-{datetime.now().strftime('%Y-%m-%d-%H%M%S')}").write_text(f.read_text())
+        f.with_name(f"{f.name}.bak-{datetime.now().strftime('%Y-%m-%d-%H%M%S')}").write_bytes(f.read_bytes())
     keep = {k: spec[k] for k in ("level", "tools", "can", "ask_first") if k in spec}
-    f.write_text(json.dumps(keep, ensure_ascii=False, indent=2) + "\n")
+    f.write_text(json.dumps(keep, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return access(handle)
 
 
@@ -619,7 +620,7 @@ def build_prompt(c, agent: Dict[str, Any], job: Dict[str, Any], trigger: Optiona
              f"{user}'s agent office. Kind: {agent['kind']}. Your schedule: "
              f"{agent['schedule'] or 'none'}. Now: {now.strftime('%A %Y-%m-%d %H:%M %Z')}.",
              f"YOUR CHARTER\n{agent['charter'].strip() or '(none)'}",
-             f"YOUR MEMORY ({mem})\n{mem.read_text().strip() if mem.exists() else '(empty)'}"]
+             f"YOUR MEMORY ({mem})\n{mem.read_text(encoding='utf-8').strip() if mem.exists() else '(empty)'}"]
     text, loaded = user_context()
     if text:
         if odin:

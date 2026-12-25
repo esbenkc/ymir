@@ -223,6 +223,9 @@ class FakeClaudeTest(HomeCase):
         b = self.d / "claude"
         b.write_text(FAKE_CLAUDE.format(python=sys.executable))
         b.chmod(b.stat().st_mode | stat.S_IXUSR)
+        if os.name == "nt":  # no shebang on Windows: a .cmd shim, like the one npm installs for Claude Code
+            b = self.d / "claude.cmd"
+            b.write_text(f'@"{sys.executable}" "%~dp0claude" %*\r\n')
         self.argv_file = self.d / "argv.json"
         os.environ.update({"YMIR_CLAUDE_BIN": str(b), "FAKE_CLAUDE_ARGV": str(self.argv_file),
                            "YMIR_DRIVER": "claude"})

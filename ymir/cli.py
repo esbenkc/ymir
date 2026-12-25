@@ -133,7 +133,7 @@ def cmd_jobs(c, a) -> int:
 
 def _text_arg(v: str) -> str:
     """TEXT, or @path to read it from a file."""
-    return Path(v[1:]).expanduser().read_text() if v.startswith("@") else v
+    return Path(v[1:]).expanduser().read_text(encoding="utf-8") if v.startswith("@") else v
 
 
 def cmd_create_agent(c, a) -> int:

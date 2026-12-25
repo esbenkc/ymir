@@ -108,7 +108,7 @@ def _index() -> Dict[str, Dict[str, Any]]:
         if _MEMO["cache"] is not None and _MEMO["root"] == sig and time.time() - _MEMO["at"] < MEMO_S:
             return _MEMO["cache"]
         try:
-            cache = json.loads(cache_f.read_text())
+            cache = json.loads(cache_f.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             cache = {}
         changed = False
@@ -139,7 +139,7 @@ def _index() -> Dict[str, Dict[str, Any]]:
         if changed:
             try:
                 tmp = cache_f.with_suffix(".tmp")
-                tmp.write_text(json.dumps(cache))
+                tmp.write_text(json.dumps(cache), encoding="utf-8")
                 tmp.replace(cache_f)
             except OSError:
                 pass

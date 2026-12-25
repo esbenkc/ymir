@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from . import osdep
+
 THROTTLE_S = 0.6
 MAX_STEPS = 60
 THINK_TAIL = 220
@@ -263,7 +265,7 @@ def _once(cmd: List[str], prompt: str, cwd: str, env: Dict[str, str], timeout: i
     live = Live()
     tf = _open_trace(trace, prompt, cmd)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
-                         env=env, text=True, bufsize=1)
+                         env=env, text=True, encoding="utf-8", errors="replace", bufsize=1, **osdep.QUIET)
     err: List[str] = []
     t_err = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)
     t_err.start()
@@ -384,8 +386,8 @@ def run_bare(prompt: str, *, model: str = "sonnet", timeout: int = 900, cwd: Opt
     """Text only: no built-in tools, no MCP servers, no saved session."""
     cmd = [claude_bin(), "-p", "--model", model, "--tools", "", "--strict-mcp-config", "--no-session-persistence",
            "--output-format", "text"] + extra_args()
-    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout,
-                       cwd=str(cwd or Path.home()))
+    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=timeout, cwd=str(cwd or Path.home()), **osdep.QUIET)
     if r.returncode != 0 or not r.stdout.strip():
         raise RuntimeError(f"claude rc={r.returncode}: {(r.stderr or r.stdout)[-400:]}")
     return r.stdout.strip()
