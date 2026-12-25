@@ -1,14 +1,17 @@
-"""Is there a newer Ymir? The desktop app asks the public release feed once at start and once a day, and shows a
-notice with a link. It never downloads or installs anything by itself.
+"""A "new version" notice for the desktop app. It tells; it never downloads and never installs.
 
-The request carries nothing about you or your office: one GET with the app's version as the user agent.
-Switch it off with YMIR_NO_UPDATE_CHECK=1 or "update_check": false in YMIR_HOME/settings.json.
-YMIR_UPDATE_URL names another feed (a test, a mirror); the feed is JSON with "tag_name", the shape of GitHub's
-releases/latest. A feed is https; plain http only on this machine.
+    GET /api/update -> {"on": true, "current": "0.1.0", "latest": "0.1.1", "newer": true, "url": "https://github.com/..."}
 
-The feed can say that a version exists. It cannot send you anywhere: the app reads only the tag from the feed and
-builds the link itself, github.com/esbenkc/ymir/releases/tag/<tag>. "html_url" is ignored. A draft, a pre-release or
-a tag that is not plain dotted numbers is never offered.
+The feed is one JSON document with `tag_name` and `html_url` (the shape of GitHub's releases/latest). Default:
+https://api.github.com/repos/esbenkc/ymir/releases/latest. YMIR_UPDATE_FEED points at another feed (a test, a mirror).
+
+- On in the desktop app (YMIR_DESKTOP), off for `ymir serve`. YMIR_UPDATE_CHECK=1 turns it on, =0 turns it off.
+- The request carries nothing but the version in the User-Agent. One check per 6 hours; the answer is kept in
+  YMIR_HOME/update.json, so a restart asks nobody. The check runs in the background: the first answer may say "not
+  checked yet", and a start never waits for the network.
+- No release yet (404), no network, a broken feed: no notice and one log line. Nothing is shown to the user.
+- The link the notice opens must be on github.com/esbenkc/ymir or useymir.com. A feed that names another place
+  gets the releases page instead: a feed can tell the user that a version exists, it cannot send them anywhere.
 """
 from __future__ import annotations
 
@@ -17,33 +20,48 @@ import logging
 import os
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlsplit
 
-from . import __version__, store
+from . import osdep, store
 
-log = logging.getLogger("ymir.update")
 FEED = "https://api.github.com/repos/esbenkc/ymir/releases/latest"
 RELEASES = "https://github.com/esbenkc/ymir/releases"
-DAY_S = 24 * 3600
+EVERY_S = 6 * 3600
+TIMEOUT_S = 5
 MAX_BYTES = 256 * 1024
 LOCAL = ("127.0.0.1", "localhost", "::1")
-_found: Dict[str, Any] = {}
+log = logging.getLogger("ymir.update")
+_lock = threading.Lock()
+_running = False
 
 
 def enabled() -> bool:
-    return not os.environ.get("YMIR_NO_UPDATE_CHECK") and store.settings().get("update_check") is not False
+    v = (os.environ.get("YMIR_UPDATE_CHECK") or "").strip()
+    if v in ("0", "1"):
+        return v == "1"
+    return bool(os.environ.get("YMIR_DESKTOP"))
 
 
-def parse(version: Any) -> Optional[Tuple[int, ...]]:
-    """'v0.1.1' -> (0, 1, 1). None for anything that is not plain dotted numbers."""
-    m = re.fullmatch(r"v?(\d+(?:\.\d+){0,3})", version.strip()) if isinstance(version, str) else None
+def feed_url() -> str:
+    return (os.environ.get("YMIR_UPDATE_FEED") or FEED).strip()
+
+
+def current() -> str:
+    from .cli import version
+    return version()
+
+
+def parse(v: str) -> Optional[Tuple[int, ...]]:
+    """'v0.1.1' -> (0, 1, 1). None for anything that is not plain dotted numbers (a pre-release never counts as newer)."""
+    m = re.fullmatch(r"v?(\d+(?:\.\d+){0,3})", (v or "").strip())
     return tuple(int(x) for x in m.group(1).split(".")) if m else None
 
 
-def newer(latest: Any, now: str) -> bool:
+def newer(latest: str, now: str) -> bool:
     a, b = parse(latest), parse(now)
     if a is None or b is None:
         return False
@@ -51,63 +69,115 @@ def newer(latest: Any, now: str) -> bool:
     return a + (0,) * (n - len(a)) > b + (0,) * (n - len(b))
 
 
-def page(tag: str) -> str:
-    """The release page of a tag. Built here from the checked tag (digits, dots, an optional v), never taken from the
-    feed: a link in a feed can hide '..' or an encoded path that a browser resolves to another place."""
-    if parse(tag) is None:
-        raise ValueError("not a plain version tag")
-    return f"{RELEASES}/tag/{tag.strip()}"
-
-
-def check() -> Optional[Dict[str, str]]:
-    """Ask the feed once. Returns {version, url} when it names a newer version, else None. Never raises: no
-    network, no release yet (404) and a feed that makes no sense are one log line each."""
-    url = (os.environ.get("YMIR_UPDATE_URL") or FEED).strip()
+def safe_link(url: Any) -> str:
+    """The feed's link when it points at this project's own pages, else the releases page."""
     try:
-        u = urlsplit(url)
-        local = u.hostname in LOCAL
+        u = urlsplit(str(url))
     except ValueError:
-        u, local = None, False
-    kind = "local" if local else "public"
-    _found.clear()
-    if u is None or not (u.scheme == "https" or (u.scheme == "http" and local)):
-        log.warning("update check failed: the feed must be https (feed=%s)", kind)
-        return None
+        return RELEASES
+    host = (u.hostname or "").lower()
+    if u.scheme == "https" and not u.username and u.port in (None, 443):
+        if host == "github.com" and (u.path == "/esbenkc/ymir" or u.path.startswith("/esbenkc/ymir/")):
+            return u.geturl()
+        if host in ("useymir.com", "www.useymir.com"):
+            return u.geturl()
+    return RELEASES
+
+
+def _file():
+    return store.home() / "update.json"
+
+
+def _read() -> Dict[str, Any]:
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": f"Ymir/{__version__}",
-                                                   "Accept": "application/vnd.github+json"})
-        with urllib.request.urlopen(req, timeout=10) as r:
+        d = json.loads(_file().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(d: Dict[str, Any]) -> None:
+    tmp = _file().with_suffix(".tmp")
+    tmp.write_text(json.dumps(d), encoding="utf-8")
+    osdep.replace(tmp, _file())
+
+
+def fetch(url: str) -> Dict[str, Any]:
+    """One request. Returns {"latest", "url"} or {"error"}; never raises."""
+    u = urlsplit(url)
+    if u.scheme != "https" and not (u.scheme == "http" and u.hostname in LOCAL):
+        return {"error": "feed must be https (http only on this machine)"}
+    req = urllib.request.Request(url, headers={"User-Agent": f"ymir/{current()}", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
             body = r.read(MAX_BYTES + 1)
-        if len(body) > MAX_BYTES:
-            raise ValueError("feed larger than 256 kB")
-        d = json.loads(body.decode("utf-8"))
-        tag = d["tag_name"]
-        if not isinstance(tag, str):
-            raise TypeError("tag_name is not text")
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            log.info("update check: no release is published yet (feed=%s)", kind)
+            return {"error": "no release (404)", "none": True}
+        return {"error": f"HTTP {e.code}"}
+    except (OSError, ValueError) as e:                    # URLError, timeouts, refused, DNS
+        return {"error": f"{type(e).__name__}: {getattr(e, 'reason', e)}"}
+    if len(body) > MAX_BYTES:
+        return {"error": "feed larger than 256 kB"}
+    try:
+        d = json.loads(body.decode("utf-8"))
+        tag = d["tag_name"]
+    except (ValueError, KeyError, TypeError):
+        return {"error": "feed is not a JSON object with tag_name"}
+    if not isinstance(tag, str):
+        return {"error": "feed is not a JSON object with tag_name"}
+    if d.get("draft") or d.get("prerelease") or parse(tag) is None:
+        return {"error": f"feed names no plain release ({tag[:40]!r})", "none": True}
+    return {"latest": tag.strip().lstrip("v"), "url": safe_link(d.get("html_url"))}
+
+
+def check_now() -> Dict[str, Any]:
+    """Ask the feed and keep the answer. One log line per outcome that is not a plain answer."""
+    got = fetch(feed_url())
+    feed = "local" if urlsplit(feed_url()).hostname in LOCAL else "remote"
+    d = {"checked": time.time(), "for": current(), "feed": feed_url(), **got}
+    if "error" in got:
+        if got.get("none"):
+            log.info("update check: %s (feed=%s)", got["error"], feed)
         else:
-            log.warning("update check failed: HTTP %s (feed=%s)", e.code, kind)
-        return None
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        log.warning("update check failed: %s (feed=%s)", type(e).__name__, kind)
-        return None
-    if d.get("draft") or d.get("prerelease") or not newer(tag, __version__):
-        log.info("update check: this is %s, the feed has %s: nothing newer (feed=%s)", __version__, tag[:40], kind)
-        return None
-    _found.update(version=tag.strip().lstrip("v"), url=page(tag))
-    log.info("update check: %s is available, this is %s (feed=%s)", tag.strip(), __version__, kind)
-    return dict(_found)
+            log.warning("update check failed: %s (feed=%s)", got["error"], feed)
+    else:
+        log.info("update check: latest %s, this is %s (feed=%s)", got["latest"], current(), feed)
+    _write(d)
+    return d
 
 
-def found() -> Optional[Dict[str, str]]:
-    return dict(_found) or None
+def _fresh(d: Dict[str, Any]) -> bool:
+    return (d.get("for") == current() and d.get("feed") == feed_url()
+            and isinstance(d.get("checked"), (int, float)) and 0 <= time.time() - d["checked"] < EVERY_S)
 
 
-def watch(stop: threading.Event) -> None:
-    """The desktop app's update thread: check now, then once a day, until stop is set."""
-    while enabled():
-        check()
-        if stop.wait(DAY_S):
-            return
+def _background() -> None:
+    global _running
+    try:
+        check_now()
+    except Exception:  # a notice is never worth a crash
+        log.exception("update check failed: unexpected error")
+    finally:
+        with _lock:
+            _running = False
+
+
+def view() -> Dict[str, Any]:
+    """What the UI asks for. Starts a background check when the kept answer is older than 6 hours."""
+    global _running
+    if not enabled():
+        return {"on": False, "newer": False}
+    d = _read()
+    if not _fresh(d):
+        with _lock:
+            start = not _running
+            _running = _running or start
+        if start:
+            threading.Thread(target=_background, name="update-check", daemon=True).start()
+        if d.get("for") != current() or d.get("feed") != feed_url():
+            d = {}                                         # an answer for another version or feed says nothing now
+    latest = d.get("latest")
+    is_newer = bool(latest) and newer(str(latest), current())
+    return {"on": True, "current": current(), "latest": latest if is_newer else None, "newer": is_newer,
+            "url": safe_link(d.get("url")) if is_newer else None, "checked": d.get("checked")}
