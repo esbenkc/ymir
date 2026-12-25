@@ -1,18 +1,21 @@
 {
- "title": "Mara runs Fernlow Plants",
- "user": "Mara",
- "about": "A made-up company.",
+ "title": "Juno Runs a Game Studio",
+ "user": "Juno",
+ "about": "A made-up game studio. Text: Blaek. Numbers: made up. Seven scenes grow the office; scene 8 is one ordinary day.",
+ "unscripted": "This demo office is a script, so no one reads your message. Real answers come in your own office. Close this and set up your office.",
  "focus_names": {
-  "What do customers ask before they buy": "Customer questions",
-  "Every morning, check the overnight order": "Morning orders",
-  "Anyone want to take on testing the shop": "Phone tests",
-  "Draft the plant tip email at the end of": "Tip email",
-  "Can you also check last night's paid ord": "Orders paid",
-  "We need a courier for plants. Work it ou": "Couriers",
-  "The customer care mails are piling up. W": "Plant care",
-  "Who can own the low-stock alerts and mak": "Plant stock",
-  "Receipts are piling up. Can someone own": "Receipts",
-  "I haven't been reading the customer revi": "Reviews"
+  "What do players like most about our game": "Player feedback",
+  "Every morning, check the reviews and num": "Steam check",
+  "Players keep asking for tiny things. Can": "Playable tests",
+  "Every working day, write a draft of the": "Patch notes",
+  "Also, can you check what people are aski": "Feature requests",
+  "We need a composer for the new levels. W": "Composer",
+  "Anyone want to handle our bug reports": "Bug reports",
+  "Who owns this": "Wishlists",
+  "Who can own the streamer email": "Streamer requests",
+  "Why do people ask Steam for a refund": "Refunds",
+  "Can we make the dog pettable": "Pet the dog",
+  "New job, every weekday": "Review replies"
  },
  "scenes": [
   {
@@ -20,7 +23,7 @@
    "steps": [
     {
      "id": "ask",
-     "post": "What do customers ask before they buy?",
+     "post": "What do players like most about our game?",
      "open": true
     },
     {
@@ -35,7 +38,7 @@
    "n": 2,
    "steps": [
     {
-     "post": "Every morning, check the overnight orders and tell me if anything looks odd.",
+     "post": "Every morning, check the reviews and numbers. Tell me if anything looks odd.",
      "in": {
       "thread": "ask"
      }
@@ -44,13 +47,13 @@
      "pause": 2
     },
     {
-     "run": "pia"
+     "run": "pixel"
     },
     {
      "pause": 3
     }
    ],
-   "title": "Daily order check gets own agent",
+   "title": "Daily Steam check",
    "caption": "",
    "clip": "02-new-agent"
   },
@@ -59,27 +62,27 @@
    "steps": [
     {
      "id": "second",
-     "post": "Anyone want to take on testing the shop on a phone like a customer?"
+     "post": "Players keep asking for tiny things. Can someone own that?"
     },
     {
      "pause": 2
     },
     {
      "id": "third",
-     "post": "Draft the plant tip email at the end of every working day."
+     "post": "Every working day, write a draft of the patch notes for the next patch."
     },
     {
      "pause": 2
     },
     {
      "id": "more",
-     "post": "Can you also check last night's paid orders?"
+     "post": "Also, can you check what people are asking for in the reviews?"
     },
     {
      "pause": 3
     }
    ],
-   "title": "New kinds of work",
+   "title": "New work, new agents",
    "caption": "",
    "clip": "03-one-owner"
   },
@@ -88,16 +91,16 @@
    "steps": [
     {
      "id": "matter",
-     "post": "We need a courier for plants. Work it out with whoever knows the orders and whoever writes the tip email.",
+     "post": "We need a composer for the new levels. Work it out with whoever reads the reviews and whoever writes the patch notes.",
      "open": true
     },
     {
      "pause": 2
     },
     {
-     "post": "Ines, what do we need from a courier?",
+     "post": "Hugo, what do we need from a composer?",
      "in": {
-      "channel": "courier"
+      "channel": "soundtrack"
      },
      "id": "plan"
     },
@@ -105,7 +108,7 @@
      "pause": 4
     }
    ],
-   "title": "Choosing a courier",
+   "title": "Choosing a composer",
    "caption": "",
    "clip": "04-members"
   },
@@ -113,13 +116,13 @@
    "n": 5,
    "steps": [
     {
-     "run": "ines"
+     "run": "hugo"
     },
     {
      "pause": 1.5
     },
     {
-     "click": "Pick Brindle Post",
+     "click": "Choose Gullhollow Audio",
      "from": "odin"
     },
     {
@@ -134,32 +137,32 @@
    "n": 6,
    "steps": [
     {
-     "post": "Pia, how many carts were left each day this month?",
+     "post": "Pixel, how many crash reviews per day this month?",
      "in": {
-      "channel": "orders"
+      "channel": "players"
      }
     },
     {
      "pause": 2
     },
     {
-     "run": "theo",
+     "run": "forge",
      "clip": "07-widget"
     },
     {
      "pause": 1.5
     },
     {
-     "widget_send": "Free delivery line and care card photo please.",
-     "from": "theo"
+     "widget_send": "Photo mode and bigger subtitles please.",
+     "from": "forge"
     },
     {
      "pause": 2
     },
     {
-     "post": "Pia, add the failed test payments to the morning post.",
+     "post": "Pixel, can you also include crash reports from last night in the morning post?",
      "in": {
-      "channel": "orders"
+      "channel": "players"
      },
      "clip": "08-keybox"
     },
@@ -168,13 +171,13 @@
     },
     {
      "secret": "sk_test_demo_not_a_real_key_000",
-     "from": "pia"
+     "from": "pixel"
     },
     {
      "pause": 2
     },
     {
-     "run": "lu",
+     "run": "wren",
      "clip": "09-feedback"
     },
     {
@@ -182,20 +185,20 @@
     },
     {
      "react": "👎",
-     "note": "Too long. Three things at most.",
-     "from": "lu"
+     "note": "Three things max.",
+     "from": "wren"
     },
     {
-     "post": "try again please",
+     "post": "Wren, try again.",
      "in": {
-      "channel": "tips"
+      "channel": "patchnotes"
      }
     },
     {
      "pause": 3
     }
    ],
-   "title": "More than words",
+   "title": "A richer reply",
    "caption": "",
    "clip": "06-chart"
   },
@@ -203,16 +206,16 @@
    "n": 7,
    "steps": [
     {
-     "post": "The customer care mails are piling up. Who can own this?"
+     "post": "Anyone want to handle our bug reports? They come in by email."
     },
     {
-     "post": "Who can own the low-stock alerts and make sure we never sell out again?"
+     "post": "Who owns this? I don’t know what I can change to get more wishlists."
     },
     {
-     "post": "Receipts are piling up. Can someone own matching them to the bank?"
+     "post": "Who can own the streamer email? I keep answering late."
     },
     {
-     "post": "I haven't been reading the customer reviews lately, who can own this?"
+     "post": "Why do people ask Steam for a refund? Who can own this?"
     },
     {
      "run": "bea"
@@ -227,7 +230,7 @@
      "run": "ravi"
     },
     {
-     "run": "pia"
+     "run": "pixel"
     },
     {
      "compact": true
@@ -236,9 +239,62 @@
      "pause": 5
     }
    ],
-   "title": "Four more agents",
+   "title": "Weeks later: four more agents",
    "caption": "",
    "clip": "10-weeks"
+  },
+  {
+   "n": 8,
+   "steps": [
+    {
+     "id": "d0900",
+     "post": "Can we make the dog pettable? A lot of reviews ask for it.",
+     "open": true
+    },
+    {
+     "pause": 3
+    },
+    {
+     "widget_send": "It works. Add it to the game.",
+     "from": "forge"
+    },
+    {
+     "pause": 2
+    },
+    {
+     "id": "d1200",
+     "post": "New job, every weekday: draft a reply to each new negative Steam review. I'll post them.",
+     "clip": "x-afternoon"
+    },
+    {
+     "pause": 2
+    },
+    {
+     "run": "hugo"
+    },
+    {
+     "pause": 3
+    },
+    {
+     "click": "Choose 3 tracks",
+     "from": "odin"
+    },
+    {
+     "pause": 2
+    },
+    {
+     "post": "@Pixel Can I see the Steam numbers per week?",
+     "in": {
+      "channel": "players"
+     }
+    },
+    {
+     "pause": 4
+    }
+   ],
+   "title": "An ordinary day in the studio",
+   "caption": "",
+   "clip": "11-game"
   }
  ],
  "turns": [
@@ -246,31 +302,31 @@
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "What do customers ask before they buy"
+    "contains": "What do players like most about our game"
    },
    "reply": {
-    "reply": "**What customers ask before they buy**\n\nFrom the 140 emails in customer-emails.csv:\n\n- 52 emails about watering\n- 38 emails about delivery cost\n- 27 emails about pot size\n\nMost questions are about watering.",
+    "reply": "**Players love the dog.**\n\n- Biscuit: 148 reviews\n- Music: 96 reviews\n- Level 4 crash: 53 complaints\n\nSource: steam-reviews.csv, 412 reviews.",
     "useful": true
    },
    "live": [
-    "Read customer-emails.csv",
-    "Grouped 140 emails by topic",
-    "Checked last month's orders too"
+    "Read steam-reviews.csv",
+    "Grouped 412 reviews by topic",
+    "Checked which complaints repeat"
    ]
   },
   {
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "Every morning, check the overnight order"
+    "contains": "Every morning, check the reviews and num"
    },
    "reply": {
-    "reply": "Pia takes this. Every weekday at 07:00 she reads last night's orders and carts, posts what went wrong, and flags anything odd in #orders.",
+    "reply": "Pixel, take this job. Every weekday at 07:00, read last night's Steam reviews and yesterday's numbers. Post what went wrong. Flag anything odd in #players.",
     "create_agent": {
-     "handle": "pia",
-     "name": "Pia",
-     "title": "order check",
-     "charter": "**Goal:** Mara knows each morning what went wrong with last night's orders.\n\n**Recurring:** Weekdays 07:00, Pia reads overnight orders and carts left without paying, and lists problems.\n\n**Rules:** Every number with its source. Two lines when nothing is odd.",
+     "handle": "pixel",
+     "name": "Pixel",
+     "title": "steam reader",
+     "charter": "Goal: Juno knows each morning what players said overnight.\n\nRecurring: Weekdays 07:00, reads last night's Steam reviews and yesterday's numbers, lists crashes and anything odd.\n\nRules: Every number with its source. Two lines when nothing is odd. Read-only.",
      "schedule": "weekdays:07:00",
      "model": "sonnet",
      "kind": "task",
@@ -279,43 +335,43 @@
      }
     },
     "promote": {
-     "name": "orders"
+     "name": "players"
     },
     "useful": true
    },
    "live": [
-    "Looked for an order agent",
-    "None found, wrote a job description",
-    "Set weekdays 07:00, read-only"
+    "Checked agent ownership for this",
+    "No owner found, wrote job description",
+    "Set weekdays 07:00, read-only access"
    ]
   },
   {
    "match": {
-    "agent": "pia",
+    "agent": "pixel",
     "kind": "scheduled"
    },
    "reply": {
-    "reply": "Good morning, Mara. 60 carts were left without paying last night. The night before it was 63. One thing I noticed: 22 of the 60 stopped at the delivery cost step. I put that first on the list.",
+    "reply": "Good morning, Juno. We have 5 new reviews that report a crash last night. The night before, it was 7. Odd thing: 3 of the 5 crash on level 4 on older laptops. I put that first on the list.",
     "useful": true
    },
    "live": [
-    "Read last night's orders",
-    "Counted carts left without paying"
+    "Read last night's reviews",
+    "Counted the crashes"
    ]
   },
   {
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "Anyone want to take on testing the shop"
+    "contains": "Players keep asking for tiny things. Can"
    },
    "reply": {
-    "reply": "Theo takes it. Daily at 09:00, Theo opens the shop on a phone like a customer and posts one number in #tests: phone visitors who added a plant to the cart yesterday.",
+    "reply": "Forge takes it. Forge builds small playable tests of what players ask for. Every day at 09:00 Forge posts in #prototypes where the tests stand, with one number.",
     "create_agent": {
-     "handle": "theo",
-     "name": "Theo",
-     "title": "shop tests",
-     "charter": "Goal: the shop works well on a phone.\n\nRecurring: daily 09:00, opens the shop on a phone like a customer, posts yesterday's phone add-to-cart count.\n\nRules: one number a day with its source. Suggest one small test at a time.",
+     "handle": "forge",
+     "name": "Forge",
+     "title": "prototyper",
+     "charter": "Goal: player ideas get tried fast as small playable tests.\n\nRecurring: daily 09:00, posts in #prototypes where the tests stand, with one number.\n\nRules: one test at a time; Juno decides what goes into the game.",
      "schedule": "daily:09:00",
      "model": "sonnet",
      "kind": "task",
@@ -324,7 +380,7 @@
      }
     },
     "promote": {
-     "name": "tests"
+     "name": "prototypes"
     },
     "useful": true
    }
@@ -333,15 +389,15 @@
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "Draft the plant tip email at the end of"
+    "contains": "Every working day, write a draft of the"
    },
    "reply": {
-    "reply": "Lu writes it. Lu collects news from the day's threads: new stock, care questions. A fresh draft in #tips every weekday at 16:00.",
+    "reply": "Wren collects news from the day's threads and writes a fresh draft of the patch notes in #patchnotes every weekday at 16:00.",
     "create_agent": {
-     "handle": "lu",
-     "name": "Lu",
-     "title": "tip email",
-     "charter": "Goal: a plant tip email customers like to read.\n\nRecurring: weekdays 16:00, a fresh draft from the day's threads.\n\nRules: Mara sends it herself. Short. One tip, one piece of shop news.",
+     "handle": "wren",
+     "name": "Wren",
+     "title": "patch notes",
+     "charter": "Goal: patch notes players like to read.\nRecurring: weekdays 16:00, a fresh draft from the day's threads.\nRules: Juno posts them herself; short; only what is done.",
      "schedule": "weekdays:16:00",
      "model": "sonnet",
      "kind": "task",
@@ -350,7 +406,7 @@
      }
     },
     "promote": {
-     "name": "tips"
+     "name": "patchnotes"
     },
     "useful": true
    }
@@ -359,25 +415,25 @@
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "Can you also check last night's paid ord"
+    "contains": "Also, can you check what people are aski"
    },
    "reply": {
-    "reply": "@Pia, the overnight orders are yours, so this goes to you. The change is small: paid orders get their own line in the morning post. One agent for each kind of work.",
+    "reply": "@Pixel I'm not adding an agent for the requests. You already read the reviews every morning. From now on, the requests get their own line in your post. One agent for each kind of work.",
     "useful": true
    },
    "live": [
-    "Looked for owner of overnight orders",
-    "Found Pia in #orders"
+    "Looked for the owner of reviews",
+    "Found Pixel in #players"
    ]
   },
   {
    "match": {
-    "agent": "pia",
+    "agent": "pixel",
     "kind": "reply",
-    "contains": "Pia, the overnight orders are yours, so"
+    "contains": "Pixel I'm not adding an agent for the re"
    },
    "reply": {
-    "reply": "On it. Paid orders are now their own line in the morning post. So far this week: 41 paid orders.",
+    "reply": "On it. Player requests are now their own line in the morning post. First count: 19 reviews ask for something. Most asked: a photo mode.",
     "useful": true
    }
   },
@@ -385,15 +441,15 @@
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "We need a courier for plants. Work it ou"
+    "contains": "We need a composer for the new levels. W"
    },
    "reply": {
-    "reply": "Ines leads the courier choice in #courier. Every morning at 08:30 she posts where it stands. Pia and Lu are members: they follow #courier and speak up when they know something.",
+    "reply": "Hugo leads the composer choice in #soundtrack. He posts where it stands every morning at 08:30. Pixel and Wren follow #soundtrack and speak up when they know something.",
     "create_agent": {
-     "handle": "ines",
-     "name": "Ines",
-     "title": "courier lead",
-     "charter": "Goal: a courier for Fernlow's plants on the shop's terms.\n\nRecurring: daily 08:30, posts where the choice stands in #courier.\n\nRules: no promise to a courier without Mara's yes. List what each courier said.",
+     "handle": "hugo",
+     "name": "Hugo",
+     "title": "music director",
+     "charter": "Goal: a composer for the new levels, on the studio's terms.\nRecurring: daily 08:30, posts where the choice stands in #soundtrack.\nRules: no promise to a composer without Juno's yes; list what each composer said.",
      "schedule": "daily:08:30",
      "model": "opus",
      "kind": "task",
@@ -402,57 +458,57 @@
      }
     },
     "promote": {
-     "name": "courier",
+     "name": "soundtrack",
      "members": [
-      "pia",
-      "lu"
+      "pixel",
+      "wren"
      ]
     },
     "useful": true
    },
    "live": [
-    "Read Mara's request",
-    "Made Ines the lead",
-    "Added Pia and Lu to #courier"
+    "Read Juno's request",
+    "Made Hugo the lead",
+    "Added Pixel and Wren to #soundtrack"
    ]
   },
   {
    "match": {
-    "agent": "ines",
+    "agent": "hugo",
     "kind": "reply",
-    "contains": "Ines, what do we need from a courier"
+    "contains": "Hugo, what do we need from a composer"
    },
    "reply": {
-    "reply": "Three needs, version 1:\n\n1. Pickup at the shop every weekday.\n2. Plants arrive within two days.\n3. Tracking link in the customer's email.\n\nSo far one courier, Ostrow Freight, has said no.",
+    "reply": "Three needs, version 1:\n\n1. Three new tracks for the winter levels.\n2. Ready by the end of January.\n3. The studio may use the music in the trailer.\n\nSo far one composer, Copperfinch Sound, has said no.",
     "useful": true
    },
    "live": [
-    "Read Mara's request",
-    "Checked delivery times in orders",
-    "Asked two couriers for terms"
+    "Read Juno's request",
+    "Checked the level plan",
+    "Asked two composers for terms"
    ]
   },
   {
    "match": {
-    "agent": "pia",
+    "agent": "pixel",
     "kind": "watch"
    },
    "reply": {
-    "reply": "About point 3: the tracking number needs to reach our order system by 06:00. If the courier can send it there, great. An email alone won’t work.",
+    "reply": "Small correction to point 3. I know this from the reviews. Players ask to buy the soundtrack on Steam. So point 3 must also let us sell the music on Steam.",
     "useful": true
    },
    "prompt": "Three needs, version 1",
    "live": [
-    "Checked how tracking numbers arrive"
+    "Searched the reviews for soundtrack"
    ]
   },
   {
    "match": {
-    "agent": "ines",
+    "agent": "hugo",
     "kind": "scheduled"
    },
    "reply": {
-    "reply": "@Odin Morning update. Ostrow Freight said no. Brindle Post says yes to two-day delivery and to sending tracking numbers by 06:00. They want a 12-month contract. Only Mara can agree to that.",
+    "reply": "@Odin Morning update. Copperfinch Sound said no. Gullhollow Audio said yes to three tracks by the end of January and to selling the music on Steam. They want half the fee before work starts. That needs Juno.",
     "useful": true
    }
   },
@@ -460,19 +516,19 @@
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "Odin Morning update. Ostrow Freight said"
+    "contains": "Odin Morning update. Copperfinch Sound s"
    },
    "reply": {
-    "reply": "@Mara, I need your call on the courier.\n\n• Brindle Post: Yes, but only with a 12-month contract.\n• Ostrow Freight: Said no once. Asking again costs weeks before the spring rush.",
+    "reply": "@Juno, you have to decide the composer.\n\n- Gullhollow Audio: yes, but only with half the fee before work starts.\n- Copperfinch Sound: said no once. Asking again costs weeks before the January deadline.",
     "actions": [
      {
-      "label": "Pick Brindle Post",
+      "label": "Choose Gullhollow Audio",
       "payload": {
        "choice": "s5-b1"
       }
      },
      {
-      "label": "Ask Ostrow again",
+      "label": "Ask Copperfinch again",
       "payload": {
        "choice": "s5-b2"
       }
@@ -494,117 +550,118 @@
     "kind": "action"
    },
    "reply": {
-    "reply": "Brindle Post it is. @Ines, add it to the plan and Lu's tip email.",
+    "reply": "@Hugo Gullhollow Audio is chosen. Put it in the plan and in Wren's patch notes.",
     "useful": true
    },
    "prompt": "s5-b1"
   },
   {
    "match": {
-    "agent": "ines",
+    "agent": "hugo",
     "kind": "reply",
-    "contains": "Brindle Post it is. @Ines, add it to the"
+    "contains": "Hugo Gullhollow Audio is chosen. Put it"
    },
    "reply": {
-    "reply": "Brindle Post chosen. It goes into Lu's tip email on Monday.",
+    "reply": "Gullhollow Audio it is. It goes into Wren's patch notes on Monday.",
     "useful": true
    }
   },
   {
    "match": {
-    "agent": "pia",
+    "agent": "pixel",
     "kind": "reply",
-    "contains": "Pia, how many carts were left each day t"
+    "contains": "Pixel, how many crash reviews per day th"
    },
    "reply": {
-    "reply": "The delivery cost now shows on every plant page, and carts left without paying dropped from day 12.\n\n```chart\n{\"type\": \"line\", \"title\": \"Carts left without paying\", \"x\": [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\", \"11\", \"12\", \"13\", \"14\", \"15\", \"16\", \"17\", \"18\"], \"series\": [{\"name\": \"carts\", \"values\": [63, 60, 58, 61, 55, 52, 57, 50, 48, 46, 47, 31, 29, 34, 30, 27, 25, 22]}]}\n```",
+    "reply": "The drop on day 12 lines up with the patch that fixed the level 4 crash. That was 5 reviews to 3.\n\n```chart\n{\"type\": \"line\", \"title\": \"Crash-reporting reviews per day\", \"x\": [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\", \"11\", \"12\", \"13\", \"14\"], \"series\": [{\"name\": \"reviews\", \"values\": [5, 6, 5, 6, 5, 4, 5, 6, 5, 6, 5, 3, 3, 2]}]}\n```",
     "useful": true
    },
    "live": [
-    "Read this month's overnight counts",
-    "Drew one line per day"
+    "Read this month's Steam reviews",
+    "Counted crash reviews per day"
    ]
   },
   {
    "match": {
-    "agent": "theo",
+    "agent": "forge",
     "kind": "scheduled"
    },
    "reply": {
-    "reply": "Round 3 of the phone test. Which options should I test with people this week? Tick below.\n\n```widget\n<style>label{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}small{margin-left:auto}</style>\n<label><input type=\"checkbox\" value=\"Free delivery\" checked> Free delivery <small class=\"muted\">Add a little more for free delivery</small></label>\n<label><input type=\"checkbox\" value=\"Care card photo\" checked> Care card photo <small class=\"muted\">Photo of the care card</small></label>\n<label><input type=\"checkbox\" value=\"Smaller pot sizes\"> Smaller pot sizes <small class=\"muted\">Adds a 9 cm pot to each plant</small></label>\n<p><button class=\"primary\" id=\"go\">Send choices</button></p>\n<script>document.getElementById('go').onclick=function(){ymir.send(\"Free delivery line and care card photo please.\");};</script>\n```",
+    "reply": "Good morning. Three small things players ask for that I can build as playable tests:\n\nTick the ones you want to see this week.\n\n```widget\n<style>label{display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}small{margin-left:auto}</style>\n<label><input type=\"checkbox\" value=\"Photo mode\" checked> Photo mode <small class=\"muted\">Take a picture anywhere in a level</small></label>\n<label><input type=\"checkbox\" value=\"Bigger subtitles\" checked> Bigger subtitles <small class=\"muted\">Bigger text in settings</small></label>\n<label><input type=\"checkbox\" value=\"Skip level\"> Skip level <small class=\"muted\">Skip after three failed tries</small></label>\n<p><button class=\"primary\" id=\"go\">Send selection</button></p>\n<script>document.getElementById('go').onclick=function(){ymir.send(\"Photo mode and bigger subtitles please.\");};</script>\n```",
     "useful": true
    },
    "live": [
-    "Read rounds 1 and 2",
-    "Picked three options to test"
+    "Read this month's player requests",
+    "Picked three that are small"
    ]
   },
   {
    "match": {
-    "agent": "theo",
+    "agent": "forge",
     "kind": "reply",
-    "contains": "Free delivery line and care card photo p"
+    "contains": "Photo mode and bigger subtitles please."
    },
    "reply": {
-    "reply": "Testing both with 20 people this week. My bet: the free delivery line wins. If it doesn't, the care card photo is the fallback. Results on Friday.",
+    "reply": "Both. Photo mode is my bet. I think it's the one people use most. If I'm wrong, we fall back to the bigger subtitles, which are quick to build. First test on Tuesday.",
     "useful": true
    },
    "live": [
-    "Booked 20 people for tests"
+    "Read the build script",
+    "Split into 2 builds"
    ]
   },
   {
    "match": {
-    "agent": "pia",
+    "agent": "pixel",
     "kind": "reply",
-    "contains": "Pia, add the failed test payments to the"
+    "contains": "Pixel, can you also include crash report"
    },
    "reply": {
-    "reply": "I need the key to the payment provider's test account. Paste it in the box below. It goes straight to a file and never into the chat.\n\n```secret\n{\"name\": \"payments\", \"label\": \"Payment test key\", \"file\": \"~/.config/orders/payments.env\", \"env\": \"PAYMENTS_KEY\"}\n```",
+    "reply": "Yes. I need the key to the crash report service. Paste it in the box below. It goes straight to a file and never into the chat.\n\n```secret\n{\"name\": \"crashreports\", \"label\": \"Crash report service key\", \"file\": \"~/.config/players/crashreports.env\", \"env\": \"CRASHREPORTS_KEY\"}\n```",
     "useful": true
    }
   },
   {
    "match": {
-    "agent": "pia",
+    "agent": "pixel",
     "kind": "action"
    },
    "reply": {
-    "reply": "The key works. Two test payments failed last night. The new line is in the morning post from tomorrow.",
+    "reply": "Key works. 4 crash reports came in last night. I'll put the new line in the morning post from tomorrow.",
     "useful": true
    },
    "live": [
-    "Tried the key on the test account"
+    "Tried the key on the service"
    ]
   },
   {
    "match": {
-    "agent": "lu",
+    "agent": "wren",
     "kind": "scheduled"
    },
    "reply": {
-    "reply": "**Here is the first draft of today's email.**\n\nHi there,\n\nFerns need less water in winter. Once a week is enough.\n\nWe have new 9 cm pots in stock. The delivery cost is now visible on every plant page.\n\nSnake plants are back in stock.\n\nSee you soon,\nFernlow Plants",
+    "reply": "**Here's the first draft of the next patch notes for players.**\n\nHi everyone! This patch fixes the crash on level 4 that some of you on older laptops reported. Thank you for the crash reports, they helped a lot.\n\nWe're also testing a photo mode you can use anywhere in a level. It's not ready yet, but we're excited about it.\n\nComing at the end of January: new music for the winter levels by Gullhollow Audio.\n\nNext in line: bigger subtitles.",
     "useful": true
    },
    "live": [
     "Read today's threads",
-    "Picked one tip and three news items"
+    "Picked four things that changed"
    ]
   },
   {
    "match": {
-    "agent": "lu",
+    "agent": "wren",
     "kind": "reply",
-    "contains": "try again please"
+    "contains": "Wren, try again."
    },
    "reply": {
-    "reply": "Here's the shorter version:\n\n- Water your ferns less often in winter\n- New 9 cm pots have arrived\n- Snake plants are back in stock\n\nThat's everything. Thanks for being part of Fernlow Plants.",
-    "remember": "Mara wants the tip email in three things at most.",
+    "reply": "**Fixed:** the level 4 crash. **Being tested:** photo mode. **Coming at the end of January:** new music for the winter levels.\n\nThank you for playing Biscuit and the Tide.",
+    "remember": "Juno wants the patch notes in three things at most.",
     "useful": true
    },
-   "prompt": "Too long. Three things at most.",
+   "prompt": "Three things max.",
    "live": [
-    "Read Mara's note",
+    "Read Juno's note",
     "Cut the draft to three things"
    ]
   },
@@ -612,15 +669,15 @@
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "The customer care mails are piling up. W"
+    "contains": "Anyone want to handle our bug reports"
    },
    "reply": {
-    "reply": "Bea owns this in #care. Goal: customers get a care answer the same morning.",
+    "reply": "Bea owns this in #bugs. Goal: every bug report is sorted, and the worst are flagged.",
     "create_agent": {
      "handle": "bea",
      "name": "Bea",
-     "title": "plant care",
-     "charter": "Goal: Customers get a care answer the same morning.\n\nRecurring: Weekdays 08:00\n\nRules: One short post. Flag what needs Mara.",
+     "title": "bug triage",
+     "charter": "Goal: Every bug report is sorted, and the worst are flagged.\n\nRecurring: Weekdays 08:00.\n\nRules: One short post. Flag what needs Juno.",
      "schedule": "weekdays:08:00",
      "model": "sonnet",
      "kind": "task",
@@ -629,7 +686,7 @@
      }
     },
     "promote": {
-     "name": "care"
+     "name": "bugs"
     },
     "useful": true
    }
@@ -638,15 +695,15 @@
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "Who can own the low-stock alerts and mak"
+    "contains": "Who owns this"
    },
    "reply": {
-    "reply": "Sam owns this in #stock. Goal: no plant sells out before a reorder goes to the grower.",
+    "reply": "Sam owns this in #wishlist. Goal: Juno knows what brings new wishlists.",
     "create_agent": {
      "handle": "sam",
      "name": "Sam",
-     "title": "stock",
-     "charter": "Goal: no plant sells out before a reorder goes to the grower.\nRecurring: weekdays 08:15\nRules: one short post; flag what needs Mara",
+     "title": "wishlist scout",
+     "charter": "Goal: Juno knows what brings new wishlists.\n\nRecurring: Weekdays 08:15.\n\nRules: One short post. Flag what needs Juno.",
      "schedule": "weekdays:08:15",
      "model": "sonnet",
      "kind": "task",
@@ -655,7 +712,7 @@
      }
     },
     "promote": {
-     "name": "stock"
+     "name": "wishlist"
     },
     "useful": true
    }
@@ -664,15 +721,15 @@
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "Receipts are piling up. Can someone own"
+    "contains": "Who can own the streamer email"
    },
    "reply": {
-    "reply": "Kit owns this in #books. Goal: every receipt matched to the bank.",
+    "reply": "Kit owns this in #press. Goal: every key request gets an answer within a day.",
     "create_agent": {
      "handle": "kit",
      "name": "Kit",
-     "title": "bookkeeping",
-     "charter": "Goal: Every receipt matched to the bank.\nRecurring: Weekdays 08:30\nRules: One short post. Flag what needs Mara.",
+     "title": "streamer outreach",
+     "charter": "Goal: Every key request gets an answer within a day.\nRecurring: Weekdays 08:30.\nRules: One short post. Flag what needs Juno.",
      "schedule": "weekdays:08:30",
      "model": "sonnet",
      "kind": "task",
@@ -681,7 +738,7 @@
      }
     },
     "promote": {
-     "name": "books"
+     "name": "press"
     },
     "useful": true
    }
@@ -690,15 +747,15 @@
    "match": {
     "agent": "odin",
     "kind": "reply",
-    "contains": "I haven't been reading the customer revi"
+    "contains": "Why do people ask Steam for a refund"
    },
    "reply": {
-    "reply": "Ravi owns this in #reviews. Every new review gets read, and the ones that need you get flagged.",
+    "reply": "Ravi has #refunds. Goal: you know why players refund.",
     "create_agent": {
      "handle": "ravi",
      "name": "Ravi",
-     "title": "reviews",
-     "charter": "Goal: Every new review is read, and the ones that need Mara are flagged.\n\nRecurring: Weekdays 08:45\n\nRules: One short post. Flag what needs Mara.",
+     "title": "refund detective",
+     "charter": "Goal: Juno knows why players refund the game.\nRecurring: Weekdays at 08:45.\nRules: One short post. Flag what needs Juno.",
      "schedule": "weekdays:08:45",
      "model": "sonnet",
      "kind": "task",
@@ -707,7 +764,7 @@
      }
     },
     "promote": {
-     "name": "reviews"
+     "name": "refunds"
     },
     "useful": true
    }
@@ -718,7 +775,7 @@
     "kind": "scheduled"
    },
    "reply": {
-    "reply": "I answered 9 care questions overnight. 2 need you: both photos of yellow leaves.",
+    "reply": "Good morning, Juno. I sorted the 14 bug reports from last night. Two are the same save-file bug, and they need the programmer today.",
     "useful": true
    }
   },
@@ -728,7 +785,7 @@
     "kind": "scheduled"
    },
    "reply": {
-    "reply": "Snake plants sell out in 4 days at this pace. I drafted a reorder of 30 from the grower for you to approve.",
+    "reply": "57 new wishlists yesterday, the most of the last three days. Most came after the new trailer went up on the store page.",
     "useful": true
    }
   },
@@ -738,7 +795,7 @@
     "kind": "scheduled"
    },
    "reply": {
-    "reply": "46 of 48 receipts matched the bank. Two courier charges have no receipt yet.",
+    "reply": "Six key requests. Four from real streamers, waiting for your yes. Two look like key resellers.",
     "useful": true
    }
   },
@@ -748,19 +805,181 @@
     "kind": "scheduled"
    },
    "reply": {
-    "reply": "3 new reviews, all 5 stars. One asks about pot sizes, so it needs an answer.",
+    "reply": "Three refunds yesterday. Two players said the game is too short for the price.",
     "useful": true
    }
   },
   {
    "match": {
-    "agent": "pia",
+    "agent": "pixel",
     "kind": "scheduled"
    },
    "reply": {
-    "reply": "Good morning, Mara.\n\n22 carts left without paying last night.\n60 when the check started.\n38 paid orders last night.\n0 failed test payments.\nNothing odd.",
+    "reply": "Good morning, Juno.\n\nTwo new reviews report a crash last night, down from 5 when the check started.\n\nNothing odd.\n\n37 reviews ask if they can pet the dog.\n\n| Date | Players | Wishlists added | Copies | Revenue |\n|:--|--:|--:|--:|--:|\n| Dec 14 | 1,120 | 41 | 52 | $779 |\n| Dec 15 | 1,090 | 38 | 49 | $735 |\n| Dec 16 | 1,210 | 57 | 61 | $914 |",
     "useful": true
    }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "Can we make the dog pettable"
+   },
+   "reply": {
+    "reply": "No new agent needed. @Forge already owns the playable tests. The dog goes to Forge.",
+    "useful": true
+   },
+   "live": [
+    "Read #prototypes for test owner",
+    "Found Forge in #prototypes"
+   ]
+  },
+  {
+   "match": {
+    "agent": "forge",
+    "kind": "reply",
+    "contains": "No new agent needed. @Forge already owns"
+   },
+   "reply": {
+    "reply": "The dog can be petted now. There is a small playable test right below this message. Try it.\n\n```widget\n<style>\n.g{max-width:480px}\ncanvas{display:block;width:100%;aspect-ratio:240/62;image-rendering:pixelated;border-radius:8px;outline:none;touch-action:pan-y;cursor:pointer}\ncanvas:focus-visible{box-shadow:0 0 0 2px var(--accent)}\n.r{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:8px;min-height:32px}\n.r span{flex:1 1 150px;min-width:0}\n[hidden]{display:none}\n</style>\n<div class=\"g\">\n<canvas id=\"c\" width=\"240\" height=\"62\" tabindex=\"0\" role=\"img\" aria-label=\"Walk with the arrows or a tap. Pet the dog three times, then take it home.\"></canvas>\n<div class=\"r\"><button id=\"pet\">Pet Biscuit</button><span class=\"muted\" id=\"say\" aria-live=\"polite\">Walk with the arrows or a tap. Pet the dog three times, then take it home.</span><button class=\"primary\" id=\"send\" hidden>Send verdict</button></div>\n</div>\n<script>\n(function(){\nvar c=document.getElementById('c'),g=c.getContext('2d'),petB=document.getElementById('pet'),say=document.getElementById('say'),sendB=document.getElementById('send');\nvar ENDLINE=\"Biscuit followed you home.\",SEND=\"It works. Add it to the game.\";\nvar ink='#412c39',cream='#fff7da',red='#f84656',orange='#eb933e',green='#326456';\nvar dog=['..##.....##','..#o#####o#','..#ooooooo#','..#owooowo#','..#o#ooo#o#','..#oww#www##','..#wwwwwwwow#','...#wwwww#oo#','...#rrrrr#oo#','...#wwwwwoo#','...#wwwwww#','...##w###w#','....##..##'];\nvar heart=['.xx.xx.','xxxxxxx','xxxxxxx','.xxxxx.','..xxx..','...x...'];\nvar man=[['..###..','.#hhh#.','.#sss#.','.#sss#.','..###..','.#bbb#.','#bbbbb#','#bbbbb#','.#ppp#.','.#p#p#.','.#p#p#.','.##.##.'],\n         ['..###..','.#hhh#.','.#sss#.','.#sss#.','..###..','.#bbb#.','#bbbbb#','#bbbbb#','.#ppp#.','.#pp#..','#p##p#.','##..##.']];\nvar quiet=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;\nvar SPOTS=[168,64];                 // where the dog runs after pet 1 and pet 2\nvar s={px:34,face:1,dx:116,dface:-1,pets:0,mode:'sit',goal:null,auto:false,home:false,petAt:-9999,on:false,last:0,keys:{}};\nwindow.__dog=s;                     // read by the test\nfunction rect(x,y,w,h,col){g.fillStyle=col;g.fillRect(Math.round(x),Math.round(y),w,h)}\nfunction sprite(x,y,rows,p){rows.forEach(function(r,j){for(var i=0;i<r.length;i++){if(p[r[i]])rect(x+i,y+j,1,1,p[r[i]])}})}\nfunction near(){return Math.abs(s.px-s.dx)<=18}\nfunction pet(t){\n  if(!near()){s.auto=true;s.goal=s.dx+(s.px<s.dx?-14:14);wake();return}\n  s.auto=false;s.goal=null;s.pets++;s.petAt=t;\n  if(s.pets<3){s.mode='run';s.dogGoal=SPOTS[s.pets-1]}else{s.mode='follow'}\n  wake();\n}\nfunction step(t,dt){\n  var v=0;\n  if(s.keys.l)v=-1;else if(s.keys.r)v=1;\n  if(v){s.goal=null;s.auto=false}\n  else if(s.goal!==null){if(Math.abs(s.goal-s.px)<1.5){s.px=s.goal;s.goal=null;if(s.auto)pet(t)}else v=s.goal>s.px?1:-1}\n  if(v){s.px=Math.max(8,Math.min(200,s.px+v*62*dt));s.face=v}\n  s.walking=!!v;\n  if(s.mode==='run'&&t-s.petAt>520){\n    var d=s.dogGoal-s.dx;if(Math.abs(d)<1.5){s.dx=s.dogGoal;s.mode='sit'}else{s.dx+=(d>0?1:-1)*Math.min(Math.abs(d),96*dt);s.dface=d>0?1:-1}\n  }else if(s.mode==='follow'&&t-s.petAt>520){\n    var want=s.px-s.face*17,e=want-s.dx;\n    if(Math.abs(e)>2){s.dx+=(e>0?1:-1)*Math.min(Math.abs(e),70*dt);s.dface=e>0?1:-1;s.dogMoving=true}else{s.dogMoving=false;s.dface=s.px>s.dx?1:-1}\n  }\n  if(s.mode==='sit')s.dface=s.px>s.dx?1:-1;\n  if(s.mode==='follow'&&!s.home&&s.px>=176){s.home=true;say.textContent=ENDLINE;sendB.hidden=false;if(window.ymir)ymir.height()}\n}\nfunction draw(t){\n  var dt=t-s.petAt,lit=s.pets>=3;\n  rect(0,0,240,62,'#ffc28b');rect(0,0,240,15,'#ffae8c');rect(0,15,240,8,'#ffb88a');\n  for(var y=-9;y<=9;y++){var w=Math.round(Math.sqrt(90-y*y));rect(51-w,22+y,2*w,1,'#fff6bd')}\n  for(var x=0;x<240;x++){var m=30+5*Math.sin(x/17)+4*Math.cos(x/9);rect(x,m,1,28,'#b78a84');rect(x,37+5*Math.sin(x/16),1,22,'#647c6b')}\n  [3,14,23,35,72,82,150,159,170,219,230,238].forEach(function(x){var h=13+x%17;for(var j=0;j<h;j++){var w=Math.floor(j*.34);rect(x-w,46-h+j,w*2+1,1,green)}});\n  rect(0,45,240,17,'#8aaa60');rect(0,50,240,8,'#e6bb76');\n  for(var j=0;j<90;j++)rect(j*71%240,46+j*13%16,2,1,['#749556','#ffda93','#d39e66','#66854e'][j%4]);\n  rect(185,26,24,22,ink);rect(186,27,22,20,'#f9cb84');rect(201,14,4,10,ink);\n  for(j=0;j<16;j++){rect(197-j,11+j,j*2+1,1,ink);if(j>2)rect(199-j,11+j,j*2-3,1,'#b8543d')}\n  rect(188,34,7,14,ink);rect(199,32,7,7,ink);rect(200,33,5,5,lit?'#fffb94':'#ef9657');\n  for(j=0;j<3;j++)sprite(6+10*j,5,heart,{x:j<s.pets?red:'#fff4ce'});\n  // the dog\n  var moving=s.mode==='run'&&dt>520||s.mode==='follow'&&s.dogMoving;\n  var dy=52-(quiet?0:(s.pets&&dt<420?Math.round(6*Math.sin(Math.PI*dt/420)):moving?Math.round(2*Math.abs(Math.sin(t/85))):0));\n  var X=Math.round(s.dx);\n  rect(X-9,52,19,2,'#a57854');g.save();g.translate(X,dy);g.scale(s.dface>0?-2:2,2);\n  var wag=quiet||!s.on?0:Math.round(Math.sin(t/(dt<700?42:170))*1.4);\n  rect(4,-7+wag,3,4,ink);rect(5,-7+wag,1,3,cream);sprite(-7,-13,dog,{'#':ink,o:orange,w:cream,r:red});if(s.pets&&dt<780)rect(-1,-6,2,2,'#fa7476');g.restore();\n  if(s.pets&&dt<900)sprite(X-3,dy-34-(quiet?0:dt/100),heart,{x:red});\n  // you\n  var P=Math.round(s.px),f=s.walking&&!quiet?Math.floor(t/130)%2:0;\n  rect(P-7,52,14,2,'#a57854');g.save();g.translate(P,54);g.scale(s.face>0?2:-2,2);\n  sprite(-3,-12,man[f],{'#':ink,h:'#6b4a3a',s:'#f6c9a0',b:'#3f7f8c',p:'#4b3b5a'});g.restore();\n  if(s.home)sprite(189,24,heart,{x:red});\n}\nfunction busy(t){return s.keys.l||s.keys.r||s.goal!==null||s.mode==='run'||s.mode==='follow'&&(s.dogMoving||t-s.petAt<900)||t-s.petAt<900}\nvar raf=0;\nfunction frame(t){\n  var dt=Math.min(.05,(t-s.last)/1000);s.last=t;step(t,dt);draw(t);\n  raf=(!quiet&&s.on||busy(t))?requestAnimationFrame(frame):0;\n}\nfunction wake(){s.on=true;if(!raf){s.last=performance.now();raf=requestAnimationFrame(frame)}}\nfunction key(e,down){\n  var k=e.key;\n  if(k==='ArrowLeft'||k==='a'||k==='A'){s.keys.l=down}else if(k==='ArrowRight'||k==='d'||k==='D'){s.keys.r=down}\n  else if(down&&(k===' '||k==='Enter'||k==='ArrowUp')&&e.target===c){pet(performance.now())}else return;\n  if(e.target===c||k.indexOf('Arrow')===0)e.preventDefault();\n  wake();\n}\naddEventListener('keydown',function(e){key(e,true)});\naddEventListener('keyup',function(e){key(e,false)});\naddEventListener('blur',function(){s.keys={}});\nfunction point(e){var r=c.getBoundingClientRect();s.auto=false;s.goal=Math.max(8,Math.min(200,(e.clientX-r.left)/r.width*240));wake()}\nvar held=false;\nc.addEventListener('pointerdown',function(e){held=true;c.focus();point(e)});\nc.addEventListener('pointermove',function(e){if(held)point(e)});\naddEventListener('pointerup',function(){held=false});\naddEventListener('pointercancel',function(){held=false});\npetB.onclick=function(){pet(performance.now())};\nsendB.onclick=function(){ymir.send(SEND)};\ndraw(0);\n})();\n</script>\n```",
+    "useful": true
+   },
+   "live": [
+    "Built a small test level",
+    "Added petting to the dog"
+   ]
+  },
+  {
+   "match": {
+    "agent": "forge",
+    "kind": "reply",
+    "contains": "It works. Add it to the game."
+   },
+   "reply": {
+    "reply": "It goes into the next patch. One thing first: the dog needs a sound when petted. Wren's patch notes will name it.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "New job, every weekday"
+   },
+   "reply": {
+    "reply": "Eli takes it. Eli runs every weekday at 09:30 and posts in #reviews. First drafts tomorrow at 09:30.",
+    "create_agent": {
+     "handle": "eli",
+     "name": "Eli",
+     "title": "review replies",
+     "charter": "Goal: Every negative review on Steam gets a kind reply within a day.\n\nRecurring: Weekdays 09:30. Reads new negative reviews, drafts one reply each.\n\nRules: Juno posts the replies herself. Never promise a date for a fix.",
+     "schedule": "weekdays:09:30",
+     "model": "sonnet",
+     "kind": "task",
+     "access": {
+      "level": "read"
+     }
+    },
+    "promote": {
+     "name": "reviews"
+    },
+    "useful": true
+   },
+   "live": [
+    "Found no reply agent",
+    "Wrote the job description",
+    "Set weekdays 09:30 in #reviews"
+   ]
+  },
+  {
+   "match": {
+    "agent": "hugo",
+    "kind": "scheduled"
+   },
+   "reply": {
+    "reply": "@Odin new point from Gullhollow Audio. Three tracks by Jan 29 as planned, or four tracks with a theme for the dog, if the date moves to Feb 12. Needs a choice.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "pixel",
+    "kind": "watch"
+   },
+   "reply": {
+    "reply": "One fact from the reviews: the dog is what players mention most. 148 of 412 reviews.",
+    "useful": true
+   },
+   "prompt": "Odin new point from Gullhollow Audio. Th"
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "reply",
+    "contains": "Odin new point from Gullhollow Audio. Th"
+   },
+   "reply": {
+    "reply": "@Juno, we need your call on the music plan.\n\n- Jan 29: three tracks. Update ships on time.\n- Feb 12: four tracks. Theme for the dog. Update two weeks later.",
+    "actions": [
+     {
+      "label": "Choose 3 tracks",
+      "payload": {
+       "choice": "s8-c1"
+      }
+     },
+     {
+      "label": "Choose dog tracks Feb 12",
+      "payload": {
+       "choice": "s8-c2"
+      }
+     },
+     {
+      "label": "Let me think",
+      "payload": {
+       "choice": "s8-c3"
+      }
+     }
+    ],
+    "tag_user": true,
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "odin",
+    "kind": "action"
+   },
+   "reply": {
+    "reply": "Done. @Hugo, add the tracks to the plan: three by Jan 29.",
+    "useful": true
+   },
+   "prompt": "s8-c1"
+  },
+  {
+   "match": {
+    "agent": "hugo",
+    "kind": "reply",
+    "contains": "Done. @Hugo, add the tracks to the plan"
+   },
+   "reply": {
+    "reply": "Three tracks by Jan 29 are in the plan. The first arrives Monday.",
+    "useful": true
+   }
+  },
+  {
+   "match": {
+    "agent": "pixel",
+    "kind": "reply",
+    "contains": "Pixel Can I see the Steam numbers per we"
+   },
+   "reply": {
+    "reply": "Weekly revenue went from $3,463 (week of Nov 2) to $5,816 (week of Dec 7), up 68%. The rise started with the patch in the week of Nov 16. The best week was Nov 30.\n\n| Week | Players | Wishlists | Copies | Revenue |\n|:--|--:|--:|--:|--:|\n| Nov 2 | 3,240 | 22,010 | 231 | $3,463 |\n| Nov 9 | 3,410 | 22,390 | 256 | $3,837 |\n| Nov 16 | 3,890 | 22,950 | 318 | $4,767 |\n| Nov 23 | 4,360 | 23,640 | 377 | $5,651 |\n| Nov 30 | 4,520 | 24,020 | 401 | $6,011 |\n| Dec 7 | 4,470 | 24,330 | 388 | $5,816 |\n\n```chart\n{\"type\": \"bar\", \"title\": \"Revenue per week (USD)\", \"x\": [\"Nov 2\", \"Nov 9\", \"Nov 16\", \"Nov 23\", \"Nov 30\", \"Dec 7\"], \"series\": [{\"name\": \"revenue\", \"values\": [3463, 3837, 4767, 5651, 6011, 5816]}]}\n```",
+    "useful": true
+   },
+   "live": [
+    "Read six weeks from Steam",
+    "Added up revenue per week"
+   ]
   }
  ]
 }
