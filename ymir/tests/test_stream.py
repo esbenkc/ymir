@@ -241,8 +241,9 @@ class FakeClaudeTest(HomeCase):
         argv = self.seen()["argv"]
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        twin = ["PowerShell(curl -s *)"] if os.name == "nt" else []     # Claude Code's shell tool on Windows
         self.assertEqual(argv[argv.index("--allowedTools") + 1].split(","),
-                         list(stream.READ_TOOLS) + ["Bash(curl -s *)"])
+                         list(stream.READ_TOOLS) + ["Bash(curl -s *)"] + twin)
         self.assertNotIn("--dangerously-skip-permissions", argv)
         self.assertEqual(Path(self.seen()["cwd"]).resolve(), self.d.resolve())
 

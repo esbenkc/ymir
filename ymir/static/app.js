@@ -2774,15 +2774,13 @@
     let pre = null;
     try { pre = sessionStorage.getItem("ymir-prefill"); sessionStorage.removeItem("ymir-prefill"); } catch (e) { /* no storage */ }
     if (pre) MAIN.prefillText(pre);
-    if (o.show || o.model_waits || o.update) { try { T = await (await fetch("static/strings.json")).json(); } catch (e) { /* ids show */ } }
+    if (o.show || o.model_waits) { try { T = await (await fetch("static/strings.json")).json(); } catch (e) { /* ids show */ } }
     const t = (id) => T[id] || `[${id}]`;
     const put = (id, on, make) => {
       const old = document.getElementById(id);
       if (old) old.remove();
       if (on) make();
     };
-    put("update-bar", o.update, () => $("#main").prepend(h("a", { id: "update-bar", class: "setup-bar", href: o.update.url,
-      target: "_blank", rel: "noopener", text: `${t("update.available")} ${o.update.version}` })));
     put("setup-bar", o.show, () => $("#main").prepend(h("a", { id: "setup-bar", class: "setup-bar", href: "welcome",
       text: `${t("onb.bar.finish")} (${4 - o.todo} / 4)` })));
     put("no-model", o.model_waits, () => $("#main-compose").before(h("div", { id: "no-model", class: "no-model" },

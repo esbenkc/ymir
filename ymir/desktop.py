@@ -182,7 +182,7 @@ def main(argv: Optional[list] = None) -> int:
     except ImportError:
         print("ymir-desktop needs pywebview: pip install 'ymir-office[desktop]'", file=sys.stderr)
         return 2
-    from . import __version__, demo, llm, onboarding, server, stream, update, worker
+    from . import __version__, demo, llm, onboarding, server, stream, worker
     osdep.die_with_children()
     port = demo.pick_port(HOST, int(os.environ.get("YMIR_PORT") or server.DEFAULT_PORT))
     os.environ["YMIR_HOST"], os.environ["YMIR_PORT"] = HOST, str(port)   # agents.base_url() reads these
@@ -217,7 +217,6 @@ def main(argv: Optional[list] = None) -> int:
 
     def helpers() -> None:
         threading.Thread(target=keep_storage, args=(window, port, stop), name="storage", daemon=True).start()
-        threading.Thread(target=update.watch, args=(stop,), name="update", daemon=True).start()
         if os.environ.get("YMIR_DESKTOP_TEST"):
             threading.Thread(target=test_driver, args=(window, home, stop), name="test", daemon=True).start()
 

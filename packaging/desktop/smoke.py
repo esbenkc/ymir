@@ -226,7 +226,10 @@ class Home:
         for f in self.dir.rglob("*"):
             if not f.is_file() or "webview" in f.parts or f.suffix in (".db", ".db-wal", ".db-shm"):
                 continue
-            body = f.read_text(encoding="utf-8", errors="replace")[:200000].lower() if f.stat().st_size < 2e6 else ""
+            try:
+                body = f.read_text(encoding="utf-8", errors="replace")[:200000].lower() if f.stat().st_size < 2e6 else ""
+            except OSError:              # a lock file the running app holds (Windows): it has no content to read
+                body = ""
             if re.search(r"token|credential|oauth", f.name.lower()) or re.search(r"sk-ant|oauth_token|refresh_token", body):
                 hits.append(str(f.relative_to(self.dir)))
         return hits
@@ -246,6 +249,7 @@ class Smoke:
                                         "download_bytes": self.installer.stat().st_size}
         self.app = self.cli = Path()
         self.stub = self.make_stub(self.work / "stub")
+        self.before = self.traces()
 
     # ------------------------------------------------------------ plumbing
 
@@ -312,6 +316,70 @@ class Smoke:
         except Exception as e:  # noqa: BLE001  (a row that broke is a FAIL with its reason; the next rows still run)
             r.check("ran without an error", "", repr(e))
         r.done()
+
+    def places(self) -> List[Path]:
+        """Every folder outside YMIR_HOME where a desktop app of this kind is known to leave files."""
+        home = Path.home()
+        if WIN:
+            local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+            roam = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming")
+            return [local, local / "Programs", roam, roam / "Microsoft" / "Windows" / "Start Menu" / "Programs",
+                    home / "Desktop", home]
+        lib = home / "Library"
+        return [lib / n for n in ("Application Support", "Caches", "WebKit", "Preferences", "LaunchAgents",
+                                  "Saved Application State", "HTTPStorages", "Cookies", "Logs",
+                                  "Application Scripts", "Containers")] + [home]
+
+    def traces(self) -> List[str]:
+        """Paths in places() (two levels deep) whose name points at this app, plus the Windows uninstall key."""
+        words = re.compile(r"ymir|pywebview|useymir", re.I)
+        hits = set()
+        for root in self.places():
+            try:
+                kids = list(root.iterdir())
+            except OSError:
+                continue
+            for k in kids:
+                if words.search(k.name):
+                    hits.add(str(k))
+                elif k.is_dir() and root != Path.home():
+                    try:
+                        hits.update(str(g) for g in k.iterdir() if words.search(g.name))
+                    except OSError:
+                        pass
+        if WIN:
+            q = run(["reg", "query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall", "/s", "/f", "Ymir"])
+            hits.update(ln.strip() for ln in q.stdout.splitlines() if ln.startswith("HKEY"))
+        keep = str(Path.home() / ".ymir")
+        return sorted(h for h in hits if h != keep and not h.startswith(str(self.work)))
+
+    def uninstall(self) -> None:
+        """Remove the app the way its user does, then look for what is left outside YMIR_HOME. Fills uninstall, B11."""
+        def scan(r: Row) -> None:
+            self.sweep()
+            root = self.app if self.app.is_dir() else self.app.parent
+            r.log(f"traces before this run installed anything: {len(self.before)} {self.before}")
+            shutil.rmtree(root)                                         # macOS: the app in the Trash; Windows: the folder
+            r.check("the app folder is gone", False, root.exists())
+            left = [p for p in self.traces() if p not in self.before]
+            r.log(f"leftover_paths={len(left)}")
+            for p in left:
+                r.log(f"left: {p}")
+            r.check("paths left outside YMIR_HOME", 0, len(left))
+            homes = [str(p.parent) for p in (self.work / ODD).glob("*/ymir.db")]
+            r.check("the office data is still there", True, len(homes) >= 3)
+            r.log(f"data kept in {len(homes)} YMIR_HOME folders, e.g. {homes[:1]}")
+        self.row("uninstall", scan)
+        for name in ("result.json", "log"):
+            src = self.out / f"uninstall.{name}"
+            if src.exists():
+                data = src.read_bytes()
+                if name == "result.json":
+                    d = json.loads(data)
+                    d["row"] = "B11"
+                    data = json.dumps(d, indent=1).encode()
+                (self.out / f"B11.{name}").write_bytes(data)
+        self.status["B11"] = self.status.get("uninstall", "FAIL")
 
     def diagnose(self, h: Home) -> None:
         """The app did not come up: print what the machine says about it (runner log only)."""
@@ -443,6 +511,17 @@ class Smoke:
             r.check("the log names the folder", True, ODD in h.log())
             r.shot()
         self.row("B7", b7)
+
+        def b6(r: Row) -> None:
+            lines = [ln for ln in h.log().splitlines() if "update check" in ln]
+            r.log("the update feed of this run is a dead local port; app log: " + " | ".join(lines))
+            r.check("the update check failed with one log line", 1, sum("update check failed" in ln for ln in lines))
+            r.check("the window opened all the same", "PASS", self.status.get("B5"))
+            r.check("the demo works without the network", "PASS", self.status.get("demo"))
+            r.check("no error on the app's stderr", "", (h.dir / "app-stderr.log").read_text(encoding="utf-8", errors="replace")[-400:]
+                    if (h.dir / "app-stderr.log").exists() else "")
+            r.shot()
+        self.row("B6", b6)
 
         port = h.info().get("port") or 0
         for step in ("model", "you", "first"):
@@ -739,7 +818,9 @@ class Smoke:
             bak = h9.dir / "onboarding.json.bak"
             r.log(f"kept: {bak.name} = {bak.read_text(encoding='utf-8') if bak.exists() else '(missing)'}")
             r.check("the cut file is kept as .bak", '{"v": 1, "s', bak.read_text(encoding="utf-8") if bak.exists() else "")
-            r.check("the first-run screen shows four open rows", 4, h9.api("/api/onboarding")["todo"])
+            ob = h9.api("/api/onboarding")
+            r.check("the first run starts over: demo, you and first are open", ["todo", "todo", "todo"],
+                    [ob["steps"][s]["state"] for s in ("demo", "you", "first")])
             r.check("no error page in the window", True, h9.until("document.querySelectorAll('.row').length === 4"))
             r.log("app log: " + " | ".join(ln for ln in h9.log().splitlines() if "unreadable" in ln))
             r.shot()
@@ -752,8 +833,10 @@ class Smoke:
     def main(self) -> int:
         self.row("install", self.install)
         self.sweep()
-        if self.app.exists():
-            for part in (self.p1, self.p3, self.p4, self.breaks):
+        if self.status.get("install") != "PASS":
+            print("the installed app did not come up: the other rows are not run (they would only time out)", flush=True)
+        else:
+            for part in (self.p1, self.p3, self.p4, self.breaks, self.uninstall):
                 try:
                     part()
                 except Exception as e:  # noqa: BLE001  (one scenario that broke must not hide the others)

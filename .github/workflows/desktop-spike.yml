@@ -57,6 +57,10 @@ jobs:
             (cd build/dist && 7z a -tzip -mx=9 "../../out/Ymir-${{ matrix.label }}.zip" Ymir > /dev/null)
           fi
           ls -l out
+      - name: A screen that fits the window (Windows runner default is 1024x768)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Smoke (install it, start it like a person, press the buttons, quit it)
         env:
           YMIR_BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
