@@ -275,7 +275,8 @@ class Smoke:
             out = run(["powershell", "-NoProfile", "-Command", ps]).stdout
         else:
             out = run(["ps", "-axo", "pid=,command="], timeout=30).stdout
-        roots = [str(self.app.parent if WIN else self.app).lower(), "stub_claude", str(self.work / "stub").lower()]
+        roots = [str(self.app.parent if WIN else self.app).lower(), "stub_claude", str(self.work / "stub").lower(),
+                 str(self.work / "late").lower()]
         mine = str(os.getpid())
         return [ln.strip() for ln in out.splitlines()
                 if any(r in ln.lower() for r in roots) and ln.split()[:1] != [mine] and "smoke.py" not in ln]
@@ -380,7 +381,7 @@ class Smoke:
 
         def row(r: Row) -> None:
             st = h.start(feed)
-            before = len(h.api("/api/children?parent=general")["messages"])
+            before = {m["id"] for m in h.api("/api/children?parent=general")["messages"]}
             old = re.search(r"Ymir (\S+) serving", h.new_log())
             r.check("the window loaded", True, st["loaded"])
             r.check("the bar with the new version is in the window", True,
@@ -401,7 +402,9 @@ class Smoke:
             r.check("version before", self.numbers.get("version", ""), old.group(1) if old else "")
             r.check("version after installing the new file over the old one", self.next_version, new.group(1) if new else "")
             r.check("the window loaded again", True, st2["loaded"])
-            r.check("the office kept its messages", before, len(h.api("/api/children?parent=general")["messages"]))
+            after = {m["id"] for m in h.api("/api/children?parent=general")["messages"]}
+            r.log(f"messages before the update: {sorted(before)}; after: {sorted(after)}")
+            r.check("every message from before the update is still there", True, bool(before) and before <= after)
             time.sleep(6)
             r.check("no update bar any more", True, h.js("!document.getElementById('update-bar')"))
             r.shot()
@@ -426,15 +429,20 @@ class Smoke:
                 r.check("the file carries the internet mark (Zone.Identifier 3)", True, "ZoneId=3" in mark)
                 sig = run(["powershell", "-NoProfile", "-Command",
                            f"(Get-AuthenticodeSignature -LiteralPath '{copy}').Status"]).stdout.strip()
-                run(["powershell", "-NoProfile", "-Command", f"Start-Process -FilePath '{copy}'"])   # a double click
-                time.sleep(10)
+                # A double click (ShellExecute). Windows may hold it behind its own dialog, so do not wait for it.
+                # /S: if Windows lets it through, the installer shows no window and starts no app.
+                click = subprocess.Popen(["powershell", "-NoProfile", "-Command",
+                                          f"Start-Process -FilePath '{copy}' -ArgumentList '/S'"])
+                time.sleep(12)
                 titles = run(["powershell", "-NoProfile", "-Command",
                               "Get-Process | Where-Object {$_.MainWindowTitle} | ForEach-Object "
                               "{ \"$($_.ProcessName): $($_.MainWindowTitle)\" }"]).stdout.strip().splitlines()
                 r.shot()
                 r.log(f"dialog=windows on screen 10 s after the double click: {titles}")
                 r.log(f"signature status of the file: {sig}")
+                r.log(f"the double click returned by itself within 12 s: {click.poll() is not None}")
                 r.check("signature status", "NotSigned" if not os.environ.get("WINDOWS_CERT_PFX") else "Valid", sig)
+                click.kill()
                 run(["taskkill", "/F", "/IM", copy.name])
                 run(["taskkill", "/F", "/IM", "smartscreen.exe"])
             else:
@@ -447,9 +455,11 @@ class Smoke:
                 got = run(["xattr", "-p", "com.apple.quarantine", str(copy)]).stdout.strip()
                 r.check("the app carries the internet mark (quarantine)", True, got.startswith("0083"))
                 verdict = run(["spctl", "-a", "-vv", str(copy)])
-                run(["open", str(copy)])                                 # a double click in the Finder
-                time.sleep(10)
+                click = subprocess.Popen(["open", str(copy)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(12)                                           # a double click in the Finder; it may wait
                 r.shot()
+                r.log(f"`open` returned by itself within 12 s: {click.poll() is not None}")
+                click.kill()
                 started = [p for p in run(["ps", "-axo", "pid=,command="]).stdout.splitlines() if str(copy) in p]
                 r.log(f"dialog=see the picture; Gatekeeper's own verdict (spctl): {(verdict.stdout + verdict.stderr).strip()}")
                 r.log(f"the app started by itself: {bool(started)}")
@@ -869,7 +879,8 @@ class Smoke:
             h.ymir("post", "--as", "you", "smoke: a turn that hangs")
             started = wait(lambda: (h.dir / "stub-turn.pid").exists(), 60)
             running = self.procs()
-            r.check("a turn was running", True, bool(started) and any("stub" in p.lower() for p in running))
+            turn = [p for p in running if "stub" in p.lower() or str(self.work / "late").lower() in p.lower()]
+            r.check("a turn was running", True, bool(started) and bool(turn))
             port = h.info().get("port") or 0
             how = h.quit()
             after = self.after_quit(port)

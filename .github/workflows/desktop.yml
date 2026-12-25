@@ -115,11 +115,13 @@ jobs:
             --next-installer "out/next/Ymir-$NEXT-${{ matrix.target }}.$ext" --next-version "$NEXT" \
             --target "${{ matrix.target }}" --out out/proof --work "$RUNNER_TEMP/ymir-smoke"
 
+      # Named after the target, so `gh run download RUN -n mac-arm64 -n mac-x64 -n win-x64 -D proof/artifacts/RUN`
+      # gives the layout the proof matrix reads: <run id>/<target>/<row>.result.json
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: proof-${{ matrix.target }}
-          path: out/proof
+          name: ${{ matrix.target }}
+          path: out/proof/${{ matrix.target }}
           retention-days: 30
       - uses: actions/upload-artifact@v7
         with:

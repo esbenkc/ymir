@@ -231,9 +231,12 @@ def main(argv: Optional[list] = None) -> int:
     webview.start(helpers, private_mode=MAC, storage_path=str(home / "webview"))
     log.info("window closed: stopping")
     if MAC and getattr(sys, "frozen", False):
-        import shutil
-        for name in ("Caches", "WebKit", "HTTPStorages"):
-            shutil.rmtree(Path.home() / "Library" / name / BUNDLE_ID, ignore_errors=True)
+        # macOS makes cache folders for the app's web view under ~/Library, and the web view's helper processes
+        # still write there for a moment after the window is gone. A small shell removes them 3 s from now.
+        import subprocess
+        gone = [str(Path.home() / "Library" / name / BUNDLE_ID) for name in ("Caches", "WebKit", "HTTPStorages")]
+        subprocess.Popen(["/bin/sh", "-c", 'sleep 3; rm -rf "$@"', "sh", *gone], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     stop.set()
     onboarding.demo_stop()
     if w:
