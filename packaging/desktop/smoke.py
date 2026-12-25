@@ -404,7 +404,7 @@ class Smoke:
                 print("$", cmd[0], "failed:", repr(e), flush=True)
         try:                                                           # the same program, started directly: its stderr
             p = subprocess.run([str(self.app / "Contents" / "MacOS" / "ymir-desktop")], capture_output=True, text=True,
-                               env=dict(os.environ, **h.env(), YMIR_HOME=str(self.work / "direct-home")), timeout=25)
+                               env={**os.environ, **h.env(), "YMIR_HOME": str(self.work / "direct-home")}, timeout=25)
             print("direct start: exit", p.returncode, (p.stdout + p.stderr)[-3000:], flush=True)
         except subprocess.TimeoutExpired as e:
             print("direct start: still running after 25 s (so it starts when not opened by LaunchServices)",

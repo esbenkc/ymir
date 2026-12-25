@@ -28,7 +28,9 @@ exe_gui = EXE(PYZ(gui.pure), gui.scripts, [], exclude_binaries=True, name="ymir-
 exe_cli = EXE(PYZ(cli.pure), cli.scripts, [], exclude_binaries=True, name="ymir", console=True, upx=False)
 folder = COLLECT(exe_gui, gui.binaries, gui.datas, exe_cli, cli.binaries, cli.datas, name="Ymir", upx=False)
 if sys.platform == "darwin":
+    # BUNDLE takes its settings from the last program of the folder (the console one): name the window program.
     app = BUNDLE(folder, name="Ymir.app", icon=icon, bundle_identifier="com.useymir.desktop", version=__version__,
-                 info_plist={"CFBundleShortVersionString": __version__, "CFBundleVersion": __version__,
+                 info_plist={"CFBundleExecutable": "ymir-desktop", "LSBackgroundOnly": False,
+                             "CFBundleShortVersionString": __version__, "CFBundleVersion": __version__,
                              "NSHighResolutionCapable": True, "LSMinimumSystemVersion": "11.0",
                              "LSApplicationCategoryType": "public.app-category.productivity"})
