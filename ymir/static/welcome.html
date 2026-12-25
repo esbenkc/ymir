@@ -15,11 +15,11 @@
   </script>
   <style>
     body{overflow:auto;background:var(--paper)}
-    .wel{max-width:680px;margin:0 auto;padding:56px 24px 40px}
-    .wel h1{margin:0 0 6px;font-size:28px;font-weight:650;letter-spacing:-.02em}
-    .wel .sub{margin:0 0 28px;color:var(--moss)}
-    .rows{display:flex;flex-direction:column;gap:12px}
-    .row{display:grid;grid-template-columns:22px 1fr;gap:4px 14px;padding:18px 20px;background:var(--surface);
+    .wel{max-width:680px;margin:0 auto;padding:clamp(16px,5vh,56px) 24px 24px}
+    .wel h1{margin:0 0 4px;font-size:clamp(20px,4vh,28px);font-weight:650;letter-spacing:-.02em}
+    .wel .sub{margin:0 0 clamp(10px,3vh,28px);color:var(--moss)}
+    .rows{display:flex;flex-direction:column;gap:clamp(6px,1.4vh,12px)}
+    .row{display:grid;grid-template-columns:22px 1fr;gap:2px 14px;padding:clamp(9px,2vh,18px) 20px;background:var(--surface);
       border:1px solid var(--line);border-radius:14px}
     .row .light{width:12px;height:12px;margin-top:6px;border-radius:50%;background:var(--sage)}
     .row[data-state="done"] .light{background:var(--cs-good)}
@@ -27,7 +27,9 @@
     .row[data-light="amber"] .light{background:var(--cs-warn)}
     .row[data-light="red"] .light{background:var(--cs-bad)}
     .row h2{margin:0;font-size:16px;font-weight:600}
-    .row .body{grid-column:2;display:flex;flex-direction:column;gap:10px;color:var(--moss)}
+    .row .body{grid-column:2;display:flex;flex-direction:column;gap:clamp(4px,1.2vh,10px);color:var(--moss)}
+    .row details summary{cursor:pointer;color:var(--sage);font-size:13px}
+    .row .fact{display:flex;flex-wrap:wrap;gap:4px 12px}
     .row .body p{margin:0}
     .row .acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
     .row .fact{font-size:13px;color:var(--sage);overflow-wrap:anywhere}
@@ -35,7 +37,7 @@
     .row .cs-in{width:100%;max-width:420px}
     .row textarea.cs-in{min-height:76px;max-width:none;padding:8px 10px;resize:vertical}
     .link{background:none;border:0;padding:0;color:var(--sage);cursor:pointer;text-decoration:underline}
-    .foot{display:flex;justify-content:flex-end;margin-top:22px}
+    .foot{display:flex;justify-content:flex-end;margin-top:clamp(8px,2vh,22px)}
     .demo{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--surface)}
     .demo-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 16px;
       background:var(--ink);color:var(--surface);font-size:14px}

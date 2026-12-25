@@ -38,16 +38,18 @@
   function demoRow(st) {
     return [h("p", { text: t(st === "done" ? "onb.demo.done" : "onb.demo.line") }),
       h("div", { class: "acts" },
-        h("button", { class: "cs-btn" + (st === "todo" ? "" : " outline"), type: "button", id: "demo-open",
+        h("button", { class: "cs-btn " + (st === "todo" ? "primary" : "outline"), type: "button", id: "demo-open",
           text: t("onb.demo.button"), onclick: openDemo }),
         st === "todo" ? skip("demo") : null)];
   }
 
   function modelRow(st, row) {
     const p = S.probe || {};
-    const fact = (text) => h("div", { class: "fact", text });
+    // The path holds the user's login name and people post pictures of a first run: it stays behind a fold.
+    const fact = (text, path) => h("div", { class: "fact" }, h("span", { text }),
+      path ? h("details", {}, h("summary", { text: t("onb.model.details") }), h("span", { text: path })) : null);
     if (p.state === "ready") {
-      return [h("p", { text: t("onb.model.ready") }), fact(`${p.bin} · ${p.version} · ${p.auth || ""}`),
+      return [h("p", { text: t("onb.model.ready") }), fact(`${p.version} · ${p.auth || ""}`, p.bin),
         ["api_key", "third_party"].includes(p.auth) ? h("p", { text: t("onb.model.ready_api_cost") }) : null];
     }
     if (p.state === "checking") {
@@ -61,18 +63,18 @@
     if (p.state === "signed_out") {
       const waiting = S.login && S.login.running;
       return [h("p", { text: t(waiting ? "onb.model.signin_waiting" : "onb.model.signed_out") }),
-        fact(`${p.bin} · ${p.version}`),
+        fact(p.version, p.bin),
         h("div", { class: "acts" },
-          h("button", { class: "cs-btn", type: "button", id: "model-signin", text: t("onb.model.signin_button"),
+          h("button", { class: "cs-btn primary", type: "button", id: "model-signin", text: t("onb.model.signin_button"),
             disabled: waiting, onclick: () => act("/login", {}) }),
           S.login && S.login.ended ? h("button", { class: "cs-btn outline", type: "button", id: "model-terminal",
             text: t("onb.model.signin_terminal"), onclick: () => act("/login", { action: "terminal" }) }) : null,
           again, tail)];
     }
-    if (p.state === "error") return [h("p", { text: t("onb.model.error") }), fact(p.bin || ""), h("div", { class: "acts" }, again, tail)];
+    if (p.state === "error") return [h("p", { text: t("onb.model.error") }), fact("", p.bin), h("div", { class: "acts" }, again, tail)];
     return [h("p", { text: t("onb.model.missing") }),
       h("div", { class: "acts" },
-        h("a", { class: "cs-btn", id: "model-get", href: INSTALL_URL, target: "_blank", rel: "noopener",
+        h("a", { class: "cs-btn primary", id: "model-get", href: INSTALL_URL, target: "_blank", rel: "noopener",
           text: t("onb.model.get_button") }), again, tail)];
   }
 
@@ -84,8 +86,10 @@
     about.value = S.about || "";
     const save = () => name.value.trim() && act("/profile", { name: name.value, about: about.value });
     name.addEventListener("keydown", (e) => { if (e.key === "Enter") save(); });
-    return [name, about, h("div", { class: "acts" },
-      h("button", { class: "cs-btn" + (st === "todo" ? "" : " outline"), type: "button", id: "you-save",
+    const more = h("details", { class: "about" }, h("summary", { text: t("onb.you.about_label") }), about);
+    if (S.about) more.open = true;
+    return [name, more, h("div", { class: "acts" },
+      h("button", { class: "cs-btn " + (st === "todo" ? "primary" : "outline"), type: "button", id: "you-save",
         text: t("onb.you.save"), onclick: save }), st === "todo" ? skip("you") : null)];
   }
 
