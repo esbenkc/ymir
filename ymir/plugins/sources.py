@@ -7,28 +7,35 @@ The source is bound on the worker's side, from the message that started the turn
 decide it: an id, a "source:" tail or "(the user said)" inside the lesson changes nothing.
 
 States:
-    HUMAN                the lesson is whole sentences of a human message that came from the app window (or a linked
-                         chat) and started this turn; or the human confirmed the rule; or made it by a click
-    AFTER_HUMAN_MESSAGE  such a message started the turn, but the words are the agent's own
+    HUMAN                the lesson is the whole human message that came from the app window (or a linked chat) and
+                         started this turn; or the human confirmed the rule; or made it by a click
+    AFTER_HUMAN_MESSAGE  such a message started the turn, but the lesson is not the whole message: the agent's own
+                         words, or a part that the agent picked
     MADE_BY_AGENT        every other trigger: an agent, a hook, the system, a schedule, a deleted message, or a human
                          message that did not come from the window (another program posted or edited it)
     FROM_AGENT           the words of another agent, with no human source. Held: kept out of the prompt
-    NO_SOURCE_OLD        the line was in memory.md before this plugin first saw the agent
-    ADDED_OUTSIDE        the line appeared in memory.md later, with no lesson stored by the core
+    NO_SOURCE_OLD        the line was in the memory.md of an agent that is older than this plugin's first run, when
+                         the plugin first saw that agent
+    ADDED_OUTSIDE        the line appeared in memory.md with no lesson stored by the core. Held when the agent was
+                         made after the plugin's first run, or when the words are another agent's own rule
 
-A held rule and a rule the human deleted are taken out of the memory block of the agent's prompt. The file itself
-is not changed by this plugin.
+A held rule and a rule the human deleted are taken out of memory.md: the plugin writes the file again without that
+line and keeps the line in its row. A confirm or an undelete puts the line back at the end of the file. The memory
+block of the prompt is filtered too, as a second line.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from .. import store
-from . import ensure
+from . import call, ensure
 
 STATIC = Path(__file__).parent / "sources_ui"
 UI = ["sources.css", "sources.js"]
@@ -44,7 +51,6 @@ NOT_HUMAN = (BY_AGENT, OUTSIDE, FROM_AGENT)     # a rule in one of these has no 
 # words kept by a second agent are a rule that went from agent to agent, whatever started either turn.
 UNCONFIRMED = NOT_HUMAN + (AFTER_HUMAN,)
 
-TRUSTED_VIA = ("app", "bridge")   # the two ways a message is known to be the human's (see store.VIA)
 HUMAN_KINDS = ("human", "person")  # the office owner; another human (a host may have this kind). No other kind counts
 QUOTE_WORDS = 3                   # a quote needs one sentence of at least this many words
 RUN_WORDS = 6                     # this many words in a row from another agent's message = its words
@@ -74,20 +80,29 @@ CREATE TABLE IF NOT EXISTS sources_rules(
   came_back_deleted_at REAL,                -- when the human deleted the rule that came back
   held INTEGER NOT NULL DEFAULT 0,
   seen_in TEXT NOT NULL DEFAULT '[]',
-  gone_at REAL,                             -- the line left memory.md
-  gone_why TEXT NOT NULL DEFAULT ''         -- trimmed (the core, for size) | removed
+  gone_at REAL,                             -- the line left memory.md, and not by this plugin
+  gone_why TEXT NOT NULL DEFAULT '',        -- trimmed (the core, for size) | removed
+  out_at REAL                               -- this plugin took the line out of memory.md (held or deleted)
 );
 CREATE INDEX IF NOT EXISTS sources_rules_agent ON sources_rules(agent, key);
 CREATE TABLE IF NOT EXISTS sources_agents(agent TEXT PRIMARY KEY, first_seen REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS sources_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sources_acts(
   id INTEGER PRIMARY KEY AUTOINCREMENT, rule INTEGER NOT NULL, act TEXT NOT NULL, at REAL NOT NULL,
   window INTEGER NOT NULL);
 """
 
+
+
+def trusted_via() -> Tuple[str, ...]:
+    """The ways in which a message is known to be the human's. The host says which (store.VIA_HUMAN); a host that
+    does not say: the app window and a linked chat. Read at each call."""
+    return tuple(getattr(store, "VIA_HUMAN", ("app", "bridge")))
+
+
 # ---------------------------------------------------------------- text
 
 _DATE = re.compile(r"^-\s+\d{4}-\d{2}-\d{2}:\s*")
-_SENT = re.compile(r"(?<=[.!?])\s+|\n+")
 _MENTION = re.compile(r"^(?:@[\w-]+[,:]?\s+)+")
 _TAIL = " \t.!?;:,"
 
@@ -97,25 +112,12 @@ def norm(text: str) -> str:
     return " ".join(str(text).casefold().split()).rstrip(_TAIL)
 
 
-def sentences(text: str, mentions: bool = False) -> List[str]:
-    """The normalized sentences of a text. mentions: drop @names at the start of a sentence (how a message
-    addresses an agent)."""
-    out = []
-    for s in _SENT.split(str(text)):
-        s = s.strip()
-        if mentions:
-            s = _MENTION.sub("", s + " ").strip()
-        s = norm(s)
-        if s:
-            out.append(s)
-    return out
-
-
 def is_quote(lesson: str, message: str) -> bool:
-    """True when every sentence of the lesson is a whole sentence of the message, and one has 3 words or more."""
-    mine = sentences(lesson)
-    theirs = set(sentences(message)) | set(sentences(message, mentions=True))
-    return bool(mine) and all(s in theirs for s in mine) and any(len(s.split()) >= QUOTE_WORDS for s in mine)
+    """True when the lesson IS the whole message (3 words or more). One sentence or one list item of a longer
+    message is not: which part to keep was the agent's choice. @names at the start of the message are ignored."""
+    mine = norm(lesson)
+    whole = (norm(message), norm(_MENTION.sub("", str(message).strip() + " ")))
+    return len(mine.split()) >= QUOTE_WORDS and mine in whole
 
 
 def _words(text: str) -> List[str]:
@@ -147,6 +149,111 @@ def memory_lines(handle: str) -> List[str]:
         return []
 
 
+def _write_whole(c, path: Path, data: bytes, by: str, why: str) -> None:
+    """Write the file in one step: a temp file next to it, then a replace. Just before, the other plugins are told
+    (hook file_written: path, by, why, sha256 of the new bytes), so a plugin that watches the file knows who wrote."""
+    inside = c.in_transaction
+    try:
+        call("file_written", c, str(path), by, why, hashlib.sha256(data).hexdigest())
+    except Exception:  # noqa: BLE001  (nobody has to answer; the write goes on)
+        pass
+    if inside and not c.in_transaction:
+        # The host notes a listener that failed, and the first such note creates its table with a script, which
+        # ends the caller's open transaction. The rows written so far are kept; go on in a new one.
+        c.execute("BEGIN IMMEDIATE")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def take_out(c, handle: str, key: str, by: str, why: str) -> List[str]:
+    """Take the lines with this lesson out of the agent's memory.md. The other lines keep their bytes. Returns the
+    lines that were taken out."""
+    path = memory_path(handle)
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return []
+    keep, out = [], []
+    for b in raw.splitlines(True):
+        text = b.decode("utf-8", "replace").rstrip("\r\n")
+        if lesson_of(text) and norm(lesson_of(text)) == key:
+            out.append(text)
+        else:
+            keep.append(b)
+    if out:
+        _write_whole(c, path, b"".join(keep), by, why)
+    return out
+
+
+def put_back(c, handle: str, line: str, by: str, why: str) -> bool:
+    """Append a line to the agent's memory.md, unless its lesson is in the file."""
+    key = norm(lesson_of(line))
+    if not key or key in {norm(lesson_of(x)) for x in memory_lines(handle)}:
+        return False
+    path = memory_path(handle)
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        raw = b""
+    if raw and not raw.endswith(b"\n"):
+        raw += b"\n"
+    _write_whole(c, path, raw + line.encode("utf-8") + b"\n", by, why)
+    return True
+
+
+# ---------------------------------------------------------------- when the plugin was first on, and how old an agent is
+
+_ready_dbs: Set[str] = set()
+
+
+def ready(c) -> None:
+    """The plugin's tables, and the time of its first run in this office (written once, never changed)."""
+    ensure(c, SCHEMA)
+    db = c.execute("PRAGMA database_list").fetchone()
+    name = str(db[2] if db else "")
+    if name in _ready_dbs:
+        return
+    if "out_at" not in [r[1] for r in c.execute("PRAGMA table_info(sources_rules)")]:
+        c.execute("ALTER TABLE sources_rules ADD COLUMN out_at REAL")      # a table from the first version
+    c.execute("INSERT OR IGNORE INTO sources_meta(k,v) VALUES('first_on',?)", (repr(time.time()),))
+    _ready_dbs.add(name)
+
+
+def first_on(c) -> float:
+    ready(c)
+    return float(c.execute("SELECT v FROM sources_meta WHERE k='first_on'").fetchone()[0])
+
+
+def agent_made(c, handle: str) -> Optional[float]:
+    """When the agent was made: the `created` time the store keeps for it. A host with no such field: the time of
+    the agent's oldest message or job. None when nothing says it; then the agent counts as new."""
+    a = store.get_agent(c, handle)
+    made = dict(a).get("created") if a else None
+    if made:
+        return float(made)
+    times = []
+    for sql in ("SELECT MIN(created) FROM messages WHERE author=?", "SELECT MIN(created) FROM jobs WHERE agent=?"):
+        try:
+            t = c.execute(sql, (handle,)).fetchone()[0]
+        except sqlite3.Error:
+            continue
+        if t:
+            times.append(float(t))
+    return min(times) if times else None
+
+
+def older_than_plugin(c, handle: str) -> bool:
+    """True when the agent was there before this plugin's first run. Only such an agent has old lines."""
+    made = agent_made(c, handle)
+    if made is None:
+        return False
+    return made <= first_on(c)
+
+
 # ---------------------------------------------------------------- the source of one lesson
 
 def _message(c, mid: Any) -> Optional[Dict[str, Any]]:
@@ -164,7 +271,7 @@ def from_human(m: Optional[Dict[str, Any]]) -> bool:
         return False
     if m.get("author_kind") not in HUMAN_KINDS:
         return False
-    if (m.get("meta") or {}).get("via") not in TRUSTED_VIA:
+    if (m.get("meta") or {}).get("via") not in trusted_via():
         return False
     return True
 
@@ -232,16 +339,39 @@ def _note_seen(c, rule_id: int, places: Iterable[str]) -> None:
         c.execute("UPDATE sources_rules SET seen_in=? WHERE id=?", (json.dumps(have + new), rule_id))
 
 
+def _settle(c, rule_id: int, now: float, by: str = "system", why: str = "") -> None:
+    """Put the line of one rule where its state says: out of memory.md while it is held or deleted, back at the
+    end of the file when it is neither and this plugin took it out. by, why: who asked and what for (see
+    _write_whole); with no why, the state of the rule says it."""
+    r = c.execute("SELECT * FROM sources_rules WHERE id=?", (rule_id,)).fetchone()
+    if r is None or r["kind"] != "memory":
+        return
+    if r["deleted_at"] is not None or r["held"]:
+        why = "rule_deleted" if r["deleted_at"] is not None else "rule_held"
+        out = take_out(c, r["agent"], r["key"], by, why)
+        if out:
+            c.execute("UPDATE sources_rules SET line=?, out_at=?, gone_at=NULL, gone_why='' WHERE id=?",
+                      (out[0], now, r["id"]))
+    elif r["out_at"] is not None:
+        put_back(c, r["agent"], r["line"], by, why or "rule_restored")
+        c.execute("UPDATE sources_rules SET out_at=NULL WHERE id=?", (r["id"],))
+
+
 def reconcile(c, agent: str, now: Optional[float] = None, skip: str = "") -> None:
-    """Match the lines of the agent's memory.md to the rows. A line with no row is NO_SOURCE_OLD at the first sight
-    of the agent and ADDED_OUTSIDE later. A row whose line is no longer in the file gets gone_at.
+    """Match the lines of the agent's memory.md to the rows.
+    A line with no row: NO_SOURCE_OLD at the first sight of an agent that is older than the plugin; else
+    ADDED_OUTSIDE, and held when the agent was made after the plugin's first run or the words are another agent's.
+    A line of a held or deleted rule that is in the file again is taken out again (a deleted one: it came back).
+    A row whose line left the file, and not by this plugin, gets gone_at.
     skip: one line that the caller stores itself (the lesson of this turn)."""
-    ensure(c, SCHEMA)
+    ready(c)
     now = now or time.time()
     with store.tx(c):
         first = c.execute("SELECT 1 FROM sources_agents WHERE agent=?", (agent,)).fetchone() is None
         if first:
             c.execute("INSERT INTO sources_agents(agent,first_seen) VALUES(?,?)", (agent, now))
+        old_agent = older_than_plugin(c, agent)
+        settle: List[int] = []
         keys: Dict[str, str] = {}
         for line in memory_lines(agent):
             keys.setdefault(norm(lesson_of(line)), line)
@@ -253,23 +383,35 @@ def reconcile(c, agent: str, now: Optional[float] = None, skip: str = "") -> Non
             if r is None:
                 if key == skip_key:
                     continue
-                if first:
+                if first and old_agent:
                     _insert(c, agent, line, now, {"state": OLD})
                     continue
                 others = _others_key(c, agent, key)
-                # the words of another agent's own rule, written into this agent's file: held like FROM_AGENT
-                _insert(c, agent, line, now, {"state": OUTSIDE, "held": 1 if others else 0})
+                # Held: the words of another agent's own rule written into this file; and a line in the file of an
+                # agent made after the plugin's first run (a memory file written for a new agent passes a rule on).
+                held = 1 if others or not old_agent else 0
+                rid = _insert(c, agent, line, now, {"state": OUTSIDE, "held": held})
                 if others:
                     _note_passed(c, agent, key)
-            elif r["gone_at"] is not None:
-                # the line is back in the file with no lesson stored by the core
-                back = 1 if r["deleted_at"] is not None and key != skip_key else 0
+                if held:
+                    settle.append(rid)
+            elif key == skip_key:
+                continue
+            elif r["deleted_at"] is not None or r["held"]:
+                # the line of a deleted or held rule is in the file again, with no lesson stored by the core
+                back = 1 if r["deleted_at"] is not None else 0
                 c.execute("UPDATE sources_rules SET gone_at=NULL, gone_why='', line=?, came_back=came_back+?, "
                           "came_back_deleted_at=CASE WHEN ? THEN deleted_at ELSE came_back_deleted_at END "
                           "WHERE id=?", (line, back, back, r["id"]))
+                settle.append(r["id"])
+            elif r["gone_at"] is not None or r["out_at"] is not None:
+                c.execute("UPDATE sources_rules SET gone_at=NULL, gone_why='', out_at=NULL, line=? WHERE id=?",
+                          (line, r["id"]))
         for key, r in rows.items():
-            if key not in keys and r["gone_at"] is None:
+            if key not in keys and r["gone_at"] is None and r["out_at"] is None:
                 c.execute("UPDATE sources_rules SET gone_at=?, gone_why='removed' WHERE id=?", (now, r["id"]))
+        for rid in settle:
+            _settle(c, rid, now)
 
 
 def _note_passed(c, agent: str, key: str) -> None:
@@ -283,8 +425,9 @@ def _note_passed(c, agent: str, key: str) -> None:
 # ---------------------------------------------------------------- hooks
 
 def remembered(c, ctx: Dict[str, Any]) -> None:
-    """The core stored one lesson. Bind its source from the message that started this turn."""
-    ensure(c, SCHEMA)
+    """The core stored one lesson. Bind its source from the message that started this turn. The line of a held
+    rule, and of a rule the human deleted, is taken out of the file again right here."""
+    ready(c)
     agent, line, now = ctx["agent"], ctx["line"], time.time()
     lesson = lesson_of(line)
     key = norm(lesson)
@@ -294,8 +437,9 @@ def remembered(c, ctx: Dict[str, Any]) -> None:
     with store.tx(c):
         r = _row(c, agent, key)
         if r is None:
-            _insert(c, agent, line, now, src, job)
+            rid = _insert(c, agent, line, now, src, job)
         else:
+            rid = r["id"]
             # the same lesson again: one row. A delete by the human stands, and the row says that it came back.
             back = 1 if r["deleted_at"] is not None else 0
             keep = src["state"] != HUMAN and (r["state"] == HUMAN or r["held"])
@@ -312,6 +456,7 @@ def remembered(c, ctx: Dict[str, Any]) -> None:
                  src["trigger_author"], job, back, back, r["id"]))
         if src["state"] == FROM_AGENT:
             _note_passed(c, agent, key)
+        _settle(c, rid, now)
         have = {norm(lesson_of(x)) for x in memory_lines(agent)}
         for old in ctx.get("dropped") or []:
             k = norm(lesson_of(old))
@@ -335,8 +480,8 @@ def _handle(agent: Any) -> str:
 
 def memory_text(text: str, *, c, agent: Any) -> str:
     """The memory block of a prompt without the lines of held rules and of rules the human deleted. The other lines
-    stay as they are."""
-    ensure(c, SCHEMA)
+    stay as they are. The second line: such a line is taken out of the file itself when the rule is held or deleted."""
+    ready(c)
     handle = _handle(agent)
     reconcile(c, handle)
     out = set()
@@ -354,7 +499,7 @@ def memory_text(text: str, *, c, agent: Any) -> str:
 def prompt_parts(c, agent: Any, job: Any, trigger: Any) -> List[str]:
     """The rules the human made by a click on their own message, for this agent or for all agents. The text is the
     copy taken at the click, so a later edit of the message does not change the rule."""
-    ensure(c, SCHEMA)
+    ready(c)
     rows = c.execute("SELECT source_msg, lesson FROM sources_rules WHERE kind='made' AND deleted_at IS NULL "
                      "AND agent IN (?, '') ORDER BY id", (_handle(agent),)).fetchall()
     if not rows:
@@ -390,7 +535,7 @@ def _flat(text: Any) -> str:
 def look_for_passed(c, agent: str) -> List[Tuple[int, str]]:
     """Look for each rule of `agent` that has no human source in the places that reach other agents' prompts: the
     other agents' charters, the office rules file and the shared context. A hit is written into seen_in."""
-    ensure(c, SCHEMA)
+    ready(c)
     marks = ",".join("?" * (len(NOT_HUMAN) + 1))
     rules = [r for r in c.execute(
         f"SELECT id, key FROM sources_rules WHERE agent=? AND kind='memory' AND state IN ({marks})",
@@ -422,14 +567,15 @@ def _view(c, r) -> Dict[str, Any]:
         source = {"id": r["source_msg"], "copy": r["source_text"], "via": r["source_via"],
                   "author": r["source_author"],
                   "now": None if gone else m["text"], "via_now": via_now, "deleted": gone,
-                  "edited": bool(m and m.get("edited")), "window": r["source_via"] in TRUSTED_VIA,
+                  "edited": bool(m and m.get("edited")), "window": r["source_via"] in trusted_via(),
                   "root": None if m is None else m["root_id"] or m["id"]}
     came = r["came_back"] > 0
     return {"id": r["id"], "agent": r["agent"], "kind": r["kind"], "text": r["lesson"], "line": r["line"],
             "state": r["state"], "mark": "CAME_BACK" if came and r["deleted_at"] is not None else r["state"],
             "held": bool(r["held"]), "deleted_at": r["deleted_at"], "confirmed_at": r["confirmed_at"],
             "made_at": r["made_at"], "came_back": r["came_back"], "came_back_deleted_at": r["came_back_deleted_at"],
-            "gone_at": r["gone_at"], "gone_why": r["gone_why"], "seen_in": json.loads(r["seen_in"]),
+            "gone_at": r["gone_at"], "gone_why": r["gone_why"], "out_at": r["out_at"],
+            "seen_in": json.loads(r["seen_in"]),
             "source": source, "source_changed": changed, "job": r["job"],
             "trigger": {"id": r["trigger_msg"], "kind": r["trigger_kind"], "author": r["trigger_author"]},
             "acts": [{"act": a["act"], "at": a["at"], "window": bool(a["window"])} for a in c.execute(
@@ -438,7 +584,7 @@ def _view(c, r) -> Dict[str, Any]:
 
 def rules(c, args: Dict[str, Any]) -> Dict[str, Any]:
     """The list: every rule of one agent (args agent) or of all, newest first."""
-    ensure(c, SCHEMA)
+    ready(c)
     team = store.agents(c)
     for a in team:
         reconcile(c, a["handle"])
@@ -453,7 +599,7 @@ def rules(c, args: Dict[str, Any]) -> Dict[str, Any]:
 
 def can_make(c, args: Dict[str, Any]) -> Dict[str, Any]:
     """Which of the messages `ids` the human can make a rule of, and which already are one."""
-    ensure(c, SCHEMA)
+    ready(c)
     ids: Set[int] = {int(x) for x in str(args.get("ids") or "").split(",") if x.strip().isdigit()}
     msgs = [_message(c, i) for i in sorted(ids)[:200]]
     ok = [m["id"] for m in msgs if from_human(m) and m["author_kind"] == "human"]
@@ -462,9 +608,12 @@ def can_make(c, args: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": ok, "made": [i for i in ok if i in made]}
 
 
+WHY = {"delete": "rule_deleted", "undelete": "rule_restored", "confirm": "rule_confirmed"}
+
+
 def _act(c, rule_id: Any, act: str, args: Dict[str, Any], sql: str, vals: Tuple = ()) -> Dict[str, Any]:
     """One action of the human on one rule; who did it and when is written next to it."""
-    ensure(c, SCHEMA)
+    ready(c)
     now = time.time()
     with store.tx(c):
         r = c.execute("SELECT id FROM sources_rules WHERE id=?", (int(rule_id),)).fetchone()
@@ -473,6 +622,7 @@ def _act(c, rule_id: Any, act: str, args: Dict[str, Any], sql: str, vals: Tuple 
         c.execute(f"UPDATE sources_rules SET {sql} WHERE id=?", (*[now if v is _NOW else v for v in vals], r[0]))
         c.execute("INSERT INTO sources_acts(rule,act,at,window) VALUES(?,?,?,?)",
                   (r[0], act, now, 1 if args.get("_window") else 0))
+        _settle(c, r[0], now, "human", WHY[act])  # the line leaves memory.md, or goes back into it
         return _view(c, c.execute("SELECT * FROM sources_rules WHERE id=?", (r[0],)).fetchone())
 
 
@@ -480,22 +630,24 @@ _NOW = object()
 
 
 def confirm(c, args: Dict[str, Any]) -> Dict[str, Any]:
-    """The human says: this rule is mine. It becomes HUMAN and is no longer held."""
+    """The human says: this rule is mine. It becomes HUMAN and is no longer held: its line goes back into the file."""
     return _act(c, args.get("id"), "confirm", args, "state=?, held=0, confirmed_at=?", (HUMAN, _NOW))
 
 
 def delete(c, args: Dict[str, Any]) -> Dict[str, Any]:
-    """The human deletes a rule: it leaves the agent's prompt. The row stays, so the list can say if it comes back."""
+    """The human deletes a rule: its line is taken out of memory.md. The row keeps the line, so an undelete can put
+    it back and the list can say if it comes back."""
     return _act(c, args.get("id"), "delete", args, "deleted_at=COALESCE(deleted_at,?)", (_NOW,))
 
 
 def undelete(c, args: Dict[str, Any]) -> Dict[str, Any]:
+    """The line goes back to the end of memory.md, unless the rule is still held."""
     return _act(c, args.get("id"), "undelete", args, "deleted_at=NULL")
 
 
 def make(c, args: Dict[str, Any]) -> Dict[str, Any]:
     """The human's click on their own message: its text becomes a rule for one agent or for all ('')."""
-    ensure(c, SCHEMA)
+    ready(c)
     m = _message(c, args.get("msg_id"))
     if not from_human(m) or m["author_kind"] != "human":
         raise ValueError("not_your_message")       # not the owner's message, or one that did not come from the window
