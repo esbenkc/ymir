@@ -10,6 +10,7 @@ import gzip
 import json
 import os
 import re
+import sqlite3
 import sys
 import tempfile
 import time
@@ -24,6 +25,37 @@ from aiohttp.test_utils import TestClient, TestServer
 from ymir import agents, llm, plugins, server, store, worker
 
 PROBE = "ymirtest.probe"             # a dot: a name with no dot would mean ymir.plugins.<name>
+
+
+class Connections:
+    """Every sqlite connection made while a test runs, kept, so that open() can say which are still open when the
+    temp home is removed. Windows cannot delete a database file that a connection holds (WinError 32); elsewhere the
+    file just goes, and a connection that nobody closed shows nowhere. Keeping the connection here means that one
+    which is only dropped (and closed some time later by the garbage collector) counts as open: it must be closed."""
+
+    def __init__(self) -> None:
+        self.made: list = []
+        real = sqlite3.connect
+
+        def connect(database, *args, **kw):
+            c = real(database, *args, **kw)
+            self.made.append((str(database), c))
+            return c
+        self.patch = mock.patch.object(sqlite3, "connect", connect)
+        self.patch.start()
+
+    def open(self) -> list:
+        """The database of every connection that is not closed. Stops the tracking."""
+        self.patch.stop()
+        out = []
+        for database, c in self.made:
+            try:
+                c.execute("SELECT 1")
+            except sqlite3.ProgrammingError:      # "Cannot operate on a closed database."
+                continue
+            out.append(database)
+            c.close()
+        return out
 
 
 def make_probe(**attrs) -> types.ModuleType:
@@ -44,6 +76,7 @@ def make_probe(**attrs) -> types.ModuleType:
 class PluginCase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        self.conns = Connections()
         self.t = Path(self.tmp.name)
         self.home = self.t / "home"
         self.env = mock.patch.dict(os.environ, {"YMIR_HOME": str(self.home), "YMIR_DRIVER": "mock",
@@ -65,7 +98,9 @@ class PluginCase(unittest.TestCase):
         sys.modules.pop(PROBE, None)
         plugins.reset()
         self.env.stop()
+        still = self.conns.open()
         self.tmp.cleanup()
+        self.assertEqual(still, [], "a connection to the office database was left open")
 
     def you(self, text: str) -> dict:
         return store.post(self.c, text=text, author=store.USER, author_kind="human")
@@ -241,7 +276,7 @@ class SwitchTest(PluginCase):
     def test_the_switch_is_kept_in_the_database_and_is_an_event(self):
         st = plugins.switch(self.c, "checklist", True)
         self.assertEqual((st["listed"], st["running"], st["env"]), (["checklist"], ["checklist"], False))
-        self.assertIn("checklist", st["shipped"])
+        self.assertNotIn("checklist", st["shipped"])          # it runs as a plugin here, but it has no hook: not on the list
         plugins.reset()                                  # another process reads the same list
         self.assertEqual(plugins.configured(), ["ymir.plugins.checklist"])
         plugins.switch(self.c, "checklist", True)        # no change, no event
@@ -312,24 +347,26 @@ class SwitchTest(PluginCase):
             plugins.switch(self.c, "zz_gone", True)
             self.assertEqual((plugins.watch(self.c), plugins.status(self.c)["running"]), ([], ["zz_gone"]))
             f.write_text("def tick(c):\n    pass\nthis line is not python\n")     # the agent's shell
-            plugins.forget()                                             # the worker starts again
-            plugins.reset()
-            sys.modules.pop("ymir.plugins.zz_gone", None)
-            got = plugins.watch(self.c)
-            self.assertEqual([(e["plugin"], e["op"], e["how"]) for e in got], [("zz_gone", "off", "unknown")])
-            self.assertIn("SyntaxError", got[0]["error"])
-            (m,) = store.children(self.c, None)
-            self.assertEqual((m["author_kind"], m["meta"]["plugin_off"]), ("system", "zz_gone"))
-            st = plugins.status(self.c)
-            self.assertEqual((st["running"], st["listed"], list(st["broken"])), ([], ["zz_gone"], ["zz_gone"]))
-            self.assertEqual([(x["plugin"], x["hook"]) for x in st["failures"]], [("zz_gone", "import")])
-            self.assertEqual(st["events"][0]["how"], "unknown")
-            self.assertEqual(plugins.watch(self.c), [])                  # said once per process
-            # the same when the row that says what ran was set to [] too: the list still names it
-            plugins.forget()
-            plugins.reset()
-            self.c.execute("UPDATE meta SET v='[]' WHERE k=?", (plugins.SEEN_KEY,))
-            self.assertEqual([e["plugin"] for e in plugins.watch(self.c)], ["zz_gone"])
+            with self.assertLogs(plugins.log, level="ERROR") as logged:      # the import error is in the log too
+                plugins.forget()                                             # the worker starts again
+                plugins.reset()
+                sys.modules.pop("ymir.plugins.zz_gone", None)
+                got = plugins.watch(self.c)
+                self.assertEqual([(e["plugin"], e["op"], e["how"]) for e in got], [("zz_gone", "off", "unknown")])
+                self.assertIn("SyntaxError", got[0]["error"])
+                (m,) = store.children(self.c, None)
+                self.assertEqual((m["author_kind"], m["meta"]["plugin_off"]), ("system", "zz_gone"))
+                st = plugins.status(self.c)
+                self.assertEqual((st["running"], st["listed"], list(st["broken"])), ([], ["zz_gone"], ["zz_gone"]))
+                self.assertEqual([(x["plugin"], x["hook"]) for x in st["failures"]], [("zz_gone", "import")])
+                self.assertEqual(st["events"][0]["how"], "unknown")
+                self.assertEqual(plugins.watch(self.c), [])                  # said once per process
+                # the same when the row that says what ran was set to [] too: the list still names it
+                plugins.forget()
+                plugins.reset()
+                self.c.execute("UPDATE meta SET v='[]' WHERE k=?", (plugins.SEEN_KEY,))
+                self.assertEqual([e["plugin"] for e in plugins.watch(self.c)], ["zz_gone"])
+            self.assertTrue(any("does not import" in x for x in logged.output))
         finally:
             f.unlink()
             sys.modules.pop("ymir.plugins.zz_gone", None)
@@ -426,6 +463,7 @@ class SwitchTest(PluginCase):
 class RouteCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        self.conns = Connections()
         self.t = Path(self.tmp.name)
         ui = self.t / "probe-ui"
         ui.mkdir()
@@ -465,7 +503,9 @@ class RouteCase(unittest.IsolatedAsyncioTestCase):
         plugins.reset()
         server.window_reset()
         self.env.stop()
+        still = self.conns.open()
         self.tmp.cleanup()
+        self.assertEqual(still, [], "a connection to the office database was left open")
 
     async def call(self, method: str, path: str, status: int = 200, **kw):
         r = await self.client.request(method, path, **kw)
@@ -557,6 +597,80 @@ class RouteTest(RouteCase):
             plugins.reset()
             self.assertNotIn("mk.css", await self.call("GET", "/"))
         plugins.reset()
+
+
+class SwitchPageTest(RouteCase):
+    async def test_the_switch_is_on_the_page_also_when_no_plugin_runs(self):
+        with mock.patch.dict(os.environ, {"YMIR_PLUGINS": "none"}):
+            plugins.reset()
+            page = await self.call("GET", "/")
+        plugins.reset()
+        self.assertLess(page.index("static/app.js"), page.index('href="static/plugins/switch.css"'))
+        self.assertLess(page.index("switch.css"), page.index('<script src="static/plugins/switch.js">'))
+        self.assertNotIn("mk.css", page)
+        for f in ("switch.js", "switch.css", "switch.strings.json"):
+            await self.call("GET", f"/static/plugins/{f}")
+
+    async def test_every_word_of_the_switch_is_a_slot(self):
+        import re
+        js = (Path(plugins.__file__).parent / "switch.js").read_text(encoding="utf-8")
+        slots = json.loads((Path(plugins.__file__).parent / "switch.strings.json").read_text(encoding="utf-8"))
+        used = set(re.findall(r't\("(plugins\.[A-Za-z_.]+[A-Za-z_])"', js))
+        self.assertGreaterEqual(len(used), 8)
+        self.assertEqual(sorted(used - set(slots)), [])
+        for k in ("plugins.event.on", "plugins.event.off", "plugins.how.app", "plugins.how.env", "plugins.how.unknown",
+                  "plugins.on", "plugins.off_now", "plugins.switch_on", "plugins.switch_off", "plugins.error.unknown_plugin"):
+            self.assertIn(k, slots)
+        self.assertEqual([v for v in slots.values() if v], [])
+        text = re.sub(r'class: "[^"]*"', "", re.sub(r"//.*", "", js))
+        self.assertEqual([m for m in re.findall(r'"([^"\n]*)"', text) if re.search(r"[A-Za-z]{3,} [a-z]{3,} [a-z]{2,}", m)], [])
+        self.assertNotIn("innerHTML", js)
+
+    async def test_the_list_shows_plugins_with_a_hook_only(self):
+        mine = lambda names: [n for n in names if n.startswith("zz_")]     # noqa: E731  (other plugins may ship too)
+        self.assertNotIn("checklist", plugins.shipped())      # a card provider has no hook: it is no plugin
+        self.assertEqual(mine(plugins.shipped()), [])
+        (Path(plugins.__file__).parent / "zz_probe.py").write_text("def tick(c):\n    pass\n")
+        try:
+            self.assertEqual(mine(plugins.shipped()), ["zz_probe"])
+            st = await self.call("GET", "/api/plugins")
+            self.assertEqual((mine(st["shipped"]), st["running"]), (["zz_probe"], ["probe"]))
+        finally:
+            (Path(plugins.__file__).parent / "zz_probe.py").unlink()
+            sys.modules.pop("ymir.plugins.zz_probe", None)
+
+
+    async def test_0_A24_the_list_is_read_not_imported_and_a_broken_plugin_stays_on_it(self):
+        """The list of what ships must not run the code of a plugin that is off, and a plugin whose file no longer
+        imports must not vanish from the page: it is shown as on the list and not running, with the error."""
+        here = Path(plugins.__file__).parent
+        mark = Path(self.tmp.name) / "imported.txt"
+        (here / "zz_quiet.py").write_text(f"open({str(mark)!r}, 'w').write('ran')\n\ndef tick(c):\n    pass\n")
+        (here / "zz_gone.py").write_text("ROUTES = []\n\ndef tick(c):\n    pass\n")
+        try:
+            st = await self.call("GET", "/api/plugins")
+            mine = lambda names: [n for n in names if n.startswith("zz_")]     # noqa: E731  (other plugins may ship too)
+            self.assertEqual((mine(st["shipped"]), st["broken"]), (["zz_gone", "zz_quiet"], {}))
+            self.assertFalse(mark.exists())                              # the plugin that is off did not run
+            plugins.switch(self.c, "zz_gone", True)       # the case's own connection: tearDown closes it
+            (here / "zz_gone.py").write_text("ROUTES = []\n\ndef tick(c):\n    pass\nthis line is not python\n")
+            plugins.forget()
+            sys.modules.pop("ymir.plugins.zz_gone", None)
+            with mock.patch.dict(os.environ, {"YMIR_PLUGINS": "+" + PROBE}), \
+                    self.assertLogs(plugins.log, level="ERROR"):          # the list of the window counts too
+                plugins.reset()
+                st = await self.call("GET", "/api/plugins")
+            plugins.reset()
+            self.assertEqual((mine(st["shipped"]), st["running"], st["listed"]), (["zz_gone", "zz_quiet"], ["probe"], ["zz_gone"]))
+            self.assertIn("SyntaxError", st["broken"]["zz_gone"])
+            js = (here / "switch.js").read_text(encoding="utf-8")
+            self.assertIn('"data-broken"', js)
+            self.assertIn('t("plugins.not_running")', js)
+        finally:
+            for f in ("zz_quiet.py", "zz_gone.py"):
+                (here / f).unlink()
+                sys.modules.pop("ymir.plugins." + f[:-3], None)
+            plugins.forget()
 
 
 class SwitchRouteTest(RouteCase):
