@@ -2048,7 +2048,9 @@
     if (paneOpen !== notchPane) { notchPane = paneOpen; tellNotch({ pane: paneOpen }); }
     const p = notchPill();
     const fresh = list.filter((f) => notchFresh(f, open));
-    const wk = [...new Set(S.work.values())].filter((a) => S.agents.has(a)).slice(0, 3);
+    // The agents that work now, by the office's own rule (working(): the server's list, or a message that says so).
+    // The server's list also holds an agent whose work started before this page was loaded.
+    const wk = [...S.agents.keys()].filter((a) => working(a)).slice(0, 3);
     p.className = `notchpill${wk.length ? " w" : ""}${fresh.length ? " n" : ""}`;
     const L = p.querySelector(".ear.l");
     if (L.dataset.sig !== wk.join(",")) {
