@@ -370,12 +370,14 @@
     document.body.classList.remove("side-open");
     let hs = location.hash.replace(/^#/, "");
     try { hs = decodeURIComponent(hs); } catch (e) { /* keep it raw */ }
+    if (hs !== "settings") SET.on = false;                             // any other place takes the place of Settings
     let m;
     try {
       if (!hs || hs === "general") { setView({ kind: "general" }); setPane(null); }
       else if ((m = /^c(\d+)$/.exec(hs))) { setView({ kind: "channel", id: Number(m[1]) }); setPane(null); }
       else if ((m = /^t(\d+)$/.exec(hs))) await openNode(Number(m[1]), null, seq);
       else if ((m = /^m(\d+)$/.exec(hs))) await locate(Number(m[1]), seq);
+      else if (hs === "settings") { setPane(null); await openSettings(seq); }
       else if ((m = /^s=(.*)$/.exec(hs))) {
         S.search.q = m[1];
         $("#q").value = m[1];
@@ -1755,8 +1757,9 @@
 
   function renderPane() {
     const on = !!S.pane;
-    document.body.classList.toggle("pane-open", on);
+    document.body.classList.toggle("pane-open", on || SET.on);         // Settings stand in the pane's place
     $("#pane").hidden = !on;
+    renderSettings();
     if (!on) return;
     const feedBox = $("#pane-feed");
     $("#pane-compose").hidden = false;
@@ -2010,7 +2013,9 @@
   function tellNotch(msg) {
     try { window.webkit.messageHandlers.ymirNotch.postMessage(msg); } catch (e) { /* a browser tab */ }
   }
-  let notchH = 0, notchSig = null, notchPane = null, notchPeekId = null, notchPeekAt = 0, notchKey = false;
+  let notchH = 0, notchSig = null, notchPane = null, notchPeekId = null, notchPeekAt = 0, notchKey = false, notchPeekT = 0;
+  let NT = {};                                                         // the notch's words (static/strings.json)
+  const nt = (id) => NT[id] || `[${id}]`;
   const notchPeeked = new Set();
   const notchFetched = new Map();
   const notchFresh = (f, open) => !f.working && !f.mine && (fseen[f.id] || 0) < f.last && f.id !== open;
@@ -2030,12 +2035,7 @@
     if (!NOTCH) return;
     const paneOpen = !!(S.pane && S.pane.id != null);
     if (paneOpen !== notchPane) { notchPane = paneOpen; tellNotch({ pane: paneOpen }); }
-    let p = $("#notchpill");
-    if (!p) {
-      p = h("button", { id: "notchpill", class: "notchpill", type: "button", "aria-label": "Ymir", onclick: () => tellNotch({ open: true }) },
-        h("span", { class: "ear l" }), h("span", { class: "ear r" }, h("b"), h("i")), h("span", { class: "pk" }));
-      document.body.append(p);
-    }
+    const p = notchPill();
     const fresh = list.filter((f) => notchFresh(f, open));
     const wk = [...new Set(S.work.values())].filter((a) => S.agents.has(a)).slice(0, 3);
     p.className = `notchpill${wk.length ? " w" : ""}${fresh.length ? " n" : ""}`;
@@ -2046,21 +2046,21 @@
     }
     p.querySelector(".ear.r b").textContent = fresh.length ? String(fresh.length) : "";
     const sig = fresh.map((f) => `${f.id}:${f.last}`).join("|");
-    if (notchSig !== null && sig && sig !== notchSig) {
-      const top = fresh.slice().sort((a, b) => b.last - a.last)[0];
-      if (!notchPeeked.has(`${top.id}:${top.last}`)) {
-        notchPeeked.add(`${top.id}:${top.last}`);
-        notchPeekId = top.id; notchPeekAt = Date.now();
-        const av = top.who && S.agents.has(top.who) ? agentAv(top.who, top.who_name || top.who) : h("span");
-        av.classList.add("pk-av");
-        p.querySelector(".pk").replaceChildren(av, h("span", { class: "pk-t" },
-          h("span", { class: "pk-h" }, h("b", { text: top.who_name || top.name }), top.who_name ? h("span", { text: ` · ${top.name}` }) : null,
-            notchKey ? h("kbd", { text: "⌥Space" }) : null),
-          h("span", { class: "pk-s", text: top.snip || "" })));
-        tellNotch({ peek: top.id });
-      }
-    }
+    // A new reply: the card comes a moment later. The big window may show this very thread, and then it marks the
+    // reply as seen (the two pages share the seen marks): no card for a reply you saw arrive.
+    if (notchSig !== null && sig && sig !== notchSig) { clearTimeout(notchPeekT); notchPeekT = setTimeout(notchPeek, 400); }
     notchSig = sig;
+    // Up to 3 threads you last opened in the big window and that are not in the row already.
+    const inRow = new Set(list.map((f) => f.id));
+    const rc = (S.recent || []).filter((r) => !inRow.has(r.root)).slice(0, 3);
+    const box = $("#notch-recent");
+    const rsig = rc.map((r) => `${r.id}:${r.name}:${r.working ? 1 : 0}:${r.root === open ? 1 : 0}`).join("|");
+    if (box && box.dataset.sig !== rsig) {
+      box.dataset.sig = rsig;
+      box.replaceChildren(...rc.map((r) => h("span", { class: `fx rc${r.root === open ? " on" : ""}${r.working ? " w" : ""}` },
+        h("button", { class: "fx-b", type: "button", onclick: () => (r.root === open ? closePane() : go(`#t${r.id}`)) },
+          h("span", { class: "fx-d", "aria-hidden": "true" }), h("span", { class: "fx-n", text: r.name })))));
+    }
     // The threads in the row are fetched ahead, so a key or a click opens them from memory, not from the network.
     let n = 0;
     for (const f of list.slice(0, 6)) {
@@ -2070,16 +2070,48 @@
     }
   }
 
+  function notchPill() {
+    let p = $("#notchpill");
+    if (!p) {
+      p = h("button", { id: "notchpill", class: "notchpill", type: "button", "aria-label": nt("notch.open.aria"), onclick: () => tellNotch({ open: true }) },
+        h("span", { class: "ear l" }), h("span", { class: "ear r" }, h("b"), h("i")), h("span", { class: "pk" }));
+      document.body.append(p);
+    }
+    return p;
+  }
+
+  // The card under the notch: a face, a bold name with the place after it, and one line (two for the first-time card).
+  function notchCard(face, name, place, line, two) {
+    face.classList.add("pk-av");
+    notchPill().querySelector(".pk").replaceChildren(face, h("span", { class: `pk-t${two ? " two" : ""}` },
+      h("span", { class: "pk-h" }, h("b", { text: name }), place ? h("span", { text: ` · ${place}` }) : null,
+        notchKey && !two ? h("kbd", { text: "⌥Space" }) : null),
+      h("span", { class: "pk-s", text: line })));
+  }
+
+  function notchPeek() {
+    fseenMerge();
+    const open = paneRoot();
+    const top = (S.focus || []).filter((f) => notchFresh(f, open)).sort((a, b) => b.last - a.last)[0];
+    if (!top || notchPeeked.has(`${top.id}:${top.last}`)) { renderFocus(); return; }
+    notchPeeked.add(`${top.id}:${top.last}`);
+    notchPeekId = top.id; notchPeekAt = Date.now();
+    notchCard(top.who && S.agents.has(top.who) ? agentAv(top.who, top.who_name || top.who) : h("span"),
+      top.who_name || nt("notch.peek.who_fallback"), top.name, top.snip || nt("notch.peek.fallback"), false);
+    tellNotch({ peek: top.id });
+  }
+
   // A message sent from the input line of the strip: show its text for a moment in the empty field, as the sign
   // that it went out. It never changes the height; typing hides it; a click opens the thread.
   function notchSent(c, m, text, nAtt) {
     const cb = c.ta.closest(".cbox");
     if (!cb) return;
     cb.querySelectorAll(".notchsent").forEach((x) => x.remove());
-    const one = (text || "").replace(/\s+/g, " ").trim() || "📎".repeat(Math.min(nAtt, 3));
-    const el = h("button", { class: "notchsent", type: "button",
+    const files = nt("notch.sent.files").split("\n");
+    const one = (text || "").replace(/\s+/g, " ").trim() || (files[nAtt === 1 ? 0 : 1] || files[0]).replace("{n}", String(nAtt));
+    const el = h("button", { class: "notchsent", type: "button", "aria-label": nt("notch.sent.open.aria"),
       onclick: () => { el.remove(); if (m && m.id != null) { tellNotch({ pane: true }); go(`#t${m.id}`); } } },
-      h("span", { class: "ns-ok", text: "✓" }), h("span", { class: "ns-t", text: one }));
+      h("span", { class: "ns-ok", text: `✓ ${nt("notch.sent.mark")}` }), h("span", { class: "ns-t", text: one }));
     cb.classList.add("sent");
     cb.append(el);
     const gone = () => { el.classList.add("out"); cb.classList.remove("sent");
@@ -2155,6 +2187,14 @@
         if (paneRoot() !== id) go(`#t${id}`);
         return true;
       },
+      // The first start with the notch on by itself: one card that says where the switch is. The app asks for it.
+      first() {
+        if (!NT["notch.first.head"]) return false;
+        notchPeekId = null;
+        notchCard(h("img", { src: "static/icon.svg", alt: "" }), nt("notch.first.head"), "", nt("notch.first.line"), true);
+        tellNotch({ peek: "first", first: true });
+        return true;
+      },
       // Option-Shift-Space: the newest thread with a reply you have not opened, else the newest focus thread.
       latest() {
         const list = (S.focus || []).filter((f) => f.id !== paneRoot());
@@ -2163,12 +2203,18 @@
         return !!f;
       },
     };
-    // #general is the first name in the row (Cmd-1); the threads follow.
+    // #general is the first name in the row (Cmd-1); the focus threads follow, then the recent ones.
     const row = document.querySelector(".barrow");
     if (row) {
       row.prepend(h("span", { class: "fx gen" },
         h("button", { class: "fx-b", type: "button", onclick: () => window.ymirNotch.general() }, h("span", { class: "fx-n", text: "#general" }))));
+      row.append(h("span", { id: "notch-recent", class: "notch-recent" }));
     }
+    fetch("static/strings.json").then((r) => r.json()).then((d) => {
+      NT = d || {};
+      const p = $("#notchpill");
+      if (p) p.setAttribute("aria-label", nt("notch.open.aria"));
+    }, () => { /* the ids show */ });
     const forced = new URLSearchParams(location.search).get("notch");
     if (!notchApp()) document.documentElement.dataset.notch = ["pill", "peek", "strip", "full"].includes(forced) ? forced : "full";
     setInterval(notchMeasure, 250);
@@ -2176,6 +2222,66 @@
     window.addEventListener("storage", (e) => { if (e.key === FSEEN && S.booted) renderFocus(); });
     window.addEventListener("resize", notchMeasure);
   }
+
+  // ---- Settings (the Mac app only): opened from the app menu or with Cmd-comma (#settings), in the place of the
+  // thread pane. Today it holds the rows of the notch; the app answers GET and POST desktop/notch (ymir/desktop.py).
+  // In a browser and in the Windows app there is no such answer, and the place does not open. A switch acts at
+  // once: there is no save button. ----
+
+  const SET = { on: false, d: null, T: {} };
+  const st = (id) => SET.T[id] || `[${id}]`;
+
+  async function openSettings(seq) {
+    let d = null;
+    try { d = await api("desktop/notch"); } catch (e) { d = null; }
+    if (seq != null && seq !== routeSeq) return;
+    if (!d || !d.available) { go(viewHash()); return; }
+    try { SET.T = await (await fetch("static/strings.json")).json(); } catch (e) { /* the ids show */ }
+    if (seq != null && seq !== routeSeq) return;
+    SET.d = d;
+    SET.on = true;
+    renderAll();
+  }
+
+  async function setNotch(change) {
+    try { SET.d = await api("desktop/notch", { body: change }); } catch (e) { toast(`Error: ${e.message}.`); }
+    renderSettings();
+  }
+
+  function renderSettings() {
+    let el = $("#settings");
+    if (!SET.on || !SET.d) { if (el) el.hidden = true; return; }
+    const d = SET.d;
+    if (!el) {
+      el = h("section", { id: "settings", class: "pane settings" });
+      $("#app").append(el);
+    }
+    el.hidden = false;
+    const sig = `${d.has_notch ? 1 : 0}:${d.keys_row ? 1 : 0}`;
+    if (el.dataset.sig !== sig) {                                     // built once; after that only the switches move
+      el.dataset.sig = sig;
+      const row = (key, label, ...help) => h("div", { class: "set-row" },
+        h("div", { class: "set-t" }, h("div", { class: "set-l", text: label }), help.map((x) => h("div", { class: "set-h", text: x }))),
+        h("button", { class: "set-sw", type: "button", role: "switch", "aria-label": label, "data-set": key,
+          onclick: (e) => { const on = e.currentTarget.getAttribute("aria-checked") !== "true"; e.currentTarget.setAttribute("aria-checked", String(on)); setNotch({ [key]: on }); } }));
+      el.setAttribute("aria-label", st("set.title"));
+      el.replaceChildren(
+        h("header", { class: "head pane-head set-head" }, h("h2", { class: "set-title", text: st("set.title") }),
+          h("button", { class: "set-x", type: "button", "aria-label": st("set.close.aria"), onclick: closePane }, icon(["M6 6l12 12M18 6L6 18"], "ic"))),
+        h("div", { class: "set-body" },
+          h("div", { class: "set-gh", text: st("set.group.notch") }),
+          h("div", { class: "set-grp" },
+            row("on", st("set.notch.label"), d.has_notch ? st("set.notch.help") : st("set.notch.nonotch"), st("set.notch.share_note")),
+            h("div", { class: "set-sub" }, row("hover", st("set.hover.label"), st("set.hover.help")),
+              d.keys_row ? row("key", st("set.keys.label"), st("set.keys.help")) : null))));
+    }
+    for (const b of el.querySelectorAll("[data-set]")) b.setAttribute("aria-checked", String(!!d[b.dataset.set]));
+    el.querySelector(".set-grp").classList.toggle("off", !d.on);
+    for (const b of el.querySelectorAll(".set-sub [data-set]")) b.tabIndex = d.on ? 0 : -1;
+  }
+
+  // The app menu's Settings item (Cmd-comma) calls this in the big window.
+  window.ymirSettings = { open() { go("#settings"); return true; } };
 
   // ---- Cmd+K: find a thread. Empty: the threads with the newest activity. Typing: threads by title, focus name,
   // channel name or content (/api/threads), plus the fixed places. Enter opens, Cmd+Enter searches all messages.
@@ -2817,7 +2923,7 @@
     if (!$("#profile").hidden) { closeProfile(); return; }
     if (document.body.classList.contains("side-open")) { document.body.classList.remove("side-open"); return; }
     const a = document.activeElement;
-    if (S.pane && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) closePane();
+    if ((S.pane || SET.on) && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) closePane();
   });
   window.addEventListener("hashchange", route);
   // A click on "N replies" must not get lost when the row is rebuilt between mouse down and mouse up (a new reply or a

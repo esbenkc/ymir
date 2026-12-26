@@ -16,16 +16,18 @@ tall as the menu bar at the top centre.
 No macOS permission is needed, and none is asked for: the mouse position is read 20 times a second, clicks outside
 the island come from a mouse monitor (mouse events need no permission; key events would, so none is used), and the
 keys are system hot keys. The keys that belong to the island (Esc, Cmd-J, Cmd-1..9, Cmd-[ and Cmd-0) are held only
-while the island has the keyboard or the mouse is on an open island. Option-Space from every app is a setting of its
-own (`key`), off by default.
+while the island has the keyboard; at every other time they stay with the app you are in. Option-Space and
+Option-Shift-Space from every app are a setting of their own (`key`), off by default. The island's web view shows
+one page of this app, refuses the microphone and the camera, has no context menu, and takes messages only from
+that page.
 
 The pure part (Screen, sizes, island_points) has no macOS import, so its tests run everywhere. Everything else
 runs on the main thread of the desktop app (ymir/desktop.py), next to its window.
 
 YMIR_DESKTOP_TEST=1 (the smoke test only): YMIR_NOTCH_TEST="<width>x<height>" lays the island out as on a screen
-whose notch has that size, YMIR_NOTCH_SLOW=<n> makes every animation n times slower, and a line written to
-YMIR_HOME/notch-eval.txt (`state`, `mode strip`, `js <code>`, ...) is carried out; the answer lands in
-notch-eval.out.
+whose notch has that size (YMIR_NOTCH_TEST=throw makes the start fail, to prove that the office opens without the
+island), YMIR_NOTCH_SLOW=<n> makes every animation n times slower, and a line written to YMIR_HOME/notch-eval.txt
+(`state`, `mode strip`, `js <code>`, ...) is carried out; the answer lands in notch-eval.out.
 """
 from __future__ import annotations
 
@@ -48,6 +50,7 @@ HOVER_S = 0.12             # the mouse rests this long on the closed island befo
 AWAY_S = 0.6               # the mouse is away this long from an open strip (without the keyboard) before it folds
 PAGE_WAIT_S = 0.15         # a page that does not answer a mode change in this time does not hold the island back
 WIDE = 540.0               # width of the open island (below 760, so the page lays out as one column)
+KEYS_ROW = True            # Settings has the row "keys from any app" (Option-Space, Option-Shift-Space)
 DEFAULTS: Dict[str, Any] = {"hover": True, "key": False}
 
 
@@ -88,12 +91,13 @@ class Screen:
     def full_h(self) -> float:
         return min(self.h - 60, 900.0)
 
-    def size(self, mode: str, strip_want: float = 86.0) -> Tuple[float, float]:
-        """Width and height of the island in a mode. `strip_want` is the height the page measured for the strip."""
+    def size(self, mode: str, strip_want: float = 86.0, tall: bool = False) -> Tuple[float, float]:
+        """Width and height of the island in a mode. `strip_want` is the height the page measured for the strip;
+        `tall` is the peek with two lines of words (the first-time card)."""
         if mode == "pill":
             return (self.notch_w + 2 * EAR, self.notch_h)
         if mode == "peek":
-            return (max(self.notch_w + 2 * EAR, 440.0), self.notch_h + 48)
+            return (max(self.notch_w + 2 * EAR, 440.0), self.notch_h + (66 if tall else 48))
         if mode == "strip":
             return (self.wide, self.notch_h + min(max(strip_want, 60.0), 340.0))
         if mode == "full":
@@ -155,8 +159,10 @@ def prefs_file(home: Path) -> Path:
 
 
 def load_prefs(home: Path) -> Dict[str, Any]:
-    """{"on": true | false | absent, "hover": bool, "key": bool}. `on` absent = not chosen yet:
-    the island shows on a screen with a notch and stays away on a screen without one."""
+    """{"on": true | false | absent, "hover": bool, "key": bool, "intro": true | absent}. The file holds only what
+    you chose yourself, plus `intro`: the mark that the first-time card was shown. `on` absent = not chosen yet:
+    then the default is worked out at every start (shown on a screen with a notch, not shown without one), so a
+    MacBook first started with its lid closed is not off for ever."""
     try:
         d = json.loads(prefs_file(home).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -168,6 +174,8 @@ def load_prefs(home: Path) -> Dict[str, Any]:
         for k in ("hover", "key"):
             if isinstance(d.get(k), bool):
                 out[k] = d[k]
+        if d.get("intro") is True:
+            out["intro"] = True
     return out
 
 
@@ -176,8 +184,8 @@ def save_prefs(home: Path, change: Dict[str, Any]) -> Dict[str, Any]:
     for k, v in change.items():
         if k in ("on", "hover", "key") and isinstance(v, bool):
             cur[k] = v
-        elif k == "on" and v is None:
-            cur.pop("on", None)
+        elif k == "intro" and v is True:
+            cur[k] = True
     tmp = prefs_file(home).with_suffix(".tmp")
     tmp.write_text(json.dumps({k: v for k, v in cur.items() if k == "on" or v != DEFAULTS.get(k)}), encoding="utf-8")
     os.replace(tmp, prefs_file(home))
@@ -285,6 +293,7 @@ def _cocoa() -> Dict[str, Any]:
         return _classes
     import AppKit
     import objc
+    import WebKit
 
     class YmirNotchPanel(AppKit.NSPanel):
         def canBecomeKeyWindow(self) -> bool:
@@ -312,7 +321,8 @@ def _cocoa() -> Dict[str, Any]:
 
         def userContentController_didReceiveScriptMessage_(self, controller: Any, message: Any) -> None:
             try:
-                self.owner.from_page(message.body())
+                if self.owner.own_page(message.frameInfo()):
+                    self.owner.from_page(message.body())
             except Exception:  # noqa: BLE001
                 log.exception("message from the page")
 
@@ -338,28 +348,55 @@ def _cocoa() -> Dict[str, Any]:
         def webView_didFailProvisionalNavigation_withError_(self, webview: Any, navigation: Any, error: Any) -> None:
             self.owner.page_failed(error)
 
-    _classes.update(panel=YmirNotchPanel, delegate=YmirNotchDelegate)
+        def webView_requestMediaCapturePermissionForOrigin_initiatedByFrame_type_decisionHandler_(
+                self, webview: Any, origin: Any, frame: Any, kind: Any, handler: Any) -> None:
+            handler(2)                                         # deny: the island never asks for the microphone
+
+    class YmirNotchWeb(WebKit.WKWebView):
+        def willOpenMenu_withEvent_(self, menu: Any, event: Any) -> None:
+            menu.removeAllItems()                              # no context menu (Reload, Inspect Element)
+
+    class YmirMenuTarget(AppKit.NSObject):
+        def ymirSettings_(self, sender: Any) -> None:
+            fn = getattr(self, "run", None)
+            if fn is not None:
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001
+                    log.exception("settings menu item")
+
+    _classes.update(panel=YmirNotchPanel, delegate=YmirNotchDelegate, web=YmirNotchWeb, menu=YmirMenuTarget)
     return _classes
 
 
-def read_screen(prefer_notch: bool = True) -> Optional[Screen]:
+def notch_top(ns_screen: Any) -> float:
+    """The height of the notch of a screen, 0 without one. macOS 11 has no safeAreaInsets (it came with macOS 12):
+    there every screen counts as a screen without a notch."""
+    fn = getattr(ns_screen, "safeAreaInsets", None)
+    return float(fn().top) if callable(fn) else 0.0
+
+
+def screen_of(ns_screen: Any, bar: float) -> Screen:
+    f = ns_screen.frame()
+    top = notch_top(ns_screen)
+    lf, rf = getattr(ns_screen, "auxiliaryTopLeftArea", None), getattr(ns_screen, "auxiliaryTopRightArea", None)
+    left = float(lf().size.width) if top > 0 and callable(lf) else 0.0
+    right = float(rf().size.width) if top > 0 and callable(rf) else 0.0
+    return Screen(f.origin.x, f.origin.y, f.size.width, f.size.height, top=top, left=left, right=right, bar=bar)
+
+
+def pick_screen(screens: List[Any], main: Any) -> Any:
     """The screen the island lives on: the one with a notch, else the main one. None without any screen."""
-    import AppKit
-    screens = list(AppKit.NSScreen.screens())
-    if not screens:
-        return None
-    pick = None
     for s in screens:
-        if prefer_notch and hasattr(s, "safeAreaInsets") and s.safeAreaInsets().top > 0:
-            pick = s
-            break
-    pick = pick or AppKit.NSScreen.mainScreen() or screens[0]
-    f = pick.frame()
-    top = pick.safeAreaInsets().top if hasattr(pick, "safeAreaInsets") else 0.0
-    left = pick.auxiliaryTopLeftArea().size.width if top > 0 and hasattr(pick, "auxiliaryTopLeftArea") else 0.0
-    right = pick.auxiliaryTopRightArea().size.width if top > 0 and hasattr(pick, "auxiliaryTopRightArea") else 0.0
-    return Screen(f.origin.x, f.origin.y, f.size.width, f.size.height, top=top, left=left, right=right,
-                  bar=AppKit.NSStatusBar.systemStatusBar().thickness())
+        if notch_top(s) > 0:
+            return s
+    return main or (screens[0] if screens else None)
+
+
+def read_screen() -> Optional[Screen]:
+    import AppKit
+    pick = pick_screen(list(AppKit.NSScreen.screens()), AppKit.NSScreen.mainScreen())
+    return screen_of(pick, float(AppKit.NSStatusBar.systemStatusBar().thickness())) if pick is not None else None
 
 
 def has_notch() -> bool:
@@ -377,8 +414,12 @@ class Notch:
     """The island. Every method runs on the main thread. start() shows it, stop() removes all of it: the panel, the
     timer, the mouse monitor and the hot keys."""
 
-    def __init__(self, url: str, home: Path, prefs: Dict[str, Any], test: bool = False) -> None:
+    def __init__(self, url: str, home: Path, prefs: Dict[str, Any], test: bool = False,
+                 intro: Optional[Callable[[], None]] = None) -> None:
         self.url, self.home, self.prefs, self.test = url, home, dict(prefs), test
+        self.intro = intro                     # set = show the first-time card once; called when the page showed it
+        self.tall = False                      # the peek holds two lines of words (the first-time card)
+        self.refused = 0                       # messages from a page that is not this app's
         self.mode = "pill"
         self.auto_full = False
         self.strip_want = 86.0
@@ -428,7 +469,7 @@ class Notch:
 
     def size(self, mode: str) -> Tuple[float, float]:
         assert self.screen
-        return self.screen.size(mode, self.strip_want)
+        return self.screen.size(mode, self.strip_want, self.tall)
 
     def bounds(self) -> Tuple[float, float]:
         f = self.panel.frame()
@@ -452,6 +493,8 @@ class Notch:
         import Foundation
         import Quartz
         import WebKit
+        if self.fake == "throw":
+            raise RuntimeError("YMIR_NOTCH_TEST=throw")
         self.screen = self.read()
         if self.screen is None:
             log.info("no screen: the island is not shown")
@@ -461,7 +504,7 @@ class Notch:
         self.delegate.owner = self
         cfg = WebKit.WKWebViewConfiguration.alloc().init()
         cfg.userContentController().addScriptMessageHandler_name_(self.delegate, "ymirNotch")
-        self.web = WebKit.WKWebView.alloc().initWithFrame_configuration_(((0, 0), (10, 10)), cfg)
+        self.web = C["web"].alloc().initWithFrame_configuration_(((0, 0), (10, 10)), cfg)
         self.web.setNavigationDelegate_(self.delegate)
         self.web.setUIDelegate_(self.delegate)
         self.web.setAllowsBackForwardNavigationGestures_(False)
@@ -617,6 +660,31 @@ class Notch:
     def page_loaded(self) -> None:
         self.tell_page()
         self.later(1.5, self.tell_page)
+        if self.intro is not None:
+            self.later(2.5, self.first_card)
+
+    def first_card(self) -> None:
+        """The first-time card: asked for until the page has its words and shows it (at most 10 tries)."""
+        if self.intro is None or self.mode != "pill":
+            return
+        self.tries = getattr(self, "tries", 0) + 1
+
+        def after(r: Any) -> None:
+            if not yes(r) and self.tries < 10:
+                self.later(1.0, self.first_card)
+        self.js("window.ymirNotch&&ymirNotch.first?ymirNotch.first():false", after)
+
+    def own_page(self, frame: Any) -> bool:
+        """A message counts only from the main frame of this app's own page (same scheme, host and port)."""
+        import Foundation
+        home = Foundation.NSURL.URLWithString_(self.url)
+        o = frame.securityOrigin() if frame is not None else None
+        ok = bool(o is not None and frame.isMainFrame() and str(o.protocol()) == str(home.scheme())
+                  and str(o.host()) == str(home.host()) and int(o.port()) == int(home.port() or 0))
+        if not ok:
+            self.refused += 1
+            self.note("a message from a page that is not this app's: refused")
+        return ok
 
     def page_failed(self, error: Any) -> None:
         code = int(error.code())
@@ -692,8 +760,12 @@ class Notch:
             self.wait_exit = False
             self.open(focus=True)
         if d.get("peek") is not None and self.mode == "pill":
+            self.tall = bool(d.get("first"))
             self.peek_until = time.time() + PEEK_S
             self.apply("peek")
+            if d.get("first") and self.intro is not None:
+                done, self.intro = self.intro, None
+                done()
         if d.get("esc") is not None and self.mode in ("strip", "full"):
             self.collapse()
         if d.get("full") is not None:
@@ -1056,9 +1128,7 @@ class Notch:
         closed = self.mode in ("pill", "peek")
         zone = self.on_screen(36, 26) if closed else self.on_screen(10, 10)
         is_in = self.inside(zone, p)
-        if is_in != self.last_in:
-            self.last_in = is_in
-            self.sync_keys()
+        self.last_in = is_in
         now = time.time()
         if is_in:
             if self.in_since is None:
@@ -1197,11 +1267,11 @@ class Notch:
             self.keys.drop(HK_LATEST)
 
     def sync_keys(self) -> None:
-        """The island's own keys are held while it has the keyboard, or while the mouse is on an open island. Then
-        they work whatever the page has focused; at every other time Esc and Cmd-J stay with the app you are in."""
+        """The island's own keys are held only while it has the keyboard. Then they work whatever the page has
+        focused; at every other time Esc, Cmd-J and the Cmd-number keys stay with the app you are in."""
         if self.keys is None or self.panel is None:
             return
-        want = bool(self.panel.isKeyWindow()) or (self.last_in and self.mode not in ("pill", "peek"))
+        want = bool(self.panel.isKeyWindow())
         if want == self.ctx_on:
             return
         self.ctx_on = want
@@ -1230,6 +1300,7 @@ class Notch:
                 "level": int(self.panel.level()), "window": int(self.panel.windowNumber()),
                 "hot_keys": sorted(self.keys.refs) if self.keys else None, "monitors": len(self.monitors),
                 "timer": self.timer is not None, "busy": self.busy, "strip_want": self.strip_want,
+                "refused": self.refused, "intro_pending": self.intro is not None,
                 "mouse": [AppKit.NSEvent.mouseLocation().x, AppKit.NSEvent.mouseLocation().y],
                 "app_active": bool(AppKit.NSApp.isActive()), "scripted": self.scripted, "fake": self.fake,
                 "slow": self.slow, "events": self.events[-25:]}
@@ -1266,18 +1337,48 @@ class Controller:
     """What the desktop app holds: it reads the settings, shows or removes the island, and answers the page's
     settings calls. Its methods may be called from any thread; the island itself is touched on the main thread."""
 
-    def __init__(self, url: str, home: Path) -> None:
-        self.url, self.home = url, home
+    def __init__(self, url: str, home: Path, open_settings: Optional[Callable[[], None]] = None) -> None:
+        self.url, self.home, self.open_settings = url, home, open_settings
         self.test = bool(os.environ.get("YMIR_DESKTOP_TEST"))
         self.notch: Optional[Notch] = None
         self.seen_notch = False
+        self.menu_target: Any = None
+
+    def notch_here(self) -> bool:
+        """This Mac has a notch right now (or the smoke test says so with a size)."""
+        fake = os.environ.get("YMIR_NOTCH_TEST") or ""
+        return self.seen_notch or bool(self.test and "x" in fake.lower())
 
     def view(self) -> Dict[str, Any]:
-        """For the settings screen: what is chosen, what is shown, and whether this Mac has a notch."""
+        """For Settings: what is chosen, what is shown, and whether this Mac has a notch."""
         p = load_prefs(self.home)
-        hn = self.seen_notch or bool(self.test and os.environ.get("YMIR_NOTCH_TEST"))
-        return {"available": True, "has_notch": hn, "chosen": p.get("on"), "on": wanted(p, hn),
-                "hover": p["hover"], "key": p["key"], "shown": self.notch is not None}
+        hn = self.notch_here()
+        return {"available": True, "has_notch": hn, "chosen": p.get("on"), "on": wanted(p, hn), "hover": p["hover"],
+                "key": p["key"], "keys_row": KEYS_ROW, "intro": bool(p.get("intro")), "shown": self.notch is not None}
+
+    def menu(self) -> None:
+        """The Settings item of the app menu (Cmd-comma), once. Its word comes from static/strings.json."""
+        if self.menu_target is not None or self.open_settings is None:
+            return
+        import AppKit
+
+        from . import server
+        main = AppKit.NSApp.mainMenu()
+        if main is None or main.numberOfItems() == 0:
+            return
+        app_menu = main.itemAtIndex_(0).submenu()
+        try:
+            words = json.loads((server.static_dir() / "strings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            words = {}
+        self.menu_target = _cocoa()["menu"].alloc().init()
+        self.menu_target.run = self.open_settings
+        item = AppKit.NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            words.get("app.menu.settings") or "[app.menu.settings]", "ymirSettings:", ",")
+        item.setTarget_(self.menu_target)
+        at = min(2, app_menu.numberOfItems())                 # after "About Ymir" and its line
+        app_menu.insertItem_atIndex_(item, at)
+        app_menu.insertItem_atIndex_(AppKit.NSMenuItem.separatorItem(), at + 1)
 
     def change(self, change: Dict[str, Any]) -> Dict[str, Any]:
         save_prefs(self.home, change)
@@ -1290,12 +1391,20 @@ class Controller:
 
     def _apply(self) -> None:
         try:
+            self.menu()
+        except Exception as e:  # noqa: BLE001
+            log.error("no Settings item in the app menu: %r", e)
+        n: Optional[Notch] = None
+        try:
             p = load_prefs(self.home)
             self.seen_notch = has_notch()
-            hn = self.seen_notch or bool(self.test and os.environ.get("YMIR_NOTCH_TEST"))
-            want = wanted(p, hn)
+            want = wanted(p, self.notch_here())
             if want and self.notch is None:
-                n = Notch(self.url, self.home, p, test=self.test)
+                # The first-time card: only when the notch is on by itself (no choice in the file) and the card was
+                # never shown. Never after you turned the switch on by hand.
+                first = "on" not in p and not p.get("intro")
+                n = Notch(self.url, self.home, p, test=self.test,
+                          intro=(lambda: save_prefs(self.home, {"intro": True})) if first else None)
                 if n.start():
                     self.notch = n
             elif not want and self.notch is not None:
@@ -1303,8 +1412,13 @@ class Controller:
                 self.notch = None
             elif self.notch is not None:
                 self.notch.set_prefs(p)
-        except Exception:  # noqa: BLE001  (the office must run when the island cannot)
-            log.exception("the island could not be set up")
+        except Exception as e:  # noqa: BLE001  (the office must run when the notch cannot)
+            log.error("the notch could not start and stays off: %r", e)
+            try:
+                if n is not None and self.notch is None:
+                    n.stop()                                   # take down what a half-made start left
+            except Exception:  # noqa: BLE001
+                pass
 
     def close(self) -> None:
         """The app ends. On the main thread the island is taken down in order; from another thread nothing is

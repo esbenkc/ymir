@@ -236,13 +236,21 @@ def main(argv: Optional[list] = None) -> int:
         window.restore()
         window.show()
 
+    def open_settings() -> None:
+        """The app menu's Settings item (Cmd-comma): the window comes forward with Settings open. From the first-run
+        screen it goes to the office first."""
+        show()
+        threading.Thread(target=lambda: window.evaluate_js(
+            "window.ymirSettings ? ymirSettings.open() : (location.href = './#settings')"),
+            name="settings", daemon=True).start()
+
     island = None
     if MAC:
         try:
             from . import notch
-            island = notch.Controller(f"{url}?notch=1", home)
-        except Exception:  # noqa: BLE001  (the office must open when the notch code cannot load)
-            log.exception("the notch is off")
+            island = notch.Controller(f"{url}?notch=1", home, open_settings)
+        except Exception as e:  # noqa: BLE001  (the office must open when the notch code cannot load)
+            log.error("the notch is off: %r", e)
     key = secrets.token_urlsafe(24)
     srv = Server(sock, key, {"raise": show, "quit": window.destroy}, island)
     srv.start()
