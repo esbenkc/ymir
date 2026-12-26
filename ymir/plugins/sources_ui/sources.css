@@ -1,0 +1,35 @@
+/* The sources plugin's look: a plain first version on the app's own colours.
+   The mark itself (the ring, the tones, the label) is the one look of static/plugins/mk.css; this file has no rule
+   for .mk. Tones used here: me (a human) . ag (an agent) . warn (held) . bad (came back) . none (no source kept). */
+
+/* the list */
+.xs .xs-p{width:min(1040px,96vw);max-height:88vh;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.xs-head{display:flex;align-items:center;gap:10px}
+.xs-head h2{margin:0;font-size:17px;flex:1;min-width:0}
+.xs-pick{width:auto;max-width:200px;height:30px;padding:2px 8px;font-size:13px}
+.xs-note{padding:6px 10px;border-radius:8px;background:color-mix(in srgb,var(--cs-warn) 12%,transparent);color:var(--ink);font-size:12.5px}
+.xs-facts,.xs-none{color:var(--moss);font-size:12.5px}
+.xs-list{overflow:auto;display:flex;flex-direction:column;gap:6px;min-height:120px;padding-right:2px}
+.xs-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--surface)}
+.xs-row[data-deleted="1"] .xs-text{text-decoration:line-through;color:var(--sage)}
+.xs-l1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.xs-agent{font-weight:600;font-size:12.5px;color:var(--ink)}
+.xs-t{margin-left:auto;color:var(--sage);font-size:12px;font-variant-numeric:tabular-nums}
+.xs-text{margin-top:5px;font-size:13.5px;line-height:1.4;color:var(--ink);overflow-wrap:anywhere;max-height:8.4em;overflow:auto}
+.xs-flags{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.xs-flags:empty{display:none}
+.xs-flag{padding:1px 7px;border:1px solid var(--line);border-radius:999px;font-size:11.5px;color:var(--moss);font-variant-numeric:tabular-nums}
+.xs-flag[data-tone=warn]{border-color:color-mix(in srgb,var(--cs-warn) 50%,transparent);color:var(--cs-warn)}
+.xs-flag[data-tone=bad]{border-color:color-mix(in srgb,var(--cs-bad) 50%,transparent);color:var(--cs-bad)}
+.xs-acts{display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap;font-size:12.5px;color:var(--moss)}
+.xs-src{border-left:2px solid var(--k-me);padding-left:10px;min-width:0}
+.xs-src[data-window="0"]{border-left-color:var(--cs-warn)}
+.xs-src.none{border-left:2px dashed var(--line);color:var(--sage);font-size:12.5px}
+.xs-src-h{display:block;color:var(--moss);font-size:12px;text-decoration:none;font-variant-numeric:tabular-nums}
+a.xs-src-h:hover{color:var(--cs-accent)}
+.xs-quote{margin:3px 0 0;font-size:13.5px;line-height:1.4;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:8.4em;overflow:auto}
+.xs-now{margin-top:6px;padding-top:5px;border-top:1px dashed var(--line)}
+.xs-make-box{border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--cs-faint)}
+.xs-make-box .cs-in{width:auto;height:30px;padding:2px 8px;font-size:13px}
+.xs-say:not(:empty){color:var(--cs-bad)}
+@media(max-width:700px){.xs-row{grid-template-columns:minmax(0,1fr)}}
