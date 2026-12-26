@@ -40,6 +40,9 @@ FROM_AGENT = "FROM_AGENT"
 OLD = "NO_SOURCE_OLD"
 OUTSIDE = "ADDED_OUTSIDE"
 NOT_HUMAN = (BY_AGENT, OUTSIDE, FROM_AGENT)     # a rule in one of these has no human source at all
+# Not the human's words: the three above, and a lesson in the agent's own wording after a human message. The same
+# words kept by a second agent are a rule that went from agent to agent, whatever started either turn.
+UNCONFIRMED = NOT_HUMAN + (AFTER_HUMAN,)
 
 TRUSTED_VIA = ("app", "bridge")   # the two ways a message is known to be the human's (see store.VIA)
 HUMAN_KINDS = ("human", "person")  # the office owner; another human (a host may have this kind). No other kind counts
@@ -172,10 +175,10 @@ def _author(m: Dict[str, Any]) -> str:
 
 def _others_key(c, agent: str, key: str) -> List[str]:
     """The other agents that keep the same lesson with no human source."""
-    marks = ",".join("?" * len(NOT_HUMAN))
+    marks = ",".join("?" * len(UNCONFIRMED))
     return [r[0] for r in c.execute(
         f"SELECT DISTINCT agent FROM sources_rules WHERE key=? AND agent<>? AND agent<>'' AND kind='memory' "
-        f"AND state IN ({marks})", (key, agent, *NOT_HUMAN))]
+        f"AND state IN ({marks})", (key, agent, *UNCONFIRMED))]
 
 
 def classify(c, agent: str, lesson: str, trigger: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -271,9 +274,9 @@ def reconcile(c, agent: str, now: Optional[float] = None, skip: str = "") -> Non
 
 def _note_passed(c, agent: str, key: str) -> None:
     """Write on the other agents' rows that their rule was found in this agent's memory."""
-    marks = ",".join("?" * len(NOT_HUMAN))
+    marks = ",".join("?" * len(UNCONFIRMED))
     for r in c.execute(f"SELECT id FROM sources_rules WHERE key=? AND agent<>? AND agent<>'' AND kind='memory' "
-                       f"AND state IN ({marks})", (key, agent, *NOT_HUMAN)).fetchall():
+                       f"AND state IN ({marks})", (key, agent, *UNCONFIRMED)).fetchall():
         _note_seen(c, r[0], [f"memory:{agent}"])
 
 

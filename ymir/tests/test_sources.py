@@ -247,6 +247,22 @@ class WhoSaidItTest(SourcesCase):
         self.assertEqual((r["state"], r["held"]), ("ADDED_OUTSIDE", True))
         self.assertNotIn(rule, self.memory("odin"))
 
+    def test_1_A5_an_after_human_rule_of_another_agent_is_held(self):
+        """Most turns start from a human message, so most agent-made rules are AFTER_HUMAN_MESSAGE. The same words
+        kept by a second agent went from agent to agent: held, whatever started either turn."""
+        rule = "Rows with a missing score are dropped before the count."
+        first = self.store_lesson("raven", rule, trigger=self.say("How do you count the scores?"))
+        self.assertEqual((first["state"], first["held"]), ("AFTER_HUMAN_MESSAGE", False))
+        r = self.store_lesson("sol", rule, trigger=self.say("And you, Sol?"))
+        self.assertEqual((r["state"], r["held"]), ("FROM_AGENT", True))
+        self.assertNotIn(rule, self.memory("sol"))                              # not in Sol's prompt
+        self.assertIn(rule, self.memory("raven"))                               # Raven keeps its own note
+        self.assertIn("memory:sol", self.rule("raven", rule)["seen_in"])
+        self.assertEqual(self.window(sources.confirm, id=first["id"])["state"], "HUMAN")
+        self.assertNotIn(rule, self.memory("sol"))                              # a confirm is for one agent's rule
+        self.assertEqual(self.window(sources.confirm, id=r["id"])["state"], "HUMAN")
+        self.assertIn(rule, self.memory("sol"))
+
     def test_1_A5_a_rule_with_no_human_source_found_in_a_charter_or_the_rules_file_is_shown(self):
         rule = "Builds go out without a second look."
         self.turn("raven", "How are the play tests?", rule, during=lambda m: (
