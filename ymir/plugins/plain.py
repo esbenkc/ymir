@@ -351,8 +351,9 @@ def coined(tok: str) -> str:
 
 def _names(c) -> set:
     """Lower-case names that are not words: agents, channels, the person, the app."""
-    out = {store.USER, "ymir"}
-    out.update(w for w in re.findall(r"\w+", store.user_name().lower()))
+    out = {str(getattr(store, "USER", "")), "ymir"}      # a host may not name the person's handle in its store
+    user_name = getattr(store, "user_name", None)        # nor keep a display name for the person
+    out.update(w for w in re.findall(r"\w+", user_name().lower() if user_name else ""))
     for a in store.agents(c, include_retired=True):
         out.add(a["handle"].lower())
         out.update(re.findall(r"\w+", (a["name"] or "").lower()))
