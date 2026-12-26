@@ -16,6 +16,7 @@ from unittest import mock
 from aiohttp.test_utils import TestClient, TestServer
 
 from ymir import server, store
+from ymir.tests.test_plugins import Connections
 
 TOKEN = "test-token"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 56
@@ -33,6 +34,7 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         for k in ("YMIR_TOKEN", "YMIR_USER", "YMIR_CEO_NAME", "YMIR_WHISPER_URL"):
             os.environ.pop(k, None)
         server.window_reset()
+        self.conns = Connections()
         self.c = store.connect()
         self.client = TestClient(TestServer(server.make_app()))
         await self.client.start_server()
@@ -41,7 +43,9 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         await self.client.close()
         self.c.close()
         self.env.stop()
+        still = self.conns.open()
         self.tmp.cleanup()
+        self.assertEqual(still, [], "a connection to the office database was left open")
 
     def auth(self, **extra: str) -> dict:
         return dict(extra)    # the test client connects over loopback: no token needed unless YMIR_TOKEN is set
@@ -140,7 +144,8 @@ class StaticTests(ServerCase):
         (st / ".hidden").write_text("x")
         (self.t / "secret.txt").write_text("SECRET")
         r = await self.client.get("/")
-        self.assertEqual((await r.text(), r.headers["Cache-Control"]), ("<p>ui</p>", "no-cache"))
+        page = await r.text()                         # the page, and after it the tags of the plugin switch
+        self.assertEqual((page[:9], page.count("<script"), r.headers["Cache-Control"]), ("<p>ui</p>", 1, "no-cache"))
         r = await self.client.get("/static/app.js")
         self.assertEqual((r.status, r.headers["Cache-Control"]), (200, "no-cache"))
         r = await self.client.get("/static/sw.js")
