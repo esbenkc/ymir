@@ -51,6 +51,9 @@
     if (r.op === "limit") return ["LIMIT", "warn"];
     if (r.op === "watch_added" || r.op === "watch_removed") return [r.op.toUpperCase(), r.op === "watch_removed" ? "warn" : "ok"];
     if (r.op === "restored") return ["RESTORED_BY_HUMAN", "ok"];
+    if (r.op === "sealed") return ["SEALED", "ok"];
+    if (r.op === "unsealed") return ["UNSEALED", "warn"];
+    if (r.note.sealed) return ["SEAL_BROKEN", "bad"];          // changed after its seal: louder than a plain change
     // a loss = a file deleted, or lines removed that the system did not trim itself; not counted = it may be one
     const loss = r.op === "deleted" || (r.removed || 0) - (r.note.trimmed || []).length > 0;
     const unknown = r.op === "changed" && r.removed == null;
@@ -69,6 +72,8 @@
       ? (r.op === "new" ? "NEW_FILE" : "DELETED") : null;
     const who = r.who.map((w) => el("a", { class: "xl-who", href: w.msg ? `#m${w.msg}` : null, text: w.name,
       title: t("ledger.row.turn", { job: w.job }) }));
+    const active = (r.note.active || []).map((a) => a.where ? `${a.who} (${a.where})` : a.who).join(", ");
+    const gap = r.since && r.ts - r.since > 90;                 // no look for a while: say between when and when
     const box = el("div", { class: "xl-diff", hidden: true });
     const canDiff = ["new", "changed", "deleted", "restored"].includes(r.op);
     const out = el("div", { class: "xl-row", "data-state": state, "data-tone": tone, "data-id": r.id },
@@ -85,7 +90,12 @@
           text: t("ledger.state.TRIMMED_BY_SYSTEM", { n: r.note.trimmed.length }) }) : null,
         el("time", { class: "xl-t", text: when(r.ts) })),
       el("div", { class: "xl-l2" },
-        who.length ? el("span", { class: "xl-by" }, t("ledger.row.by"), " ", ...who.flatMap((w, i) => i ? [", ", w] : [w])) : null,
+        who.length ? el("span", { class: "xl-by" }, t("ledger.row.ran"), " ", ...who.flatMap((w, i) => i ? [", ", w] : [w])) : null,
+        active ? el("span", { class: "xl-by xl-active", text: t("ledger.row.active", { who: active }) }) : null,
+        gap ? el("span", { class: "xl-by xl-gap", text: t("ledger.row.gap", { from: when(r.since), to: when(r.ts) }) }) : null,
+        r.note.sealed ? el("span", { class: "xl-by", text: t("ledger.row.sealed", { by: r.note.sealed.by.split(/[\\/]/).pop(), since: when(r.note.sealed.since) }) }) : null,
+        r.op === "sealed" || r.op === "unsealed" ? el("span", { class: "xl-by", text: t("ledger.row.seal_by", { by: String(r.note.by || "").split(/[\\/]/).pop() }) }) : null,
+        r.op === "sealed" ? actBtn("unseal", { path: r.path }, "ledger.row.unseal") : null,
         r.origin === "outside" ? el("span", { class: "xl-by", text: t("ledger.row.nobody") }) : null,
         r.origin === "human" ? el("span", { class: "xl-by", text: t("ledger.row.human") }) : null,
         r.note.same_as ? el("span", { class: "xl-by", text: t("ledger.row.same_as", { path: r.note.same_as }) }) : null,
@@ -96,6 +106,20 @@
         canDiff && r.old.sha && r.old.kept ? restoreBtn(r, "old") : null),
       box);
     return out;
+  }
+
+  // A button for an action only the window may do; a second click confirms.
+  function actBtn(path, body, slot) {
+    const b = el("button", { type: "button", class: "cs-btn sm ghost xl-act", text: t(slot) });
+    let armed = false;
+    b.addEventListener("click", async () => {
+      if (!armed) { armed = true; b.textContent = t("ledger.sure"); b.classList.add("danger"); return; }
+      b.disabled = true;
+      const res = await post(path, body);
+      if (res.status === 200) return load();
+      b.textContent = res.status === 403 ? t("ledger.window_only") : (res.data.error ? t("ledger.error." + res.data.error) : t("ledger.failed"));
+    });
+    return b;
   }
 
   function restoreBtn(r, side) {
@@ -166,7 +190,10 @@
     const st = d.status, s = document.getElementById("xl-status");
     put(s,
       el("span", { text: t("ledger.status", { files: st.files, when: st.last_look ? when(st.last_look) : "" }) }),
-      st.damaged ? el("span", { class: "cs-badge", "data-tone": "bad", "data-state": "LEDGER_DAMAGED", text: t("ledger.status.damaged", { n: st.damaged }) }) : null);
+      st.damaged ? el("span", { class: "cs-badge", "data-tone": "bad", "data-state": "LEDGER_DAMAGED", text: t("ledger.status.damaged", { n: st.damaged }) }) : null,
+      (st.failed || []).length ? el("span", { class: "cs-badge", "data-tone": "bad", "data-state": "LOOK_FAILED",
+        title: st.failed.map((f) => `${f.hook}: ${f.error}`).join("\n"),
+        text: t("ledger.status.failed", { n: st.failed.reduce((a, f) => a + f.n, 0), when: when(st.failed[0].last) }) }) : null);
     const f = document.getElementById("xl-filter");
     f.hidden = !filter.msg && !filter.path;
     f.replaceChildren(el("span", { text: filter.msg ? t("ledger.filter.msg", { id: filter.msg }) : t("ledger.filter.path", { path: filter.path || "" }) }),
@@ -178,6 +205,7 @@
     const box = document.getElementById("xl-watch-b");
     const d = await get("watch");
     const input = el("input", { class: "cs-in", type: "text", id: "xl-path", placeholder: t("ledger.watch.placeholder"), spellcheck: "false", autocomplete: "off" });
+    const seal = el("input", { class: "cs-in xl-seal-in", type: "text", id: "xl-seal", placeholder: t("ledger.watch.seal_placeholder"), spellcheck: "false", autocomplete: "off" });
     const say = el("div", { class: "xl-say", id: "xl-say", text: msg || "" });
     const act = async (path, body) => {
       const res = await post(path, body);
@@ -185,17 +213,18 @@
       if (res.status === 200) load();
     };
     put(box,
-      el("div", { class: "xl-facts", text: t("ledger.watch.caps", { file: d.file_cap_mb, store: d.store_cap_mb, max: d.max_files }) }),
+      el("div", { class: "xl-facts", text: t("ledger.watch.caps", { file: d.file_cap_mb, store: d.store_cap_mb, max: d.max_files, every: d.look_every_s }) }),
       ...d.paths.map((p) => el("div", { class: "xl-w", "data-always": p.always ? "1" : "0" },
-        el("span", { class: "xl-name", title: p.path, text: p.path }),
+        el("span", { class: "xl-name", title: p.path, text: p.name }),
         el("span", { class: "xl-sz", text: p.files ? `${p.files} \u00b7 ${size(p.bytes)}` : "" }),
         p.no_copy ? el("span", { class: "cs-badge", "data-tone": "warn", text: t("ledger.watch.no_copy", { n: p.no_copy }) }) : null,
+        p.sealed_by ? el("span", { class: "cs-badge", "data-state": "SEALED", text: t("ledger.watch.sealed_by", { by: p.sealed_by, n: p.sealed }) }) : null,
         p.always ? el("span", { class: "cs-badge", text: t("ledger.watch.always") })
           : el("button", { type: "button", class: "cs-btn sm ghost", text: t("ledger.watch.remove"), onclick: () => act("unwatch", { path: p.path }) }),
         el("button", { type: "button", class: "cs-btn sm ghost", text: t("ledger.watch.rows"), onclick: () => open({ path: p.path }) }))),
       d.not_followed.length ? el("div", { class: "xl-facts", text: t("ledger.watch.not_followed", { paths: d.not_followed.join(", ") }) }) : null,
-      el("form", { class: "xl-add-f", onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) act("watch", { path: input.value.trim() }); } },
-        input, el("button", { type: "submit", class: "cs-btn sm primary", text: t("ledger.watch.add") })),
+      el("form", { class: "xl-add-f", onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) act("watch", { path: input.value.trim(), sealed_by: seal.value.trim() }); } },
+        input, seal, el("button", { type: "submit", class: "cs-btn sm primary", text: t("ledger.watch.add") })),
       say);
   }
 
@@ -241,11 +270,16 @@
       for (const msg of document.querySelectorAll(`.msg[data-id="${id}"] .m-c`)) {
         if (msg.querySelector(":scope > .xl-mark")) continue;
         const loss = m.removed > 0 || m.deleted > 0;
-        const chip = el("button", { type: "button", class: "xl-mark", "data-tone": loss ? "bad" : "ok", "data-shared": m.shared ? "1" : "0",
+        // --f: the part that was kept (1 = nothing removed), for a look that draws a fraction
+        const total = (m.removed || 0) + (m.added || 0);
+        const chip = el("span", { class: "mk k-chg xl-mark", role: "button", tabindex: "0", "data-t": loss ? "bad" : m.added ? "add" : "warn",
+          "data-shared": m.shared ? "1" : "0", "data-sealed": m.sealed ? "1" : "0", style: `--f:${total ? (1 - (m.removed || 0) / total).toFixed(2) : 1}`,
           title: t("ledger.mark.title"), onclick: (e) => { e.stopPropagation(); open({ msg: id }); } },
-          el("span", { class: "xl-mark-d", text: "\u0394" }), el("span", { text: t("ledger.mark", { n: m.rows }) }),
-          m.added ? el("span", { class: "xl-add", text: `+${m.added}` }) : null,
-          m.removed ? el("span", { class: "xl-rem", text: `\u2212${m.removed}` }) : null);
+          el("i", { class: "g", "data-s": "\u0394" }),
+          el("b", { class: "l" }, t("ledger.mark", { n: m.rows }),
+            m.added ? el("span", { class: "xl-add", text: ` +${m.added}` }) : null,
+            m.removed ? el("span", { class: "xl-rem", text: ` \u2212${m.removed}` }) : null,
+            m.sealed ? el("span", { class: "xl-rem", text: " " + t("ledger.mark.sealed") }) : null));
         const body = msg.querySelector(":scope > .m-b");
         if (body) body.after(chip); else msg.append(chip);
       }

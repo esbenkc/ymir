@@ -38,8 +38,15 @@
 .xl-add-f{display:flex;gap:8px;margin-top:6px}
 .xl-add-f .cs-in{flex:1}
 .xl-nav[data-damaged="1"] .nav-b{background:var(--cs-bad);color:#fff}
-.xl-mark{display:inline-flex;align-items:center;gap:5px;margin:4px 0 0;align-self:flex-start;width:fit-content;padding:1px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface);
-  color:var(--moss);font:inherit;font-size:12px;cursor:pointer;font-variant-numeric:tabular-nums}
-.xl-mark:hover{background:var(--hover)}
-.xl-mark[data-tone=bad]{border-color:color-mix(in srgb,var(--cs-bad) 45%,transparent)}
-.xl-mark-d{font-weight:700}
+/* The mark on a reply: the shared mark element (.mk) of all trust marks. One plain look until a family is picked. */
+.mk{--c:var(--sage);display:inline-flex;align-items:center;gap:4px;vertical-align:-2px;font-size:11.5px;line-height:1;white-space:nowrap;cursor:pointer;color:var(--c)}
+.mk[data-t=ok]{--c:var(--cs-accent)}.mk[data-t=bad]{--c:var(--cs-bad)}.mk[data-t=warn]{--c:var(--cs-warn)}
+.mk[data-t=add]{--c:var(--cs-good)}.mk[data-t=me]{--c:var(--k-me)}.mk[data-t=ag]{--c:var(--k-run)}.mk[data-t=none]{--c:var(--sage)}
+.mk .g{font-style:normal;display:inline-grid;place-items:center;width:15px;height:15px;border-radius:50%;background:var(--c);color:var(--surface);font-size:9px;font-weight:800}
+.mk .g::before{content:attr(data-s)}
+.mk .l{font-weight:500;color:var(--moss)}
+.mk[data-t=bad] .l{color:var(--cs-bad)}
+.xl-mark{margin:5px 0 0;align-self:flex-start;width:fit-content}
+.xl-row[data-state=SEAL_BROKEN]{border-color:var(--cs-bad);background:color-mix(in srgb,var(--cs-bad) 6%,var(--surface))}
+.xl-act.danger{color:var(--cs-bad)}
+.xl-seal-in{flex:0 1 220px}
