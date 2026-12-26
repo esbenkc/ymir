@@ -105,7 +105,7 @@ def fetch(url: str) -> Dict[str, Any]:
         return {"error": "feed must be https (http only on this machine)"}
     req = urllib.request.Request(url, headers={"User-Agent": f"ymir/{current()}", "Accept": "application/vnd.github+json"})
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_S, context=osdep.tls_context()) as r:
             body = r.read(MAX_BYTES + 1)
     except urllib.error.HTTPError as e:
         if e.code == 404:

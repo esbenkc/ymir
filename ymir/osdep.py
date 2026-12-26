@@ -177,6 +177,33 @@ def replace(src: Path, dst: Path) -> None:
     os.replace(src, dst)
 
 
+# Where a system keeps its list of certificate authorities as one file: macOS, Debian and Ubuntu, Fedora and RHEL.
+CA_FILES = ("/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt")
+_tls: List[Any] = []
+
+
+def tls_context() -> Any:
+    """The TLS settings for an HTTPS call: Python's own, certificate and host name checks on.
+
+    The packaged app carries no list of certificate authorities. Its Python then looks where the BUILD machine kept
+    that list, finds nothing on your computer, and every HTTPS call fails. So when Python's list is empty, the
+    system's own file is loaded (macOS: /etc/ssl/cert.pem). SSL_CERT_FILE and SSL_CERT_DIR still win: Python reads
+    them first. On Windows Python reads the system's store itself."""
+    if not _tls:
+        import ssl
+        ctx = ssl.create_default_context()
+        if not WINDOWS and not ctx.cert_store_stats().get("x509_ca"):
+            for f in CA_FILES:
+                if os.path.isfile(f):
+                    try:
+                        ctx.load_verify_locations(cafile=f)
+                    except (OSError, ssl.SSLError):
+                        continue
+                    break
+        _tls.append(ctx)
+    return _tls[0]
+
+
 def lock_file(path: Path, wait: bool = False) -> Optional[IO[Any]]:
     """An exclusive lock on path, held by the returned open file until unlock() or close(). None when another
     holder has it and wait is False; with wait=True this blocks until the lock is free. A second lock_file() in the

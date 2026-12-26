@@ -73,7 +73,7 @@ def _run(cmd: List[str], timeout: int) -> str:
 def _post(url: str, body: bytes, ctype: str, timeout: float) -> bytes:
     import urllib.request
     req = urllib.request.Request(url, data=body, headers={"Content-Type": ctype}, method="POST")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with urllib.request.urlopen(req, timeout=timeout, context=osdep.tls_context()) as r:
         return r.read()
 
 

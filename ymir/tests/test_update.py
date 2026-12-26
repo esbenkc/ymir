@@ -251,6 +251,18 @@ class NoticeTest(Case):
         self.assertIn("https", update.fetch("http://example.com/latest.json")["error"])
         self.assertIn("https", update.fetch("file:///etc/passwd")["error"])
 
+    def test_the_request_uses_the_checked_tls_settings(self) -> None:
+        from unittest import mock
+        from ymir import osdep
+        seen = {}
+
+        def fake(req, timeout=None, context=None):
+            seen.update(url=req.full_url, context=context)
+            raise OSError("stop here")
+        with mock.patch("urllib.request.urlopen", fake):
+            self.assertIn("OSError", update.fetch("https://api.github.com/repos/esbenkc/ymir/releases/latest")["error"])
+        self.assertIs(seen["context"], osdep.tls_context())
+
     def test_a_damaged_update_file_is_just_a_new_check(self) -> None:
         (Path(self.tmp.name) / "update.json").write_text("{not json")
         self.feed.release("v0.1.1")
