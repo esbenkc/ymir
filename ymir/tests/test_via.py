@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from ymir import cli, server, store, stream
+from ymir.tests.test_plugins import window_key_in
 from ymir.tests.test_server import PROXIED, TOKEN, ServerCase
 
 
@@ -29,12 +30,10 @@ class ViaCase(ServerCase):
         await super().asyncTearDown()
 
     async def window(self) -> dict:
-        """What the user's window does at its start: trade a one-time code for the cookie. -> request headers.
-        The test client keeps cookies like a browser; it forgets them here, so each request says what it carries."""
+        """What the user's window does at its start: trade a one-time code for the key. -> the header its page sends."""
         r = await self.client.get(f"/window?code={server.window_code()}", allow_redirects=False)
-        self.assertEqual(r.status, 302)
-        self.client.session.cookie_jar.clear()
-        return {"Cookie": f"{server.WINDOW_COOKIE}={r.cookies[server.WINDOW_COOKIE].value}"}
+        self.assertEqual(r.status, 200)
+        return {server.WINDOW_HEADER: window_key_in(await r.text())}
 
     def agent_post(self, text: str, **kw) -> dict:
         return store.post(self.c, text=text, author="odin", author_kind="agent", **kw)
@@ -54,15 +53,48 @@ class PostTests(ViaCase):
     async def test_0_A1_loading_the_page_gives_no_window(self):
         static = Path(os.environ["YMIR_STATIC"])
         static.mkdir(parents=True, exist_ok=True)
-        (static / "index.html").write_text("<!doctype html><title>Ymir</title>", encoding="utf-8")
-        await self.window()                                                           # the key exists
+        (static / "index.html").write_text("<!doctype html><head><title>Ymir</title></head>", encoding="utf-8")
+        key = (await self.window())[server.WINDOW_HEADER]                             # the key exists
         for path in ("/", "/welcome", "/static/index.html", "/api/state", "/login?token=x", "/window", "/window?code="):
             r = await self.client.get(path, allow_redirects=False)
-            self.assertNotIn(server.WINDOW_COOKIE, r.cookies, path)
-        self.assertEqual(len(self.client.session.cookie_jar), 0)
+            self.assertNotIn("Set-Cookie", r.headers, path)
+            self.assertNotIn(key, await r.text(), path)
         self.assertFalse((await self.call("GET", "/api/state"))["window"])
         m = await self.call("POST", "/api/messages", json={"text": "x"})
         self.assertEqual(m["meta"]["via"], "api")
+
+    async def test_0_A14_the_key_is_never_a_cookie(self):
+        """A browser sends a cookie of 127.0.0.1 to every port of 127.0.0.1, so to a page an agent serves there.
+        The key is in no cookie, a cookie with the key is not the window, and the page's script sends the key to
+        its own origin only."""
+        static = Path(os.environ["YMIR_STATIC"])
+        static.mkdir(parents=True, exist_ok=True)
+        (static / "index.html").write_text("<!doctype html><head><title>Ymir</title></head>", encoding="utf-8")
+        r = await self.client.get(f"/window?code={server.window_code()}", allow_redirects=False)
+        key = window_key_in(await r.text())
+        self.assertTrue(key)
+        self.assertNotIn("Set-Cookie", r.headers)
+        self.assertEqual(len(self.client.session.cookie_jar), 0)
+        for name in ("ymir_window", "ymir", server.WINDOW_HEADER, server.WINDOW_STORE):
+            st = await self.call("GET", "/api/state", headers={"Cookie": f"{name}={key}"})
+            self.assertFalse(st["window"], name)
+        self.assertTrue((await self.call("GET", "/api/state", headers={server.WINDOW_HEADER: key}))["window"])
+        page = await self.call("GET", "/")
+        script = page.decode() if isinstance(page, bytes) else page
+        self.assertLess(script.index("sessionStorage.getItem"), script.index("<title>"))   # before every other script
+        self.assertIn("origin === location.origin", script)
+        self.assertNotIn(key, script)
+
+    async def test_0_A15_a_link_nobody_opened_dies(self):
+        code, late = server.window_code(), server.window_code()
+        with mock.patch.object(server.time, "time", return_value=server.time.time() + server.CODE_LIFE + 1):
+            r = await self.client.get(f"/window?code={late}", allow_redirects=False)
+            self.assertEqual(r.status, 403)
+            self.assertEqual(window_key_in(await r.text()), "")
+            fresh = server.window_code()                                              # making one drops the dead ones
+            self.assertEqual(list(server._window["codes"]), [fresh])
+        r = await self.client.get(f"/window?code={code}", allow_redirects=False)
+        self.assertEqual(r.status, 403)
 
     async def test_0_H1_a_post_from_the_window_is_from_the_app(self):
         """Also while an agent's turn runs: the mark is about the window, not about the time."""
@@ -128,10 +160,8 @@ class KeyTests(ViaCase):
     async def test_the_window_key_and_its_codes_are_in_no_file(self):
         code = server.window_code()
         r = await self.client.get(f"/window?code={code}", allow_redirects=False)
-        key = r.cookies[server.WINDOW_COOKIE].value
-        self.client.session.cookie_jar.clear()
-        await self.call("POST", "/api/messages", headers={"Cookie": f"{server.WINDOW_COOKIE}={key}"},
-                        json={"text": "from the window"})
+        key = window_key_in(await r.text())
+        await self.call("POST", "/api/messages", headers={server.WINDOW_HEADER: key}, json={"text": "from the window"})
         self.c.execute("PRAGMA wal_checkpoint(FULL)")
         files = [p for p in Path(os.environ["YMIR_HOME"]).rglob("*") if p.is_file()]
         self.assertTrue(files)
@@ -144,16 +174,35 @@ class KeyTests(ViaCase):
     async def test_a_token_login_is_the_users_window_and_a_bearer_call_is_not(self):
         with mock.patch.dict(os.environ, {"YMIR_TOKEN": TOKEN}):
             r = await self.client.get(f"/login?token={TOKEN}", allow_redirects=False, headers=PROXIED)
-            both = (f"{server.COOKIE}={r.cookies[server.COOKIE].value}; "
-                    f"{server.WINDOW_COOKIE}={r.cookies[server.WINDOW_COOKIE].value}")
+            self.assertEqual(r.status, 302)
+            login = {"Cookie": f"{server.COOKIE}={r.cookies[server.COOKIE].value}", **PROXIED}
             self.client.session.cookie_jar.clear()
-            m = await self.call("POST", "/api/messages", headers={"Cookie": both, **PROXIED}, json={"text": "phone"})
+            r = await self.client.get("/" + r.headers["Location"].lstrip("./"), allow_redirects=False, headers=login)
+            key = window_key_in(await r.text())
+            m = await self.call("POST", "/api/messages", headers={**login, server.WINDOW_HEADER: key},
+                                json={"text": "phone"})
             self.assertEqual(m["meta"]["via"], "app")
             m = await self.call("POST", "/api/messages", headers={"Authorization": f"Bearer {TOKEN}", **PROXIED},
                                 json={"text": "a script"})
             self.assertEqual(m["meta"]["via"], "api")
+            await self.call("POST", "/api/messages", 401, headers={server.WINDOW_HEADER: key, **PROXIED},
+                            json={"text": "the key without the login"})
             r = await self.client.get("/login?token=wrong", allow_redirects=False)
-            self.assertNotIn(server.WINDOW_COOKIE, r.cookies)
+            self.assertNotIn("Location", r.headers)
+
+    def test_the_link_is_printed_on_a_terminal_only(self):
+        for tty, shown in ((True, True), (False, False)):
+            out = io.StringIO()
+            out.isatty = lambda tty=tty: tty                                          # type: ignore[method-assign]
+            server.window_reset()
+            with mock.patch.object(server.web, "run_app"), mock.patch.object(server, "bind"), \
+                    mock.patch.object(server.logging, "basicConfig"), redirect_stdout(out), \
+                    mock.patch.object(server.sys, "stdin", io.StringIO("")) as stdin:
+                stdin.isatty = lambda tty=tty: tty                                    # type: ignore[method-assign]
+                self.assertEqual(server.main(["--no-worker"]), 0)
+            self.assertEqual("/window?code=" in out.getvalue(), shown)
+            self.assertEqual(len(server._window["codes"]), 1 if shown else 0)         # no terminal: no code is made
+            self.assertEqual(server.window_armed(), shown)
 
     def test_an_agents_shell_does_not_get_the_token(self):
         seen = {}

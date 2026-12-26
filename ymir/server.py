@@ -122,20 +122,56 @@ def auth_ok(req: web.Request) -> bool:
 
 
 # The app window: on loopback an agent with a shell can call every route, so "it came from this machine" does not
-# say "the human did it". A window key does: it is made at start, lives in this process only, and reaches the
-# window as a session cookie through a one-time code (the desktop app's start URL, or the link `ymir serve`
-# prints on a terminal). A request with the cookie came from the window. Limit: an agent that reads the browser's
-# cookie store, or that writes the database file itself, is not stopped by this.
-WINDOW_COOKIE = "ymir_window"
-_window: Dict[str, Any] = {"key": "", "codes": set()}
+# say "the human did it". A window key does: it is made at start and lives in this process only. The window gets it
+# through a one-time code (the desktop app's start URL, or the link `ymir serve` prints on a terminal), keeps it in
+# the page's own session storage and sends it as a request header. A request with the header came from the window.
+# Not a cookie: a browser sends a cookie of 127.0.0.1 to every port of 127.0.0.1, so a page that an agent serves on
+# another port would be handed the key. Session storage is split by port, and the page's script adds the header to
+# requests to its own origin only.
+# Limit: an agent that reads the browser's own files, or that writes the database file itself, is not stopped by this.
+WINDOW_HEADER = "X-Ymir-Window"
+WINDOW_STORE = "ymir-window"             # the name in the page's sessionStorage
+CODE_LIFE = 300.0                        # seconds a code can be spent: a link nobody opened is dead after that
+_window: Dict[str, Any] = {"key": "", "codes": {}}
+
+WINDOW_PAGE = """<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Ymir</title>
+<script>
+try { sessionStorage.setItem(%s, %s); } catch (e) {}
+location.replace(%s);
+</script>"""
+
+# In the head of the app's page, before its own script: every request of the page to its own origin carries the key.
+WINDOW_SCRIPT = """<script>
+(function () {
+  var key = null;
+  try { key = sessionStorage.getItem(%s); } catch (e) {}
+  if (!key || !window.fetch) return;
+  var plain = window.fetch;
+  window.fetch = function (input, init) {
+    try {
+      var url = typeof input === "string" ? input : (input && input.url) || "";
+      if (new URL(url, location.href).origin === location.origin) {
+        init = Object.assign({}, init);
+        var h = new Headers(init.headers || (typeof input !== "string" && input && input.headers) || {});
+        h.set(%s, key);
+        init.headers = h;
+      }
+    } catch (e) {}
+    return plain.call(this, input, init);
+  };
+})();
+</script>"""
 
 
-def window_code() -> str:
-    """Arm the window check (first call) and return a new one-time code for GET /window?code=."""
+def window_code(life: float = CODE_LIFE) -> str:
+    """Arm the window check (first call) and return a new one-time code for GET /window?code=. The code can be
+    spent for `life` seconds."""
     if not _window["key"]:
         _window["key"] = secrets.token_urlsafe(32)
+    now = time.time()
+    _window["codes"] = {c: t for c, t in _window["codes"].items() if t > now}
     code = secrets.token_urlsafe(24)
-    _window["codes"].add(code)
+    _window["codes"][code] = now + life
     return code
 
 
@@ -145,12 +181,12 @@ def window_armed() -> bool:
 
 def window_reset() -> None:
     """Forget the key and the codes (tests)."""
-    _window.update(key="", codes=set())
+    _window.update(key="", codes={})
 
 
 def from_window(req: web.Request) -> bool:
     key = _window["key"]
-    return bool(key) and hmac.compare_digest(req.cookies.get(WINDOW_COOKIE, "").encode(), key.encode())
+    return bool(key) and hmac.compare_digest(req.headers.get(WINDOW_HEADER, "").encode(), key.encode())
 
 
 def via(req: web.Request) -> str:
@@ -160,21 +196,25 @@ def via(req: web.Request) -> str:
     return "app" if from_window(req) else "api"
 
 
-def window_enter(code: str, resp: web.StreamResponse) -> bool:
-    """Spend a one-time code: when it was handed out and not used yet, put the window cookie on resp."""
-    if not code or code not in _window["codes"]:
-        return False
-    _window["codes"].discard(code)
-    resp.set_cookie(WINDOW_COOKIE, _window["key"], httponly=True, samesite="Strict", path="/")   # a session cookie
-    return True
+def window_key(code: str) -> str:
+    """Spend a one-time code: the window key when the code was handed out, is not used yet and is not too old.
+    Else "". The caller gives the key to the window's own page and to nothing else."""
+    until = _window["codes"].pop(code, 0) if code else 0
+    return _window["key"] if until > time.time() else ""
+
+
+def window_page(key: str, to: str = "./") -> web.Response:
+    """The page that puts the key into the window's session storage and goes on to the app."""
+    return web.Response(text=WINDOW_PAGE % (json.dumps(WINDOW_STORE), json.dumps(key), json.dumps(to)),
+                        content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
 
 
 async def h_window(req: web.Request) -> web.StreamResponse:
-    """GET /window?code=C: a code that was handed out and not used yet sets the window cookie. Each code works once."""
-    resp = web.HTTPFound("./")
-    if not window_enter(req.query.get("code", ""), resp):
+    """GET /window?code=C: a code that was handed out, is not used and is not too old makes this tab the app window."""
+    key = window_key(req.query.get("code", ""))
+    if not key:
         return jresp({"error": "forbidden"}, 403)
-    raise resp
+    return window_page(key)
 
 
 def authed(handler: Callable) -> Callable:
@@ -190,11 +230,10 @@ async def h_login(req: web.Request) -> web.StreamResponse:
     tok, given = token(), req.query.get("token", "")
     if not tok or not given or not hmac.compare_digest(given.encode(), tok.encode()):
         return jresp({"error": "forbidden"}, 403)
-    resp = web.HTTPFound("./")
-    resp.set_cookie(COOKIE, cookie_value(tok), max_age=COOKIE_MAX_AGE, httponly=True, samesite="Lax", path="/")
     # The token is the user's own key to this office from another device, and an agent's shell does not get it
-    # (stream.run takes it out of the environment). So a login with it is the user's window.
-    window_enter(window_code(), resp)
+    # (stream.run takes it out of the environment). So a login with it is the user's window: go on through /window.
+    resp = web.HTTPFound(f"./window?code={window_code(60)}")
+    resp.set_cookie(COOKIE, cookie_value(tok), max_age=COOKIE_MAX_AGE, httponly=True, samesite="Lax", path="/")
     raise resp
 
 
@@ -505,12 +544,17 @@ def text_file(req: web.Request, path: Path) -> Optional[web.Response]:
 
 async def h_index(req: web.Request) -> web.StreamResponse:
     p = static_dir() / ("welcome.html" if req.path.endswith("/welcome") else "index.html")
-    tags = plugins.ui_tags() if p.name == "index.html" and p.is_file() else ""
-    if tags:                                 # the plugins' UI files load after the app's own script
+    app_page = p.name == "index.html" and p.is_file()
+    tags = plugins.ui_tags() if app_page else ""
+    head = WINDOW_SCRIPT % (json.dumps(WINDOW_STORE), json.dumps(WINDOW_HEADER)) if app_page and window_armed() else ""
+    if tags or head:
         html = p.read_text(encoding="utf-8")
-        cut = html.rfind("</body>")
+        cut = html.rfind("</body>")          # the plugins' UI files load after the app's own script
         cut = len(html) if cut < 0 else cut
-        resp: web.StreamResponse = web.Response(text=html[:cut] + tags + "\n" + html[cut:], content_type="text/html",
+        html = html[:cut] + tags + ("\n" if tags else "") + html[cut:]
+        cut = html.find("<head>")            # the window script runs before every other script of the page
+        cut = 0 if cut < 0 or not head else cut + len("<head>")
+        resp: web.StreamResponse = web.Response(text=html[:cut] + head + html[cut:], content_type="text/html",
                                                 charset="utf-8")
     elif p.is_file():
         resp = text_file(req, p) or web.FileResponse(p)
@@ -1170,9 +1214,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     line = f"Ymir on {url} (driver {llm.driver_name()}, home {store.home()})"
     if token():
         line += f"\nLogin link: {url}login?token={quote(token(), safe='')}"
-    if sys.stdout.isatty():     # never into a log file: an agent can read a file, and the code is the human's
-        line += f"\nWindow link (works once): {url}window?code={window_code()}"
     print(line, flush=True)
+    if sys.stdout.isatty() and sys.stdin.isatty():
+        # Never into a log file: an agent can read a file, and the code is the human's. A code dies after CODE_LIFE,
+        # so Enter in this terminal prints a new link.
+        def link() -> None:
+            print(f"Window link (works once, for {int(CODE_LIFE / 60)} minutes; Enter here gives a new one): "
+                  f"{url}window?code={window_code()}", flush=True)
+
+        def links() -> None:
+            for _ in sys.stdin:
+                link()
+        link()
+        threading.Thread(target=links, name="window-links", daemon=True).start()
     web.run_app(make_app(), sock=sock, access_log=None, print=None)
     return 0
 

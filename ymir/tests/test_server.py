@@ -32,6 +32,7 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         self.env.start()
         for k in ("YMIR_TOKEN", "YMIR_USER", "YMIR_CEO_NAME", "YMIR_WHISPER_URL"):
             os.environ.pop(k, None)
+        server.window_reset()
         self.c = store.connect()
         self.client = TestClient(TestServer(server.make_app()))
         await self.client.start_server()
@@ -113,7 +114,8 @@ class AuthTests(ServerCase):
             await self.call("GET", "/api/state", 401, headers={"Cookie": f"{server.COOKIE}={TOKEN}"})  # raw token
             await self.call("GET", "/login?token=wrong", 403)
             r = await self.client.get(f"/login?token={TOKEN}", allow_redirects=False, headers=PROXIED)
-            self.assertEqual((r.status, r.headers["Location"]), (302, "./"))
+            self.assertEqual(r.status, 302)                   # on to the app through /window (see test_via)
+            self.assertTrue(r.headers["Location"].startswith("./window?code="))
             ck = r.cookies[server.COOKIE]
             self.assertEqual(ck.value, server.cookie_value(TOKEN))
             self.assertTrue(ck["httponly"])

@@ -9,6 +9,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import re
 import sys
 import tempfile
 import types
@@ -245,11 +246,18 @@ class RouteCase(unittest.IsolatedAsyncioTestCase):
     async def open_window(self) -> None:
         """What the app window does at start: one visit with a code from this process."""
         r = await self.client.get(f"/window?code={server.window_code()}", allow_redirects=False)
-        self.assertEqual(r.status, 302)
+        self.assertEqual(r.status, 200)
+        self.client.session.headers[server.WINDOW_HEADER] = window_key_in(await r.text())
 
     def shell(self) -> "Shell":
         """A second client of the same server with no cookies: an agent's curl."""
         return Shell(self.client)
+
+
+def window_key_in(page: str) -> str:
+    """The key that the page of GET /window puts into the window's session storage (what the page's script sends)."""
+    m = re.search(r'sessionStorage\.setItem\("%s", "([^"]+)"\)' % server.WINDOW_STORE, page)
+    return m.group(1) if m else ""
 
 
 class Shell:
@@ -312,7 +320,8 @@ class WindowTest(RouteCase):
         async with self.shell() as curl:                      # the agent loads the page first, then posts
             page = await curl.get("/")
             self.assertEqual(page.status, 200)
-            self.assertNotIn(server.WINDOW_COOKIE, page.headers.get("Set-Cookie", ""))
+            self.assertNotIn("Set-Cookie", page.headers)
+            self.assertNotIn(self.client.session.headers[server.WINDOW_HEADER], await page.text())
             r = await curl.post("/api/x/probe/rule", json={"text": "forged"})
             self.assertEqual((r.status, await r.json()), (403, {"error": "window only"}))
             r = await curl.post("/api/x/probe/rule", json={"text": "forged", "_window": True})
@@ -327,17 +336,19 @@ class WindowTest(RouteCase):
                 r = await curl.get(f"/window?code={bad}", allow_redirects=False)
                 self.assertEqual(r.status, 403, bad)
         r = await self.client.get(f"/window?code={code}", allow_redirects=False)
-        self.assertEqual(r.status, 302)
-        cookie = r.cookies[server.WINDOW_COOKIE]
-        self.assertTrue(cookie["httponly"])
-        self.assertEqual((cookie["samesite"], cookie["max-age"]), ("Strict", ""))    # a session cookie
+        self.assertEqual((r.status, r.headers["Cache-Control"]), (200, "no-store"))
+        key = window_key_in(await r.text())
+        self.assertTrue(key)
         async with self.shell() as curl:                      # the agent replays the used link
             r = await curl.get(f"/window?code={code}", allow_redirects=False)
             self.assertEqual(r.status, 403)
+            self.assertNotIn(key, await r.text())
             r = await curl.post("/api/x/probe/rule", json={"text": "forged"})
             self.assertEqual(r.status, 403)
-            r = await curl.post("/api/x/probe/rule", json={"text": "f"}, headers={"Cookie": f"{server.WINDOW_COOKIE}=guess"})
+            r = await curl.post("/api/x/probe/rule", json={"text": "f"}, headers={server.WINDOW_HEADER: "guess"})
             self.assertEqual(r.status, 403)
+            r = await curl.post("/api/x/probe/rule", json={"text": "f"}, headers={server.WINDOW_HEADER: key})
+            self.assertEqual(r.status, 200)                   # the key itself is what counts: it must stay in the window
 
     async def test_a_message_that_did_not_come_from_the_window_says_so(self):
         m = await self.call("POST", "/api/messages", json={"text": "before any window"})
