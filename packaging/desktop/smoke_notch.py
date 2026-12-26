@@ -378,6 +378,17 @@ class Ctx:
         x, y, w = json.loads(r)
         return [web[0] + x * self.zoom, self.H - (web[1] + web[3]) + y * self.zoom] if w > 0 else None
 
+    def bspot(self, selector: str) -> Optional[List[float]]:
+        """The middle of an element of the big window's page, in screen points (the page is not zoomed)."""
+        r = self.h.js(f"(function(){{var e=document.querySelector({json.dumps(selector)});if(!e)return '';"
+                      f"var b=e.getBoundingClientRect();return JSON.stringify([b.x+b.width/2,b.y+b.height/2,window.innerHeight,b.width])}})()")
+        big = self.big_windows()
+        if not r or not big:
+            return None
+        x, y, inner, w = json.loads(r)
+        b = big[0]["bounds"]
+        return [b[0] + x, b[1] + b[3] - inner + y] if w > 0 else None
+
     def nclick(self, selector: str, right: bool = False) -> bool:
         p = self.spot(selector)
         if p is None:
@@ -487,12 +498,18 @@ def rows(smoke: Any, module: Any) -> None:
             fn(r)
         except Exception as e:  # noqa: BLE001  (a row that broke is a FAIL with its reason; the next rows still run)
             r.check("ran without an error", "", repr(e))
+        if not r.shots and rid not in LOG_ONLY:      # every function row holds a picture: here the screen at its end
+            try:
+                r.shot("end", alerts=False)
+            except Exception:  # noqa: BLE001
+                pass
         r.done()
         src = smoke.out / f"{r.name}.result.json"
         for other in also or []:
             d = json.loads(src.read_text(encoding="utf-8"))
             d["row"], d["same_run_as"] = other, rid
             (smoke.out / f"{other}.{ctx.notch}.result.json").write_text(json.dumps(d, indent=1, default=str), encoding="utf-8")
+            shutil.copyfile(smoke.out / f"{r.name}.log", smoke.out / f"{other}.{ctx.notch}.log")
             smoke.status[f"{other}.{ctx.notch}"] = d["status"]
         try:
             ctx.fold()
@@ -563,6 +580,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         r.check("the panel hangs from the top edge, centred", [0.0, True], [b[1], abs(b[0] + b[2] / 2 - c.W / 2) <= 1],
                 how="read", carries=True, control={"what": "the office window's top edge", "want": "not 0",
                                                    "got": (c.big_windows() or [{"bounds": [0, -1]}])[0]["bounds"][1]})
+        r.shot()
         r.check("level above the menu bar", 101, s.get("level"), how="self")
         r.check("on every Space, over a full-screen app, not in window cycling (1 | 16 | 64 | 256)", 337, s.get("behavior"), how="self")
         r.check("Cmd-H does not hide it", False, s.get("can_hide"), how="self")
@@ -640,6 +658,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         t0 = time.time()
         ok = wait(lambda: c.njs("document.querySelector('#notchpill .ear.r b').textContent") == "", 6)
         r.log(f"the count fell {time.time() - t0:.1f} s after the big window opened the thread")
+        r.shot("read", alerts=False)                    # the thread is open in the big window; the right ear has no number
         r.check("reading the reply in the big window clears the count in the notch", "", "" if ok else "still 1", how="self", carries=True,
                 control={"what": "the count before the big window opened the thread", "want": "1", "got": before})
         r.check("within 3 s", True, time.time() - t0 <= 3.5, how="self")
@@ -650,6 +669,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         mid = c.post(t["who"], t["t1"], t["line"])
         time.sleep(4)
         seen = [c.mode(), c.njs("document.querySelector('#notchpill .ear.r b').textContent")]
+        r.shot("no-card", alerts=False)                 # the reply stands in the big window's thread; the notch shows no card
         calm()                       # the same thread still open there, but another app is in front
         time.sleep(1.0)
         mid2 = c.post(t["who"], t["t1"], t["line"])
@@ -716,6 +736,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         c.away()
         time.sleep(2.0)
         held = c.mode()
+        r.shot("stays-with-keyboard", alerts=False)                  # 2 s after the pointer left: open, because it has the keyboard
         r.check("it folds by itself after the pointer leaves", True, folded and dt <= 2.5, how="real", carries=True,
                 control={"what": "the same with the keyboard in the notch (opened by a click), 2 s after the pointer left",
                          "want": "pill", "got": held})
@@ -741,6 +762,8 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         c.open_by_click()
         key(K["j"], cmd=True)
         a = c.until("full", 3)
+        time.sleep(0.8)
+        r.shot("after-cmd-j", alerts=False)                          # the narrow window, opened by the key
         key(K["j"], cmd=True)
         b = c.until("strip", 3)
         c.fold()
@@ -835,6 +858,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         click(*c.calm_spot())                                        # the office window's title bar
         folded = c.until("pill", 3)
         s = c.st()
+        r.shot("after-click-outside", alerts=False)
         r.check("a click outside the open notch folds it", True, opened and folded, how="real", carries=True,
                 control={"what": "the mode before the click outside", "want": "pill", "got": "strip" if opened else "not opened"})
         r.check("the app you clicked has the keyboard, not the notch", [False, BUNDLE], [s.get("key"), front_app()], how="read")
@@ -887,6 +911,8 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         c.until("full", 4)
         time.sleep(0.6)
         c.njs("(function(){var d=document.querySelector('#pane-menu');d.hidden=false;d.open=true;return 1})()")
+        time.sleep(0.4)
+        r.shot("thread-with-menu", alerts=False)                     # an open thread with its menu open, before the two Esc
         key(ESC)
         time.sleep(0.8)
         r.check("with a menu open, Esc closes the menu first", ["full", False], [c.mode(), c.njs("document.querySelector('#pane-menu').open")], how="real")
@@ -901,6 +927,8 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         a = c.until("full", 3) and c.njs("document.body.classList.contains('pane-open')") is False
         key(K["2"], cmd=True)
         b = bool(wait(lambda: c.njs("location.hash") == f"#t{t['t1']}", 3)) and c.mode() == "full"
+        time.sleep(0.8)
+        r.shot("after-cmd-2", alerts=False)                          # the thread of the row's second name, opened by the key
         key(K["2"], cmd=True)
         d = c.until("strip", 3)
         key(K["2"], cmd=True)
@@ -936,6 +964,8 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         c.open_by_click() if c.mode() == "pill" else None
         c.njs("(function(){var b=document.querySelector('.barrow .focus .fx .fx-x');b.click();return 1})()")
         gone = wait(lambda: c.njs(on_row) == n0 - 1, 4)
+        time.sleep(0.4)
+        r.shot("thread-off-the-row", alerts=False)
         r.check("the cross on a thread takes it off the row", n0 - 1, c.njs(on_row), how="self", carries=True,
                 control={"what": "threads on the row before", "want": n0 - 1, "got": n0})
         r.log(f"gone={bool(gone)} hovered={ok}")
@@ -988,6 +1018,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         empty = c.njs("document.querySelector('#main-compose textarea').value")
         key(K["v"], cmd=True)
         pasted = wait(lambda: c.njs("document.querySelector('#main-compose textarea').value") == text, 3)
+        r.shot("pasted", alerts=False)
         r.check("Cmd-V pastes into the input line", text, c.njs("document.querySelector('#main-compose textarea').value"), how="real",
                 carries=True, control={"what": "the field before the key", "want": text, "got": empty})
         key(K["a"], cmd=True)
@@ -1137,6 +1168,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         mouse_to(*c.top_mid())
         time.sleep(1.5)
         rest = c.mode()
+        r.shot("pointer-rests-hover-off", alerts=False)              # the pointer rests on the notch; it stays closed
         opened = c.open_by_click()
         c.fold()
         c.setting(hover=True)
@@ -1211,6 +1243,8 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
             time.sleep(1.0)
             alive = bool(c.h.info().get("pid")) and bool(smoke.procs())
             got.append([name, folded, alive, len(c.big_windows())])
+            if name == "q":
+                r.shot("after-cmd-q")                                # the notch is closed, and Ymir still runs with its window
             c.away()
             time.sleep(0.4)
         r.check("Cmd-Q, Cmd-W and Cmd-H in the notch fold it; Ymir keeps running with its window", [["q", True, True, 1], ["w", True, True, 1], ["h", True, True, 1]],
@@ -1239,18 +1273,61 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
 
 
     def p4(r: NRow) -> None:
+        # The main switch, moved by a real click in the open Settings, with a quit and a start between.
+        def settings_open() -> bool:
+            front(BUNDLE)
+            if c.h.js("location.hash") != "#settings":
+                key(COMMA, cmd=True)
+            ok = bool(wait(lambda: c.h.js("!!document.querySelector('#settings:not([hidden]) [data-set=on]')"), 5))
+            time.sleep(0.8)
+            return ok
+
+        def says() -> Any:                                           # what the switch in Settings shows
+            return c.h.js("document.querySelector('#settings [data-set=on]').getAttribute('aria-checked')")
+
+        def press() -> bool:                                         # a real click on the switch
+            p = c.bspot("#settings [data-set=on]")
+            if not p:
+                return False
+            click(p[0], p[1])
+            return True
         c.quit()
         c.start()
         time.sleep(2.5)
         off = [(c.nx("view") or {}).get("on"), len(c.notch_windows()), c.prefs()]
-        c.setting(on=True, key=False)
+        off_look = [settings_open(), says(), len(c.notch_windows())]
+        r.shot("off-after-restart")                                  # Settings open: the switch is off, no shape at the top
+        hit1 = press()
         back_now = bool(wait(lambda: len(c.notch_windows()) == 1, 5))
+        wait(lambda: says() == "true", 3)
+        on_click = [says(), (c.prefs() or {}).get("on")]
+        time.sleep(0.8)
+        r.shot("on-by-click")
+        hit2 = press()
+        gone = bool(wait(lambda: len(c.notch_windows()) == 0, 5))
+        wait(lambda: says() == "false", 3)
+        off_click = [says(), (c.prefs() or {}).get("on"), len(c.notch_windows())]
+        r.shot("off-by-click")
+        c.quit()
+        c.start()
+        time.sleep(2.5)
+        held_off = [settings_open(), says(), len(c.notch_windows()), (c.prefs() or {}).get("on")]
+        press()                                                      # on again, by a real click
+        wait(lambda: len(c.notch_windows()) == 1, 5)
+        c.setting(key=False)                                         # (the keys' switch back to its default: the app's settings call)
+        key(ESC)
         c.quit()
         c.start()
         on = [bool(wait(lambda: len(c.notch_windows()) == 1, 15)), c.prefs()]
         r.check("off holds after quit and start", [False, 0, {"on": False, "key": True}], off, how="read", carries=True,
                 control={"what": "on holds after quit and start: notch windows", "want": 0, "got": 1 if on[0] else 0})
-        r.check("switched on, it is back at once, and holds after quit and start", [True, [True, {"on": True}]], [back_now, on], how="read")
+        r.check("Settings after that start, opened with Cmd-comma: the switch says off, and no notch is on screen", [True, "false", 0], off_look, how="real")
+        r.check("a real click on the switch: the notch is back at once, the switch says on, the file says on", [True, True, ["true", True]],
+                [hit1, back_now, on_click], how="real")
+        r.check("a real click again: the notch is gone, the switch says off, the file says off", [True, True, ["false", False, 0]],
+                [hit2, gone, off_click], how="real")
+        r.check("off by the click holds after quit and start", [True, "false", 0, False], held_off, how="real")
+        r.check("switched on by a click, it holds after quit and start", [True, {"on": True}], on, how="read")
         r.check("no first-time card after a switch-on by hand", False, bool((c.prefs() or {}).get("intro")), how="read")
     row(c, "P4", p4)
 
@@ -1328,6 +1405,7 @@ def defaults(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
     def s2b(r: NRow) -> None:
         c.nx("fake " + SIM)
         came = wait(lambda: len(c.notch_windows()) == 1, 6)
+        r.shot("came-on", alerts=False)
         r.check("the screens change to one with a notch: the notch comes on without a restart", True, bool(came), how="driver", carries=True,
                 control={"what": "notch windows before the change", "want": 1, "got": seen["off"][2]})
         card = c.until("peek", 12)
@@ -1377,6 +1455,7 @@ def defaults(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
 
 # ---------------------------------------------------------------- launch 3: the layout of a screen with a notch
 
+LOG_ONLY = {"C1", "M2", "N16", "X2", "X3", "X4"}      # rows about a number or a refused call: their log is the artifact
 STILLS: List[Dict[str, Any]] = []       # the pictures for the web page: which part of which screenshot is the black shape
 
 
