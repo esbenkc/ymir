@@ -66,8 +66,9 @@ TIMEOUT = 45                 # seconds for one model call
 MODEL = "haiku"
 TAG = "ymir.plain"           # the name of this plugin's model calls in the host's logs and in the mock driver
 HUMAN_KINDS = ("human", "person")       # person: another human, in a host that has more than one
-OTHER_VIA = ("api", "cli")              # a message that another local program posted
-KNOWN_VIA = ("app", "bridge")           # human messages that are known to be the person's own
+# Human messages that are known to be the person's own: the host says which ways in (store.VIA_HUMAN); a host that
+# does not say has these two.
+KNOWN_VIA = tuple(getattr(store, "VIA_HUMAN", ("app", "bridge")))
 TEXT_MAX = 12000             # characters of one message that go to the model
 THREAD_MSGS = 60             # the summary's model reads the last messages of a thread, up to these two sizes
 THREAD_CHARS = 16000
@@ -351,15 +352,15 @@ def _names(c) -> set:
 
 
 def _own(kind: str, meta: Any) -> bool:
-    """Did a human write this message, as far as the host knows? The office owner's message needs the mark of
-    the app window or of a linked chat. A message of another person counts unless another local program posted it."""
+    """Did a human write this message, as far as the host knows? A message of the office owner or of another
+    person counts when it has the mark of a way in that the host knows as the person (KNOWN_VIA)."""
     if isinstance(meta, str):
         try:
             meta = json.loads(meta or "{}")
         except ValueError:
             meta = {}
     via = meta.get("via") if isinstance(meta, dict) else None
-    return via in KNOWN_VIA if kind == "human" else kind == "person" and via not in OTHER_VIA
+    return kind in HUMAN_KINDS and via in KNOWN_VIA
 
 
 def _glossary(c) -> List[Dict[str, Any]]:

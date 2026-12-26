@@ -281,7 +281,7 @@ class CostTest(PlainCase):
     def test_3_A5e_another_person_counts_as_a_human_and_an_unknown_kind_does_not_break_it(self):
         for who in ("sol", "raven"):
             self.agent(who, "FZ9, T11 and K3 are red.")
-        juno = self.zoe("Juno here: T11 is my check.", via="")
+        juno = self.zoe("Juno here: T11 is my check.", via="bridge")
         forged = self.zoe("K3 is fine.", via="api")
         odd = self.zoe("FZ9 FZ9", via="app")
         for m, kind in ((juno, "person"), (forged, "person"), (odd, "robot")):   # kinds of a host with more humans
