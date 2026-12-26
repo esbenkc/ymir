@@ -654,6 +654,37 @@ class WhoTest(LedgerCase):
         finally:
             sys.modules.pop("ymirtest.rooms", None)
 
+    def test_0_A22_a_host_file_that_says_who_the_human_is_is_watched_always(self):
+        """An office keeps 'who is the human' in a file of the same OS user (a list of paired devices). The host
+        names it with ledger_always: a line added by an agent's shell is a row at the next look, and the file
+        cannot be taken off the list."""
+        import sys
+        import types
+        devices = self.data / "devices.json"
+        devices.write_text('{"devices": [{"name": "phone"}]}\n')
+        m = types.ModuleType("ymirtest.host")
+        m.ledger_always = lambda c: [str(devices), "relative/never", 7]
+        sys.modules.setdefault("ymirtest", types.ModuleType("ymirtest"))
+        sys.modules["ymirtest.host"] = m
+        os.environ["YMIR_PLUGINS"] = "ledger,ymirtest.host"
+        plugins.reset()
+        try:
+            self.assertEqual(ledger.always(self.c)[-1], str(devices))
+            worker.tick(self.c)
+            before = self.last_id()
+            self.turn("sol", "import pathlib; p = pathlib.Path('devices.json'); "
+                             "p.write_text(p.read_text().replace(']', ', {\"name\": \"phone 2\"}]'))")
+            row = [r for r in self.new_rows(before) if r["name"].endswith("devices.json")]
+            self.assertEqual([(r["op"], r["origin"], [w["agent"] for w in r["who"]]) for r in row], [("changed", "turn", ["sol"])])
+            self.assertTrue(any(x[0] == "+" and "phone 2" in x[1] for x in self.diff(row[0])))
+            always = [w["path"] for w in ledger.watch_list(self.c)["paths"] if w["always"]]
+            self.assertIn(str(devices), always)
+            with self.assertRaisesRegex(ValueError, "not_watched"):         # not a row of the watch list:
+                ledger.watch_remove(self.c, str(devices))                   # nobody can take it off
+            self.assertIn(str(devices), ledger.always(self.c))
+        finally:
+            sys.modules.pop("ymirtest.host", None)
+
     def test_0_A20_the_ledger_taken_out_of_the_list_around_a_turn_end_still_shows_the_change_and_the_turn(self):
         """The agent switches the ledger off for the seconds around its own turn end and puts it back: no look at
         the turn's end runs. The next look compares the disk with what was kept, and a turn with a start and no end

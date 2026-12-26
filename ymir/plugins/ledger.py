@@ -29,7 +29,9 @@ line pushed out by a lesson of normal size. A lesson that pushes out more than o
 one long lesson).
 
 Another plugin that writes a watched file for the human or the system says so just before: hook
-file_written(c, path, by, why, sha256). The change is filed under that origin only when the content the ledger
+file_written(c, path, by, why, sha256). And a host names files that are watched always and that nobody can take
+off the list, with the hook ledger_always(c) -> [full paths]: the files that say who the human is (a list of paired
+devices, a logins file). The change is filed under that origin only when the content the ledger
 finds has that sha256; an edit by someone else in the same window is not.
 
 Between turns the worker looks every 20 s. A file that is made and deleted between two looks is never seen.
@@ -203,6 +205,11 @@ def always(c) -> List[str]:
     for (h,) in c.execute("SELECT handle FROM agents ORDER BY handle"):
         out.append(str(store.agent_dir(h) / "memory.md"))
         out.append(VIRTUAL + h)
+    # the host names more: the files that say who the human is (hook ledger_always(c) -> [full paths])
+    for got in call("ledger_always", c):
+        for path in got if isinstance(got, (list, tuple)) else []:
+            if isinstance(path, str) and os.path.isabs(path) and path not in out:
+                out.append(os.path.normpath(path))
     return out
 
 
