@@ -1251,7 +1251,14 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
 
     def q1(r: NRow) -> None:
         c.fold()                                        # (with the keyboard in the notch, Cmd-Q folds the notch: row K1)
-        front(BUNDLE)
+        calm()
+        front(BUNDLE)                                   # Ymir comes back to the front (the notch had the keyboard in row N18)
+        time.sleep(0.6)
+        early = c.st().get("key")
+        time.sleep(1.6)
+        s = c.st()
+        r.check("Ymir comes back to the front: the closed notch does not have the keyboard", ["pill", False], [s.get("mode"), s.get("key")], how="self")
+        r.log(f"the notch had the keyboard 0.6 s after Ymir came to the front: {early}")
         port, pid = int(c.h.info().get("port") or 0), c.pid
         before = [len(c.notch_windows()), len(smoke.procs()) > 0]
         t0 = time.time()
