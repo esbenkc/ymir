@@ -829,8 +829,12 @@ class LockTest(ProofCase):
                     "grep --regexp=ok /home/user/study/raw/a.csv /srv/data/public/a.csv",
                     "grep /home/user/study/raw/a.csv /srv/data/public/a.csv",              # a full path as the pattern
                     "sha256sum -c /srv/sums.txt", "file -f /srv/list", "sort -T /srv/tmp /srv/data/public/a.csv",
-                    "cat /srv/data/public/a.csv | grep ok NOTES", "head -n 5 /srv/data/public/a.csv NOTES", ""):
+                    "cat /srv/data/public/a.csv | grep ok NOTES", "head -n 5 /srv/data/public/a.csv NOTES", "",
+                    "cat /proc/self/cwd/raw/a.csv", "cat /dev/fd/3", "wc -l /sys/../proc/self/cwd/NOTES",
+                    "cat //proc/self/cwd/raw/a.csv"):          # a full path that means "where the shell is"
             self.private(bash(cmd, "12"))
+        self.private(self.read("/proc/self/cwd/raw/a.csv"))
+        self.private(self.read("/dev/stdin"))
 
     @unittest.skipIf(os.name == "nt", "a link needs a right that a Windows user may not have")
     def test_2_X10_a_link_into_the_private_folder(self):

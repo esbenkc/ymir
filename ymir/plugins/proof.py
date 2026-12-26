@@ -500,9 +500,17 @@ def _maybe_path(word: str) -> bool:
     return "/" in word or "\\" in word or word in (".", "..") or bool(FILE_END.search(word))
 
 
+# Full paths that mean "where the process is" or "what it has open": never clear (/dev/null alone is nothing).
+LIVE_PATH = re.compile(r"^/+(?:proc|dev|sys)(?:/|$)")
+
+
 def _clear_path(p: Any, full: List[str]) -> bool:
-    """One path of a file tool: a full path with no ~ and no variable. It is kept in full."""
+    """One path of a file tool: a full path with no ~ and no variable, and not one of the system's live folders
+    (/proc/self/cwd/x is the shell's own folder under another name; /dev/fd/3 is a file it has open).
+    It is kept in full."""
     if not isinstance(p, str) or not p or VARS.search(p) or not _rooted(p):
+        return False
+    if LIVE_PATH.match(p.replace("\\", "/")) and PATHS.normpath(p).replace("\\", "/") != "/dev/null":
         return False
     full.append(p)
     return True
@@ -510,10 +518,8 @@ def _clear_path(p: Any, full: List[str]) -> bool:
 
 def _clear_words(words: Iterable[str], full: List[str]) -> bool:
     for w in words:
-        if _maybe_path(w):
-            if not _rooted(w):
-                return False                      # it may be a file under the working folder, wherever that is
-            full.append(w)
+        if _maybe_path(w) and not _clear_path(w, full):
+            return False                          # it may be a file under the working folder, wherever that is
     return True
 
 
@@ -559,11 +565,11 @@ def _clear_shell(cmd: str, full: List[str]) -> bool:
             else:
                 rest.append(a)
         if prog in PATTERN_FIRST and rest:
-            if _rooted(rest[0]):
-                full.append(rest[0])
+            if _rooted(rest[0]) and not _clear_path(rest[0], full):       # a full path as the pattern: held as a file
+                return False
             rest = rest[1:]
         files = [a for a in rest if not re.fullmatch(r"[+-]?\d+", a)]
-        if not all(_rooted(a) for a in files) or (n == 0 and not files):
+        if not all(_clear_path(a, []) for a in files) or (n == 0 and not files):
             return False
         full += files
     return True
