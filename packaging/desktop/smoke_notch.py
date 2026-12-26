@@ -106,6 +106,25 @@ def front(bundle: str) -> None:
     time.sleep(0.7)
 
 
+OTHER = "com.apple.TextEdit"       # the "other app" of the rows about the keyboard and the front: it can hold typed text
+
+
+def other_app() -> None:
+    """TextEdit in front with one empty document (and no open-file panel at its start)."""
+    subprocess.run(["defaults", "write", OTHER, "NSShowAppCentricOpenPanelInsteadOfUntitledFile", "-bool", "false"], timeout=15)
+    osa('tell application "TextEdit"\nactivate\nif (count of documents) is 0 then make new document\nset text of document 1 to ""\n'
+        'set bounds of window 1 to {60, 300, 700, 640}\nend tell')
+    time.sleep(1.0)
+
+
+def other_text() -> str:
+    return osa('tell application "TextEdit" to get text of document 1')
+
+
+def front_app() -> str:
+    return osa('tell application "System Events" to get bundle identifier of first process whose frontmost is true')
+
+
 def usage_keys(plist: Dict[str, Any]) -> List[str]:
     """The Info.plist keys with which an app asks for a macOS permission."""
     return sorted(k for k in plist if "UsageDescription" in k)
@@ -514,6 +533,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
 
     def n2b(r: NRow) -> None:
         before = c.njs("document.querySelector('#notchpill .ear.r b').textContent")
+        front(BUNDLE)                                   # you read it: the big window is in front with the keyboard
         c.h.js(f"location.hash = '#t{t['t1']}'")
         t0 = time.time()
         ok = wait(lambda: c.njs("document.querySelector('#notchpill .ear.r b').textContent") == "", 6)
@@ -527,11 +547,19 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         front(BUNDLE)                                   # the thread is open in the big window, and Ymir is in front
         mid = c.post(t["who"], t["t1"], t["line"])
         time.sleep(4)
-        r.check("a reply in the thread that the big window shows: no card", "pill", c.mode(), how="self", carries=True,
-                control={"what": "the same reply while the big window showed #general (row N3)", "want": "peek", "got": "see N3.none"})
-        r.check("and no count", "", c.njs("document.querySelector('#notchpill .ear.r b').textContent"), how="self")
-        r.log(f"reply id={mid}")
+        seen = [c.mode(), c.njs("document.querySelector('#notchpill .ear.r b').textContent")]
+        front("com.apple.finder")                       # the same thread still open there, but another app is in front
+        time.sleep(1.0)
+        mid2 = c.post(t["who"], t["t1"], t["line"])
+        card = c.until("peek", 8)
+        r.check("a reply in the thread that the big window shows, Ymir in front: no card, no count", ["pill", ""], seen, how="self", carries=True,
+                control={"what": "the same reply with another app in front", "want": "pill", "got": "peek" if card else c.mode()})
+        r.check("with another app in front the card comes", True, card, how="self")
+        r.log(f"reply ids={mid}, {mid2}")
+        c.until("pill", 14)
+        front(BUNDLE)
         c.h.js("location.hash = '#general'")
+        wait(lambda: c.njs("document.querySelector('#notchpill .ear.r b').textContent") == "", 5)
         front("com.apple.finder")
     row(c, "N3b", n3b)
 
@@ -640,6 +668,19 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         r.check("the click on the shape opened the notch instead", True, c.mode() in ("strip", "full"), how="real")
         r.log(f"panel frame={f} click at ({px}, {py}) office window={big}")
         c.h.js("location.hash = '#general'")
+        c.fold()
+        # The same with another app: its window lies under the panel's frame; Finder is in front.
+        other_app()
+        front("com.apple.finder")
+        click(px, 400.0)                                             # beside the shape, on the other app's window
+        time.sleep(0.8)
+        went = front_app()
+        front("com.apple.finder")
+        p = c.top_mid()
+        click(p[0], p[1])                                            # on the shape
+        time.sleep(0.8)
+        r.check("a click beside the shape on another app's window brings that app to the front", OTHER, went, how="real")
+        r.check("a click ON the shape leaves the front app as it was (the notch never takes the front)", "com.apple.finder", front_app(), how="real")
     row(c, "N9", n9)
 
     def n10(r: NRow) -> None:
@@ -651,6 +692,13 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         r.check("a click outside the open notch folds it", True, opened and folded, how="real", carries=True,
                 control={"what": "the mode before the click outside", "want": "pill", "got": "strip" if opened else "not opened"})
         r.check("the app you clicked has the keyboard, not the notch", [False, BUNDLE], [s.get("key"), s.get("front_app")], how="self")
+        other_app()
+        c.open_by_click()
+        click(380.0, 500.0)                                          # the other app's document
+        folded2 = c.until("pill", 3)
+        key(K["x"])
+        time.sleep(0.6)
+        r.check("the same on another app: the notch folds and the next key lands in that app", [True, "x"], [folded2, other_text().strip()], how="real")
     row(c, "N10", n10)
 
     def n11(r: NRow) -> None:
@@ -668,6 +716,16 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         time.sleep(1.2)
         r.check("it stays closed while the pointer still rests on it", "pill", c.mode(), how="real")
         c.away()
+        other_app()                                                  # the proof with text: type before, in, and after
+        c.open_by_click()
+        typed_in = c.st().get("key")
+        key(ESC)
+        c.until("pill", 3)
+        time.sleep(0.6)
+        key(K["x"])
+        time.sleep(0.6)
+        r.check("after Esc the next key lands in the app you came from", [True, "x", OTHER], [typed_in, other_text().strip(), front_app()], how="real")
+        front("com.apple.finder")
         time.sleep(0.4)
         c.open_by_click()
         c.nclick(".barrow .focus .fx .fx-b")
@@ -1011,12 +1069,18 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         front(BUNDLE)
         port, pid = int(c.h.info().get("port") or 0), c.pid
         before = [len(c.notch_windows()), len(smoke.procs()) > 0]
+        t0 = time.time()
         key(K["q"], cmd=True)
-        gone = wait(lambda: not smoke.procs(), 12, 0.5)
+        gone = wait(lambda: not smoke.procs(), 15, 0.25)
+        dt = round(time.time() - t0, 1)
         r.check("Cmd-Q in the big window with the notch on: no process, no window, the port is free", [True, 0, True],
                 [bool(gone), len(windows(pid)), smoke.port_free(port)], how="real", carries=True,
                 control={"what": "before the key: a notch window, a process", "want": [0, False], "got": before})
+        r.log(f"the last process was gone {dt} s after the key (rows install and B10 are the same check without the notch: "
+              "0 processes 5 s after quit)")
+        r.check("gone within 5 s, as without the notch", True, bool(gone) and dt <= 5.0, how="read")
     row(c, "Q1", q1)
+    osa('tell application "TextEdit" to quit saving no')
     smoke.sweep()
 
 
