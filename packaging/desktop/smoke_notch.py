@@ -1518,11 +1518,17 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         r.shot()
         c.away()
         time.sleep(3)
-        busy = cost(30)
-        off = held.get("off") or [0.0, 0.0, 0]
-        r.log(f"30 s with one agent working (its face in the ear moves all the time): {busy[0]} % of one core; switch off (row C1) = {off[0]} %")
-        r.check("cost of the closed notch while one agent works, over the switch off [% of one core] (a number for the reader, no limit set)",
-                round(busy[0] - off[0], 2), round(busy[0] - off[0], 2), how="read")
+        busy = cost(30)                                              # one agent works: the notch on (its face moves in the ear)
+        c.setting(on=False)
+        time.sleep(3)
+        busy_off = cost(30)                                          # the same with the notch off: the office itself shows the work
+        c.setting(on=True)
+        wait(lambda: c.mode() == "pill" and c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length") == 1, 10, 0.5)
+        idle_off = held.get("off") or [0.0, 0.0, 0]
+        r.log(f"30 s each while one agent works: notch on = {busy[0]} % of one core, notch off = {busy_off[0]} %; with nobody working and the "
+              f"notch off (row C1) = {idle_off[0]} %. The office window itself moves while an agent works; the notch adds the difference of the first two.")
+        r.check("the closed notch adds, while one agent works [% of one core] (a number for the reader, no limit set)",
+                round(busy[0] - busy_off[0], 2), round(busy[0] - busy_off[0], 2), how="read")
     row(c, "N1", n1)
 
     def n3(r: NRow) -> None:

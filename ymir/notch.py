@@ -329,10 +329,13 @@ def _cocoa() -> Dict[str, Any]:
             return objc.super(YmirNotchPanel, self).performKeyEquivalent_(event)
 
         def sendEvent_(self, event: Any) -> None:
-            # A click on the island always gives it the keyboard, so Esc and Cmd-J work after any click.
+            # A click on the island always gives it the keyboard, so Esc and Cmd-J work after any click; in the open
+            # island the cursor goes to the input line, so you can type after a click on any free place.
             owner = getattr(self, "owner", None)
             if owner is not None and event.type() == AppKit.NSEventTypeLeftMouseDown and not self.isKeyWindow():
                 owner.take_key()
+                if owner.mode in ("strip", "full"):
+                    owner.focus_composer()
             objc.super(YmirNotchPanel, self).sendEvent_(event)
 
     class YmirNotchDelegate(AppKit.NSObject):
@@ -1346,7 +1349,9 @@ class Notch:
 
     def became_key(self) -> None:
         self.sync_keys()
-        self.later(1.6, self.drop_key)         # still closed then: it must not keep the keyboard
+        if not self.may_key():                 # the system gave the closed island the keyboard (Ymir came to the front)
+            self.later(0.05, self.drop_key)
+        self.later(1.6, self.drop_key)         # asked to open but still closed then: it must not keep the keyboard
 
     def sync_keys(self) -> None:
         """The island's own keys are held only while it has the keyboard. Then they work whatever the page has
