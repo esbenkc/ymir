@@ -553,7 +553,7 @@ def scan(c, state: Dict[str, Dict[str, Any]], slices: bool = False) -> Tuple[Dic
         hash_only = e["keep"] == "hash"
         pending = e["first"] is None
         fresh: set = set()
-        t0 = time.monotonic()
+        t0 = time.perf_counter()         # a length of time: on Windows monotonic() steps by ~16 ms and gave 0.0
         folder = not top.startswith(VIRTUAL) and (is_pattern(top) or os.path.isdir(top))
         if pending and not slices:
             files = _under(top, known)                                   # the files that have a hash already
@@ -603,7 +603,7 @@ def scan(c, state: Dict[str, Dict[str, Any]], slices: bool = False) -> Tuple[Dic
         if pending and slices:
             there = top.startswith(VIRTUAL) or os.path.exists(_fixed(top))
             info["first"][top] = {"total": len(files), "done": len(files) - left_first, "left": left_first if there else -1,
-                                  "files": did, "bytes": did_bytes, "secs": time.monotonic() - t0}
+                                  "files": did, "bytes": did_bytes, "secs": time.perf_counter() - t0}
     return seen, info
 
 

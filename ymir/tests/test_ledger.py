@@ -980,6 +980,19 @@ class HostEntryTest(LedgerCase):
         worker.tick(self.c)
         self.assertEqual([(r["op"], r["origin"], r["note"]) for r in self.new_rows(before)], [("watch_removed", "system", {"from": "host"})])
 
+    def test_6_A41_the_seconds_of_a_first_look_are_taken_with_the_fine_clock(self):
+        """Windows' monotonic clock steps by about 16 ms: a first look over a few small files ends inside one step and
+        the row said 0.0 seconds. A guard for any system: with monotonic() standing still the look still has a length."""
+        self.files(100)                                  # enough work to be over the row's 1 ms rounding
+        self.want = [self.entry(keep="copy")]
+        before = self.last_id()
+        with mock.patch.object(time, "monotonic", return_value=time.monotonic()):
+            worker.tick(self.c)
+            worker.tick(self.c)
+        got = [r for r in self.new_rows(before) if r["op"] == "first_look"]
+        self.assertEqual(len(got), 1, self.new_rows(before))
+        self.assertGreater(got[0]["note"]["seconds"], 0)
+
     def test_6_A41_the_first_look_runs_on_the_ticker_in_slices_and_no_turn_waits_for_it(self):
         os.environ["YMIR_LEDGER_FIRST_FILES"] = "40"
         self.files(100)
@@ -1004,7 +1017,7 @@ class HostEntryTest(LedgerCase):
         self.assertEqual([r["op"] for r in got], ["watch_added", "first_look"])       # 100 files, and no row per file
         n = got[1]["note"]
         self.assertEqual((n["files"], n["looks"], n["bytes"], got[1]["origin"]), (100, 3, sum(f.stat().st_size for f in self.runs.iterdir()), "system"))
-        self.assertGreaterEqual(n["seconds"], 0)      # 0.0 is a true answer: on Windows the clock steps by ~16 ms
+        self.assertGreater(n["seconds"], 0)
         # after it: a new file is a row, as under every entry
         (self.runs / "late.txt").write_text("x\n")
         worker.tick(self.c)
