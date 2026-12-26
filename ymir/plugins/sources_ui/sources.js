@@ -61,7 +61,8 @@
   };
   function markEl(state) {
     const [tone, f, sym] = LOOK[state] || LOOK.MADE_BY_AGENT;
-    return el("span", { class: "mk k-src", "data-t": tone, "data-state": state, style: `--f:${f}` },
+    return el("span", { class: "mk k-src", "data-t": tone, "data-state": state, style: `--f:${f}`, role: "img",
+      "aria-label": t("sources.state." + state) },
       el("i", { class: "g", "data-s": sym }), el("b", { class: "l", text: t("sources.state." + state) }));
   }
 

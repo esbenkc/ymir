@@ -1,23 +1,6 @@
 /* The sources plugin's look: a plain first version on the app's own colours.
-
-   THE MARK (a placeholder copy of the design sheet, family "02 Fraction"). One element:
-   <span class="mk k-src" data-t="{tone}" style="--f:0..1"><i class="g" data-s="{symbol}"></i><b class="l">{label}</b></span>
-   tone: me (a human) · ag (an agent) · warn (held) · bad (came back) · none (no source kept). --f is a fraction. */
-.mk{--c:var(--sage);display:inline-flex;align-items:center;gap:4px;vertical-align:-2px;font-size:11.5px;line-height:1;white-space:nowrap;cursor:pointer;color:var(--c)}
-.mk[data-t=ok]{--c:var(--cs-accent)}.mk[data-t=bad]{--c:var(--cs-bad)}.mk[data-t=warn]{--c:var(--cs-warn)}
-.mk[data-t=add]{--c:var(--cs-good)}.mk[data-t=me]{--c:var(--k-me)}.mk[data-t=ag]{--c:var(--k-run)}.mk[data-t=none]{--c:var(--sage)}
-.mk .g{font-style:normal;display:inline-grid;place-items:center}
-.mk .l{font-weight:500}
-.mk .g{width:14px;height:14px;border-radius:50%;
- background:conic-gradient(var(--c) calc(var(--f,1)*360deg),color-mix(in srgb,var(--c) 22%,transparent) 0);
- -webkit-mask:radial-gradient(circle,transparent 3.2px,#000 3.6px);mask:radial-gradient(circle,transparent 3.2px,#000 3.6px)}
-.mk[data-t=none] .g{background:none;-webkit-mask:none;mask:none;box-shadow:inset 0 0 0 1.3px var(--c);outline:0;
- background-image:repeating-conic-gradient(var(--surface) 0 12deg,transparent 12deg 30deg);border-radius:50%}
-.mk[data-t=warn] .g{background:conic-gradient(var(--c) calc(var(--f,1)*360deg),transparent 0),repeating-conic-gradient(color-mix(in srgb,var(--c) 30%,transparent) 0 10deg,transparent 10deg 20deg)}
-.k-src .g{-webkit-mask:none;mask:none}
-.k-src[data-t=ag] .g{background:none;box-shadow:inset 0 0 0 1.4px var(--c)}
-.mk .l{color:var(--moss)}.mk[data-t=bad] .l{color:var(--cs-bad)}
-.mk[data-t=bad][style="--f:0"] .g{background:var(--c);-webkit-mask:none;mask:none;box-shadow:none}
+   The mark itself (the ring, the tones, the label) is the one look of static/plugins/mk.css; this file has no rule
+   for .mk. Tones used here: me (a human) . ag (an agent) . warn (held) . bad (came back) . none (no source kept). */
 
 /* the list */
 .xs .xs-p{width:min(1040px,96vw);max-height:88vh;display:flex;flex-direction:column;gap:10px;overflow:hidden}
