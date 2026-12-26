@@ -1014,8 +1014,9 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
         import re
         js = (ledger.STATIC / "ledger.js").read_text(encoding="utf-8")
         slots = json.loads((ledger.STATIC / "strings.json").read_text(encoding="utf-8"))
-        used = set(re.findall(r't\("(ledger\.[A-Za-z_.]+[A-Za-z_])"', js))
-        self.assertGreater(len(used), 30)
+        # every quoted id, also one that is handed to a helper and not to t() directly
+        used = set(re.findall(r'"(ledger\.[A-Za-z_.]*[A-Za-z_])"', js))
+        self.assertGreater(len(used), 45)
         self.assertEqual(sorted(used - set(slots)), [])
         for prefix, names in (("ledger.error.", ("not_full_path", "not_found", "own_files", "too_many_files", "not_watched",
                                                  "bad_side", "no_version", "copy_gone", "no_copy", "bad_seal", "bad_pattern",

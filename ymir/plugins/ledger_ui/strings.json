@@ -47,6 +47,7 @@
  "ledger.row.sealed": "",
  "ledger.row.trim_loss": "",
  "ledger.row.turn": "",
+ "ledger.row.unseal": "",
  "ledger.state.CHANGED_BY_HUMAN": "",
  "ledger.state.CHANGED_BY_SYSTEM": "",
  "ledger.state.CHANGED_IN_TURN": "",
