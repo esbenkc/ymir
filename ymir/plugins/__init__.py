@@ -23,39 +23,98 @@ and trace (the path of the turn's trace file, or None). A plugin may keep its ow
 `ctx` of remembered: agent (handle), job, trigger (the message that started the turn, or None), lesson (the text),
 line (the stored line), dropped (lines the core removed because the file was over its size), out (the parsed reply).
 
-Plugins are listed as module names in YMIR_PLUGINS, comma-separated. A name with no dot is ymir.plugins.<name>.
-Not set = DEFAULT. "none" = no plugins. A leading "+" keeps DEFAULT and adds the names after it.
-A plugin that fails is logged and never stops a turn, a request or the worker.
+Which plugins run: every plugin is off until it is switched on. The list is kept in the office database and only
+the app window can change it (POST /api/plugins, see switch()). YMIR_PLUGINS, when set, wins: module names,
+comma-separated; a name with no dot is ymir.plugins.<name>; "none" = no plugins; a leading "+" adds to the list
+in the database. Every change of what runs is an event (events()), also one that no window made: a plugin that
+stops running without the window is said in #general.
+
+A plugin that fails never stops a turn, a request or the worker. The failure is logged and kept (failures()), so
+the page can say that a plugin did not run: "no row" must never mean "the plugin was broken".
+
+ask(prompt) is one model call with no tools, for a plugin that needs a rewrite, a summary or a second check.
 """
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import json
 import logging
 import os
+import re
+import sqlite3
 import threading
+import time
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 log = logging.getLogger("ymir")
 
-DEFAULT: Tuple[str, ...] = ()
+DEFAULT: Tuple[str, ...] = ()            # on in an office that never chose: nothing
+META_KEY = "plugins"                     # meta row: the names the window switched on, a JSON list
+SEEN_KEY = "plugins_running"             # meta row: what ran at the last look, to see a change nobody announced
+LIST_TTL_S = 2.0                         # the list in the database is read at most this often
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS plugin_failures(
+  plugin TEXT NOT NULL, hook TEXT NOT NULL, error TEXT NOT NULL,
+  first REAL NOT NULL, last REAL NOT NULL, n INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY(plugin, hook, error)
+);
+CREATE TABLE IF NOT EXISTS plugin_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL NOT NULL, plugin TEXT NOT NULL,
+  op TEXT NOT NULL,                      -- on | off
+  how TEXT NOT NULL                      -- app (the window) | env (YMIR_PLUGINS) | unknown (the list changed and
+);                                       -- no window did it)
+"""
 ROUTE_PREFIX = "/api/x/"                 # every plugin route lives under it, so a plugin cannot shadow a core route
 METHODS = ("GET", "POST")
 
 _lock = threading.Lock()
 _loaded: Dict[Tuple[str, ...], List[ModuleType]] = {}
 _schemas: set = set()
+_listed: Dict[str, Any] = {"at": 0.0, "home": "", "names": []}
+_warned: set = set()
+
+
+def _store():
+    from .. import store
+    return store
+
+
+def listed(c: Any = None) -> List[str]:
+    """The names switched on in the office database (short names). Read at most every LIST_TTL_S."""
+    store = _store()
+    home = str(store.home())
+    now = time.time()
+    if c is None and _listed["home"] == home and now - _listed["at"] < LIST_TTL_S:
+        return list(_listed["names"])
+    own = c is None
+    try:
+        if own:
+            if not store.db_path().exists():
+                return list(DEFAULT)
+            c = store.connect()
+        r = c.execute("SELECT v FROM meta WHERE k=?", (META_KEY,)).fetchone()
+        names = json.loads(r[0]) if r else list(DEFAULT)
+        names = [str(n) for n in names] if isinstance(names, list) else list(DEFAULT)
+    except (sqlite3.Error, ValueError, OSError):
+        names = list(_listed["names"]) if _listed["home"] == home else list(DEFAULT)
+    finally:
+        if own and c is not None:
+            c.close()
+    _listed.update(at=now, home=home, names=names)
+    return list(names)
 
 
 def configured() -> List[str]:
     raw = os.environ.get("YMIR_PLUGINS")
     if raw is None:
-        names = list(DEFAULT)
+        names = listed()
     else:
         raw = raw.strip()
         keep = raw.startswith("+")
-        names = (list(DEFAULT) if keep else []) + [n.strip() for n in raw.lstrip("+").split(",") if n.strip()]
+        names = (listed() if keep else []) + [n.strip() for n in raw.lstrip("+").split(",") if n.strip()]
         if not keep and [n.lower() for n in names] == ["none"]:
             names = []
     out: List[str] = []
@@ -87,6 +146,27 @@ def short(mod: ModuleType) -> str:
     return mod.__name__.rsplit(".", 1)[-1]
 
 
+def _failed(m: ModuleType, hook: str, e: BaseException, args: tuple, kw: dict) -> None:
+    """Log one failure of a plugin and keep it for failures(). The same failure again is counted, not added."""
+    log.exception("plugin %s: %s failed", m.__name__, hook)
+    c = next((a for a in list(args) + list(kw.values()) if isinstance(a, sqlite3.Connection)), None)
+    own = c is None
+    try:
+        if own:
+            c = _store().connect()
+        ensure(c, SCHEMA)
+        now = time.time()
+        err = f"{type(e).__name__}: {' '.join(str(e).split())}"[:300]
+        c.execute("INSERT INTO plugin_failures(plugin,hook,error,first,last,n) VALUES(?,?,?,?,?,1) "
+                  "ON CONFLICT(plugin,hook,error) DO UPDATE SET last=excluded.last, n=n+1",
+                  (short(m), hook, err, now, now))
+    except Exception:  # noqa: BLE001  (noting a failure must not be the next failure)
+        log.exception("plugin failure not kept")
+    finally:
+        if own and c is not None:
+            c.close()
+
+
 def _each(hook: str, args: tuple, kw: dict):
     for m in load():
         fn = getattr(m, hook, None)
@@ -94,8 +174,8 @@ def _each(hook: str, args: tuple, kw: dict):
             continue
         try:
             r = fn(*args, **kw)
-        except Exception:  # noqa: BLE001
-            log.exception("plugin %s: %s failed", m.__name__, hook)
+        except Exception as e:  # noqa: BLE001
+            _failed(m, hook, e, args, kw)
             continue
         if r is not None:
             yield r
@@ -122,12 +202,113 @@ def pipe(hook: str, value: Any, **kw: Any) -> Any:
             continue
         try:
             r = fn(value, **kw)
-        except Exception:  # noqa: BLE001
-            log.exception("plugin %s: %s failed", m.__name__, hook)
+        except Exception as e:  # noqa: BLE001
+            _failed(m, hook, e, (), kw)
             continue
         if r is not None:
             value = r
     return value
+
+
+def failures(c: Any, limit: int = 50) -> List[Dict[str, Any]]:
+    """The kept failures, newest first: {plugin, hook, error, first, last, n}."""
+    ensure(c, SCHEMA)
+    return [dict(r) for r in c.execute("SELECT * FROM plugin_failures ORDER BY last DESC LIMIT ?", (int(limit),))]
+
+
+# ---------------------------------------------------------------- which plugins run
+
+def available(name: str) -> bool:
+    """A name the window can switch on: a module in this package (never a dotted name from the request)."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name or ""):
+        return False
+    try:
+        return importlib.util.find_spec(f"{__name__}.{name}") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _event(c: Any, plugin: str, op: str, how: str) -> None:
+    c.execute("INSERT INTO plugin_events(ts,plugin,op,how) VALUES(?,?,?,?)", (time.time(), plugin, op, how))
+
+
+def _say(c: Any, plugin: str, how: str) -> None:
+    """A plugin stopped running and no window did it: a line in #general, so it is not a silent change."""
+    store = _store()
+    store.post(c, text=f"Plugin {plugin} is off. It was not switched off in the app window ({how}).",
+               author="system", author_kind="system", route_jobs=False,
+               meta={"plugin_off": plugin, "how": how})
+
+
+def switch(c: Any, name: str, on: bool) -> Dict[str, Any]:
+    """Switch one plugin on or off in the office database. The server calls this for the app window only."""
+    if not available(name):
+        raise ValueError("unknown_plugin")
+    ensure(c, SCHEMA)
+    names = listed(c)
+    if on != (name in names):
+        names = sorted(set(names) | {name}) if on else [n for n in names if n != name]
+        c.execute("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                  (META_KEY, json.dumps(names)))
+        _event(c, name, "on" if on else "off", "app")
+        _listed["at"] = 0.0
+        if os.environ.get("YMIR_PLUGINS") is None:        # what runs changed, and the window did it
+            c.execute("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                      (SEEN_KEY, json.dumps(sorted(names))))
+    return status(c)
+
+
+def short_name(mod: str) -> str:
+    return mod.rsplit(".", 1)[-1]
+
+
+def watch(c: Any) -> List[Dict[str, Any]]:
+    """Compare what runs now with what ran at the last look. A change that no window made is an event with how =
+    env (YMIR_PLUGINS is set) or unknown, and a plugin that went off that way is said in #general. The worker
+    calls this at start and on its ticker."""
+    ensure(c, SCHEMA)
+    now_on = sorted(short_name(n) for n in configured())
+    r = c.execute("SELECT v FROM meta WHERE k=?", (SEEN_KEY,)).fetchone()
+    try:
+        before = sorted(json.loads(r[0])) if r else None
+    except ValueError:
+        before = None
+    if before == now_on:
+        return []
+    c.execute("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+              (SEEN_KEY, json.dumps(now_on)))
+    if before is None:
+        before = []
+    how = "env" if os.environ.get("YMIR_PLUGINS") is not None else "unknown"
+    out = []
+    for name in sorted(set(before) ^ set(now_on)):
+        op = "on" if name in now_on else "off"
+        _event(c, name, op, how)
+        if op == "off":
+            _say(c, name, how)
+        out.append({"plugin": name, "op": op, "how": how})
+    return out
+
+
+def events(c: Any, limit: int = 50) -> List[Dict[str, Any]]:
+    ensure(c, SCHEMA)
+    return [dict(r) for r in c.execute("SELECT * FROM plugin_events ORDER BY id DESC LIMIT ?", (int(limit),))]
+
+
+def status(c: Any) -> Dict[str, Any]:
+    """What the page needs: what runs, what the window switched on, whether the environment decides, the last
+    events and the kept failures."""
+    return {"running": sorted(short(m) for m in load()), "listed": listed(c),
+            "env": os.environ.get("YMIR_PLUGINS") is not None, "events": events(c), "failures": failures(c)}
+
+
+# ---------------------------------------------------------------- one model call for a plugin
+
+def ask(prompt: str, *, model: str = "", timeout: int = 120, tag: str = "ymir.plugin") -> str:
+    """One model call with no tools, no MCP servers and no saved session: the host's own model (the Claude
+    driver). tag names the call for logs and for the mock driver in tests."""
+    from .. import llm
+    return llm.run(prompt, tag=tag, model=model or "sonnet", timeout=timeout, bare=True)
 
 
 def routes() -> List[Tuple[str, str, Callable[..., Any], bool]]:
@@ -141,16 +322,33 @@ def routes() -> List[Tuple[str, str, Callable[..., Any], bool]]:
                 method, path, fn = item[:3]
                 mark = item[3] if len(item) > 3 else ""
             except (TypeError, ValueError):
-                log.error("plugin %s: a route is (method, path, fn), got %r", m.__name__, item)
+                if (m.__name__, repr(item)) not in _warned:
+                    _warned.add((m.__name__, repr(item)))
+                    log.error("plugin %s: a route is (method, path, fn), got %r", m.__name__, item)
                 continue
             method = str(method).upper()
             if method not in METHODS or not str(path).startswith(ROUTE_PREFIX) or not callable(fn) \
                     or mark not in ("", "human") or len(item) > 4 or (method, path) in seen:
-                log.error("plugin %s: route %s %s left out", m.__name__, method, path)
+                if (m.__name__, method, path) not in _warned:          # said once, not at every request
+                    _warned.add((m.__name__, method, path))
+                    log.error("plugin %s: route %s %s left out", m.__name__, method, path)
                 continue
             seen.add((method, path))
             out.append((method, str(path), fn, mark == "human"))
     return out
+
+
+def match(method: str, path: str) -> Optional[Tuple[Callable[..., Any], bool, Dict[str, str]]]:
+    """The route of a running plugin for one request: (fn, human-only, the {name} parts of the path) or None."""
+    for m, pattern, fn, human in routes():
+        if m != method.upper():
+            continue
+        rx = "".join(f"(?P<{part[1:-1]}>[^/]+)" if part.startswith("{") else re.escape(part)
+                     for part in re.split(r"(\{[a-z_]+\})", pattern))
+        got = re.fullmatch(rx, path)
+        if got:
+            return fn, human, got.groupdict()
+    return None
 
 
 def ui() -> List[str]:
@@ -206,3 +404,5 @@ def reset() -> None:
     with _lock:
         _loaded.clear()
         _schemas.clear()
+        _warned.clear()
+        _listed.update(at=0.0, home="", names=[])

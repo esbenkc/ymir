@@ -461,6 +461,10 @@ def tick(c) -> None:
     _call("ymir.context", "tick", c)
     _call("ymir.focus", "tick", c)
     _call("ymir.bridges", "tick", c)
+    try:   # a plugin that stopped running and no window did it: said, not silent
+        plugins.watch(c)
+    except Exception:  # noqa: BLE001
+        log.exception("plugin watch failed")
     plugins.call("tick", c)
     try:
         notify(c)

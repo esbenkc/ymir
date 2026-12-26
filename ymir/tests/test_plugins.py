@@ -191,6 +191,99 @@ class TurnHookTest(PluginCase):
         self.assertEqual(self.calls("tick"), [None])
 
 
+class FailureTest(PluginCase):
+    def test_a_plugin_that_fails_at_turn_end_is_kept_where_the_page_can_show_it(self):
+        """No row from a plugin must never mean the plugin was broken: the failure is data, not only a log line."""
+        self.probe.turn_end = lambda c, turn: {}["no look happened"]
+        self.you("Odin, hello.")
+        llm.set_responder(lambda prompt, tag: json.dumps({"reply": "Hello."}))
+        with self.assertLogs("ymir", "ERROR"):
+            self.drain()
+            self.you("Odin, hello again.")
+            self.drain()
+        (f,) = plugins.failures(self.c)
+        self.assertEqual((f["plugin"], f["hook"], f["n"]), ("probe", "turn_end", 2))     # counted, not repeated
+        self.assertIn("KeyError", f["error"])
+        self.assertLessEqual(f["first"], f["last"])
+        self.assertEqual(plugins.status(self.c)["failures"], [f])
+
+    def test_a_failing_filter_and_a_hook_with_no_connection_are_kept_too(self):
+        self.probe.memory_text = lambda text, c, agent: 1 / 0
+        self.probe.place = lambda n: 1 / 0
+        with self.assertLogs("ymir", "ERROR"):
+            plugins.pipe("memory_text", "x", c=self.c, agent={})
+            plugins.first("place", 1)
+        self.assertEqual(sorted((f["hook"], f["error"]) for f in plugins.failures(self.c)),
+                         [("memory_text", "ZeroDivisionError: division by zero"),
+                          ("place", "ZeroDivisionError: division by zero")])
+
+
+class SwitchTest(PluginCase):
+    """Which plugins run: off until switched on; the list is in the database; a change nobody announced is seen."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ.pop("YMIR_PLUGINS", None)
+        plugins.reset()
+
+    def test_nothing_runs_in_an_office_that_never_chose(self):
+        self.assertEqual((plugins.DEFAULT, plugins.configured(), plugins.load()), ((), [], []))
+
+    def test_only_a_module_of_the_package_can_be_switched_on(self):
+        for bad in ("", "os", "ymir.plugins.checklist", "../x", "no_such_plugin", "Checklist"):
+            with self.assertRaisesRegex(ValueError, "unknown_plugin", msg=bad):
+                plugins.switch(self.c, bad, True)
+        self.assertEqual(plugins.events(self.c), [])
+
+    def test_the_switch_is_kept_in_the_database_and_is_an_event(self):
+        st = plugins.switch(self.c, "checklist", True)
+        self.assertEqual((st["listed"], st["running"], st["env"]), (["checklist"], ["checklist"], False))
+        plugins.reset()                                  # another process reads the same list
+        self.assertEqual(plugins.configured(), ["ymir.plugins.checklist"])
+        plugins.switch(self.c, "checklist", True)        # no change, no event
+        plugins.switch(self.c, "checklist", False)
+        self.assertEqual([(e["plugin"], e["op"], e["how"]) for e in plugins.events(self.c)],
+                         [("checklist", "off", "app"), ("checklist", "on", "app")])
+        self.assertEqual(plugins.watch(self.c), [])      # the window did it: nothing to say in #general
+        self.assertEqual(store.children(self.c, None), [])
+
+    def test_0_A19_a_plugin_switched_off_in_the_database_is_said_in_general(self):
+        plugins.switch(self.c, "checklist", True)
+        self.assertEqual(plugins.watch(self.c), [])
+        self.c.execute("UPDATE meta SET v='[]' WHERE k=?", (plugins.META_KEY,))     # an agent with sqlite3
+        plugins.reset()
+        self.assertEqual(plugins.watch(self.c), [{"plugin": "checklist", "op": "off", "how": "unknown"}])
+        (m,) = store.children(self.c, None)
+        self.assertEqual((m["author_kind"], m["meta"]["plugin_off"], m["meta"]["how"]), ("system", "checklist", "unknown"))
+        self.assertEqual(plugins.watch(self.c), [])      # said once
+        self.assertEqual(plugins.events(self.c)[0]["how"], "unknown")
+
+    def test_0_A19_a_plugin_switched_off_by_the_environment_is_said_in_general(self):
+        plugins.switch(self.c, "checklist", True)
+        plugins.watch(self.c)
+        os.environ["YMIR_PLUGINS"] = "none"              # a start file that an agent edited
+        plugins.reset()
+        self.assertEqual(plugins.status(self.c)["env"], True)
+        worker.tick(self.c)                              # the worker looks at start and every 20 s
+        (m,) = store.children(self.c, None)
+        self.assertEqual((m["meta"]["plugin_off"], m["meta"]["how"]), ("checklist", "env"))
+        os.environ["YMIR_PLUGINS"] = "+" + PROBE         # "+" adds to the list in the database
+        plugins.reset()
+        self.assertEqual(plugins.configured(), ["ymir.plugins.checklist", PROBE])
+
+    def test_ask_is_one_model_call_with_no_tools(self):
+        seen = []
+
+        def answer(prompt, tag):
+            seen.append((prompt, tag))
+            return "A plain rewrite."
+        llm.set_responder(answer)
+        with mock.patch.object(llm.MockDriver, "run", autospec=True, side_effect=llm.MockDriver.run) as run:
+            self.assertEqual(plugins.ask("Rewrite this.", tag="ymir.plugin.plain"), "A plain rewrite.")
+        self.assertEqual(seen, [("Rewrite this.", "ymir.plugin.plain")])
+        self.assertEqual((run.call_args.kwargs["bare"], run.call_args.kwargs["tools"]), (True, ()))
+
+
 class RouteCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -221,8 +314,9 @@ class RouteCase(unittest.IsolatedAsyncioTestCase):
             ("POST", "/api/x/probe/odd", lambda c, a: {}, "admin")])          # an unknown mark
         self.c = store.connect()
         with self.assertLogs("ymir", "ERROR") as logs:
-            self.client = TestClient(TestServer(server.make_app()))
+            plugins.routes()
         self.left_out = "\n".join(logs.output)
+        self.client = TestClient(TestServer(server.make_app()))
         await self.client.start_server()
 
     async def asyncTearDown(self) -> None:
@@ -306,6 +400,28 @@ class RouteTest(RouteCase):
             r = await self.client.get(bad)
             self.assertEqual(r.status, 404, bad)
             self.assertNotIn("SECRET", await r.text())
+
+
+class SwitchRouteTest(RouteCase):
+    async def test_0_A19_only_the_window_switches_a_plugin_and_its_routes_answer_without_a_restart(self):
+        os.environ.pop("YMIR_PLUGINS", None)             # the list in the database decides
+        plugins.reset()
+        await self.call("GET", "/api/x/probe/echo/1", 404)
+        await self.open_window()
+        async with self.shell() as curl:
+            r = await curl.post("/api/plugins", json={"name": "checklist", "on": True})
+            self.assertEqual((r.status, await r.json()), (403, {"error": "window only"}))
+            r = await curl.get("/api/plugins")           # reading what runs is open
+            self.assertEqual((r.status, (await r.json())["running"]), (200, []))
+        st = await self.call("POST", "/api/plugins", json={"name": "checklist", "on": True})
+        self.assertEqual((st["running"], st["events"][0]["how"]), (["checklist"], "app"))
+        await self.call("POST", "/api/plugins", 400, json={"name": "ymirtest.probe", "on": True})
+        async with self.shell() as curl:
+            r = await curl.post("/api/plugins", json={"name": "checklist", "on": False})
+            self.assertEqual(r.status, 403)
+        self.assertEqual((await self.call("GET", "/api/plugins"))["running"], ["checklist"])
+        os.environ["YMIR_PLUGINS"] = PROBE               # and a plugin that starts to run answers at once
+        self.assertEqual((await self.call("GET", "/api/x/probe/echo/1"))["db"], 1)
 
 
 class WindowTest(RouteCase):

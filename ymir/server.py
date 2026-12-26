@@ -1094,20 +1094,36 @@ async def h_onboarding_do(req: web.Request) -> web.Response:
     return jresp(await db(onboarding.view))
 
 
-def plugin_route(fn: Callable[..., Any], human: bool = False) -> Callable:
-    """A plugin's route function fn(c, args) as a handler: args = the path parts, the query and, for a POST, the
-    JSON body (the body wins), plus "_window": the request came from the app window. A human-only route answers
-    403 to every other request. fn runs on its own store connection in a worker thread."""
-    async def handler(req: web.Request) -> web.Response:
-        window = from_window(req)
-        if human and not window:
-            return jresp({"error": "window only"}, 403)
-        args: Dict[str, Any] = {**req.query, **req.match_info}
-        if req.method == "POST" and req.can_read_body:
-            args.update(await jbody(req))
-        args["_window"] = window
-        return jresp(await db(fn, args))
-    return handler
+async def h_plugin(req: web.Request) -> web.Response:
+    """Every route under /api/x/: found among the routes of the plugins that run NOW, so a plugin that the window
+    just switched on answers without a restart. The route function fn(c, args) gets the path parts, the query and,
+    for a POST, the JSON body (the body wins), plus "_window": the request came from the app window. A human-only
+    route answers 403 to every other request. fn runs on its own store connection in a worker thread."""
+    found = plugins.match(req.method, req.path[req.path.index(plugins.ROUTE_PREFIX):])
+    if found is None:
+        raise web.HTTPNotFound()
+    fn, human, parts = found
+    window = from_window(req)
+    if human and not window:
+        return jresp({"error": "window only"}, 403)
+    args: Dict[str, Any] = {**req.query, **parts}
+    if req.method == "POST" and req.can_read_body:
+        args.update(await jbody(req))
+    args["_window"] = window
+    return jresp(await db(fn, args))
+
+
+async def h_plugins(req: web.Request) -> web.Response:
+    """GET /api/plugins: what runs, the last on/off events and the kept failures of plugins."""
+    return jresp(await db(plugins.status))
+
+
+async def h_plugin_switch(req: web.Request) -> web.Response:
+    """POST /api/plugins {name, on}, from the app window only: switch one plugin on or off."""
+    if not from_window(req):
+        return jresp({"error": "window only"}, 403)
+    b = await jbody(req)
+    return jresp(await db(plugins.switch, str(b.get("name") or ""), b.get("on") is True))
 
 
 @web.middleware
@@ -1151,11 +1167,11 @@ GETS = [
     ("/api/channels/{msg_id}/info", h_channel_info, True),
     ("/api/agents/{handle}/profile", h_profile, True),
     ("/api/shelf/{id}", h_shelf, True),
-    ("/api/voice", h_voice_status, True),
+    ("/api/voice", h_voice_status, True), ("/api/plugins", h_plugins, True),
 ]
 POSTS = [
     ("/api/onboarding/{what}", h_onboarding_do),
-    ("/api/window/code", h_window_code),
+    ("/api/window/code", h_window_code), ("/api/plugins", h_plugin_switch),
     ("/api/messages", h_post), ("/api/messages/{id}/click", h_click), ("/api/messages/{id}/react", h_react),
     ("/api/messages/{id}/secret", h_secret), ("/api/upload", h_upload), ("/api/voice", h_voice),
     ("/api/voice/clean", h_voice_clean), ("/api/avatar", h_set_avatar),
@@ -1187,8 +1203,8 @@ def make_app() -> web.Application:
         r.add_get(path, authed(h) if auth else h)
     for path, h in POSTS:
         r.add_post(path, authed(h))
-    for method, path, fn, human in plugins.routes():
-        r.add_route(method, path, authed(plugin_route(fn, human)))
+    for method in plugins.METHODS:
+        r.add_route(method, plugins.ROUTE_PREFIX + "{tail:.+}", authed(h_plugin))
     r.add_patch("/api/messages/{id}", authed(h_patch))
     r.add_delete("/api/messages/{id}", authed(h_delete))
     return app
