@@ -276,9 +276,21 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
     c.execute("PRAGMA busy_timeout=10000")
     c.execute("PRAGMA foreign_keys=ON")
     c.executescript(SCHEMA)
+    # The mark time: from here on every message of the user says how it came in (meta.via). Written once, at the
+    # first connect of a version that has the mark; a message with no mark is "older" only when made before it.
+    c.execute("INSERT OR IGNORE INTO meta(k,v) VALUES('via_since',?)", (repr(time.time()),))
     _seed(c)
     _migrate_members(c)
     return c
+
+
+def via_since(c: sqlite3.Connection) -> float:
+    """When this office began to mark how a message of the user came in (0.0 = unknown)."""
+    r = c.execute("SELECT v FROM meta WHERE k='via_since'").fetchone()
+    try:
+        return float(r[0]) if r else 0.0
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _migrate_members(c: sqlite3.Connection) -> None:

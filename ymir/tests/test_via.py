@@ -11,6 +11,7 @@ import io
 import os
 import sys
 import tempfile
+import time
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -151,6 +152,33 @@ class PostTests(ViaCase):
         p = store.click(self.c, a["id"], "a0")
         self.assertNotIn("via", p["meta"])
         self.assertNotIn("via", store.get(self.c, a["id"])["meta"]["chosen"])
+
+    async def test_4_A8_0_A1_a_key_box_saved_by_curl_says_so(self):
+        """POST /api/messages/<id>/secret posts a line as the user. From an agent's shell it must say so, like a
+        post: an agent that writes 20 key boxes and saves them itself would else make 20 lines "of the human"."""
+        home = Path(os.environ["YMIR_HOME"])
+        box = '```secret\n{"name": "acme", "label": "Acme key", "file": "~/.config/ymir-test/acme.key"}\n```'
+        with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
+            m = self.agent_post("I need the key.\n" + box)
+            r = await self.call("POST", f"/api/messages/{m['id']}/secret", json={"idx": 0, "value": "k-1"})
+            self.assertEqual((r["message"]["author_kind"], r["message"]["meta"]["via"]), ("human", "api"))
+            self.assertEqual(r["target"]["meta"]["secrets"]["acme"]["via"], "api")
+            m = self.agent_post("Again, please.\n" + box)
+            r = await self.call("POST", f"/api/messages/{m['id']}/secret", json={"idx": 0, "value": "k-2"},
+                                headers=await self.window())
+            self.assertEqual(r["message"]["meta"]["via"], "app")
+
+    async def test_the_mark_time_is_written_once(self):
+        """A message with no mark is "older" only when it was made before the office began to mark messages."""
+        t = store.via_since(self.c)
+        self.assertGreater(t, 0)
+        self.assertLessEqual(t, time.time())
+        with mock.patch("time.time", return_value=t + 5000):
+            c2 = store.connect()
+            self.assertEqual(store.via_since(c2), t)                     # a later start does not move it
+            c2.close()
+        self.c.execute("DELETE FROM meta WHERE k='via_since'")
+        self.assertEqual(store.via_since(self.c), 0.0)                  # no row: nothing is "older" (plugins fail closed)
 
     async def test_0_A9_a_post_by_the_command_says_so(self):
         def post(*words: str) -> dict:

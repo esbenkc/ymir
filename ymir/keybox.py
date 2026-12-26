@@ -105,9 +105,10 @@ def write(spec: Dict[str, str], value: str) -> Dict[str, Any]:
     return {"chars": len(value), "replaced": old is not None}
 
 
-def save(c, mid: int, idx: int, value: str) -> Dict[str, Any]:
+def save(c, mid: int, idx: int, value: str, via: str = "") -> Dict[str, Any]:
     """The user pressed Save on secret slot idx of agent message mid. Writes the file, notes it on the message
-    (meta.secrets[name] = {at, chars}), posts a line without the value and gives the asking agent a turn."""
+    (meta.secrets[name] = {at, chars}), posts a line without the value and gives the asking agent a turn.
+    via: how the request came in (store.VIA); the posted line and the note on the message keep it."""
     from ymir import store
     m = store.get(c, mid)
     if m["deleted"] or m["author_kind"] != "agent":
@@ -119,7 +120,8 @@ def save(c, mid: int, idx: int, value: str) -> Dict[str, Any]:
     res = write(spec, value)
     with store.tx(c):
         done = dict(m["meta"].get("secrets") or {})
-        done[spec["name"]] = {"at": time.time(), "chars": res["chars"]}
+        how = {"via": via} if via else {}
+        done[spec["name"]] = {"at": time.time(), "chars": res["chars"], **how}
         store.edit(c, mid, meta={"secrets": done})
         text = (f"▸ Saved: {spec['label']} ({res['chars']} chars) to `{spec['file']}`"
                 + (" (replaced the old value)" if res["replaced"] else ""))
@@ -127,6 +129,7 @@ def save(c, mid: int, idx: int, value: str) -> Dict[str, Any]:
                "payload": {"secret_saved": spec["name"], "file": spec["file"], "env": spec["env"], "chars": res["chars"],
                            "replaced": res["replaced"]}}
         posted = store.post(c, text=text, author=store.USER, author_kind="human", parent_id=store.reply_parent(m),
-                            meta={"action": {"msg_id": mid, "id": act["id"], "payload": act["payload"]}}, route_jobs=False)
+                            meta={"action": {"msg_id": mid, "id": act["id"], "payload": act["payload"]}, **how},
+                            route_jobs=False)
         store.enqueue(c, m["author"], posted["id"], "action", {"msg_id": mid, "action": act, "note": ""})
     return {"ok": True, "name": spec["name"], "chars": res["chars"], "message": posted, "target": store.get(c, mid)}

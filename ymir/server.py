@@ -825,7 +825,8 @@ async def h_secret(req: web.Request) -> web.Response:
     if not isinstance(idx, int) or isinstance(idx, bool) or not isinstance(value, str):
         raise ApiError("bad secret")
     try:
-        return jresp(await db(lambda c: keybox.save(c, mid, idx, value)))
+        how = via(req)                        # a key box saved by another program says so, like a post
+        return jresp(await db(lambda c: keybox.save(c, mid, idx, value, via=how)))
     except ValueError as e:
         raise ApiError(str(e))
     except OSError as e:
