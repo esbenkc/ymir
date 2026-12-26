@@ -23,20 +23,32 @@ Who: a row names the turns that RAN between the last look and this one ("who"). 
 wrote the file: a process that an earlier turn left running can write during another agent's turn. No turn ran =
 "outside" (nobody is named). Two turns ran = both are named. Other plugins can say who else was at work then
 (hook ledger_who(c, path, since, until) -> [{who, where}]; the answers are kept in the row as "active").
-A memory line that the core dropped for size is marked as trimmed by the system.
+A memory line that the core dropped for size is marked as trimmed by the system, but only the plain case: one old
+line pushed out by a lesson of normal size. A lesson that pushes out more than one line, or that has more than
+300 words, is a loss, and the row says how many words the lesson had (an agent can else empty its own memory with
+one long lesson).
+
+Another plugin that writes a watched file for the human or the system says so just before: hook
+file_written(c, path, by, why, sha256). The change is filed under that origin only when the content the ledger
+finds has that sha256; an edit by someone else in the same window is not.
 
 Between turns the worker looks every 20 s. A file that is made and deleted between two looks is never seen.
 
+A watched folder is walked without its folders named .git, node_modules, __pycache__ and .venv: a file in one of
+them is not seen.
+
 Limits, stated: a file over the size cap keeps its hash and line count only (the row says that no old copy was
 kept). The ledger's own files sit under the same OS user as the agents: when a kept copy or a row is gone, the next
-look writes a "damaged" row (each look also reads back up to 32 MB of kept copies and compares their hash); an
-agent that rewrites the database file itself is not stopped.
+look writes a "damaged" row (each look also reads back up to 32 MB of kept copies and compares their hash). The
+worker also keeps the last seen version of each file in its own memory: a state row that was changed in the
+database between two looks of the same worker is a "damaged" row, and the change is still shown. An agent that
+rewrites the database while no worker runs, or that rewrites it in every place at once, is not stopped.
 
 An error is a code, not a sentence (the page has the words): not_full_path, not_found, own_files,
-too_many_files, not_watched, bad_side, bad_seal, bad_pattern, not_sealed, no_version, no_copy (never kept), copy_gone (kept and lost).
+too_many_files, not_watched, bad_side, bad_seal, bad_pattern, not_sealed, changed_again, no_version, no_copy (never kept), copy_gone (kept and lost).
 
 Tables: ledger_watch, ledger_state (the last seen version of each file), ledger_seals, ledger_turns, ledger_trims,
-ledger_blobs, ledger_rows (the stream, hash-chained), ledger_meta. This plugin reads no other plugin's tables.
+ledger_announced, ledger_blobs, ledger_rows (the stream, hash-chained), ledger_meta. This plugin reads no other plugin's tables.
 """
 from __future__ import annotations
 
@@ -47,6 +59,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 from collections import Counter
@@ -80,7 +93,13 @@ CREATE TABLE IF NOT EXISTS ledger_turns(
   job INTEGER PRIMARY KEY, agent TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', trigger_msg INTEGER, msg INTEGER,
   started REAL NOT NULL, ended REAL, trace TEXT
 );
-CREATE TABLE IF NOT EXISTS ledger_trims(job INTEGER NOT NULL, path TEXT NOT NULL, line TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ledger_trims(
+  job INTEGER NOT NULL, path TEXT NOT NULL, line TEXT NOT NULL,
+  words INTEGER NOT NULL DEFAULT 0      -- the words of the lesson whose storing dropped this line
+);
+CREATE TABLE IF NOT EXISTS ledger_announced(
+  path TEXT NOT NULL, sha TEXT NOT NULL, by TEXT NOT NULL, why TEXT NOT NULL DEFAULT '', ts REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS ledger_blobs(sha TEXT PRIMARY KEY, size INTEGER NOT NULL, gone INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS ledger_rows(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,6 +135,12 @@ HOLD_BYTES = 256 * MB        # bytes of changed files held in memory during one 
 CHAIN_TAIL = 500             # rows whose hashes each look checks (status with deep=1 checks all)
 VERIFY_BYTES = 32 * MB       # kept copies read back and compared with their hash at each look, in rotation
 TICK_S = 20                  # the worker's ticker: the longest time between two looks while it runs
+TRIM_WORDS = 300             # a lesson with more words than this that pushes old lines out is a loss, not a trim
+ANNOUNCE_S = 600             # a write another plugin announced is waited for this long
+
+# What this process itself wrote at its last look, per office folder: {"look": n, "state": {path: row}}. A shell
+# can edit the database; it cannot edit this.
+_mem: Dict[str, Dict[str, Any]] = {}
 
 _lock = threading.Lock()
 
@@ -342,14 +367,30 @@ def _keep(c, sha: str, data: Optional[bytes]) -> int:
     p = blob_path(sha)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, p)
+        _replace(str(p), data)
     except OSError:
         return 0
     c.execute("INSERT INTO ledger_blobs(sha,size,gone) VALUES(?,?,0) ON CONFLICT(sha) DO UPDATE SET gone=0, size=?",
               (sha, len(data), len(data)))
     return 1
+
+
+def _replace(path: str, data: bytes) -> None:
+    """Put data at path in one step. The temp file gets a new random name and is made with O_EXCL (mkstemp): a
+    link that someone planted under a name they could guess is never written through."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".ledger-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def blob(sha: str) -> Optional[bytes]:
@@ -499,13 +540,31 @@ def _version(c, v: Optional[Dict[str, Any]], path: str = "") -> Dict[str, Any]:
     return {"sha": v["sha"], "size": v["size"], "lines": v["lines"], "kept": _keep(c, v["sha"], data)}
 
 
-def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _state(c) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
+    """The last seen version of each path, and the paths whose row in the database is not what THIS process wrote
+    at its last look (when no other look happened since). For those the row from memory is used."""
+    state = {r["path"]: dict(r) for r in c.execute("SELECT * FROM ledger_state")}
+    mem = _mem.get(str(store.home()))
+    odd: List[str] = []
+    if mem and mem["look"] == int(_meta(c, "look", "0")):
+        for p in set(mem["state"]) | set(state):
+            mine, theirs = mem["state"].get(p), state.get(p)
+            if (mine or {}).get("sha", "") != (theirs or {}).get("sha", ""):
+                odd.append(p)
+                if mine is None:
+                    state.pop(p, None)
+                else:
+                    state[p] = dict(mine, stat="")        # read the file again
+    return state, sorted(odd)
+
+
+def sync(c, now: Optional[float] = None) -> Dict[str, Any]:
     """Look at every watched path and write a row for each one that is not what it was at the last look.
-    Returns {"now", "rows": [ids]}. restored = {"path", "note"}: the change at that path is the human's restore."""
+    Returns {"now", "rows": [ids]}."""
     ensure(c, SCHEMA)
     with _lock:
         look0 = int(_meta(c, "look", "0"))            # looks are counted: a clock can stand still or jump
-        state = {r["path"]: dict(r) for r in c.execute("SELECT * FROM ledger_state")}
+        state, _odd = _state(c)
         seen, info = scan(c, state)
         ids: List[int] = []
         with store.tx(c):
@@ -514,7 +573,10 @@ def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = No
             first = not _meta(c, "installed")
             look = int(_meta(c, "look", "0")) + 1
             ids += _damage(c, now)
-            state = {r["path"]: dict(r) for r in c.execute("SELECT * FROM ledger_state")}
+            state, odd = _state(c)
+            if odd:                                   # the state rows were changed from outside between two looks
+                ids.append(_add_row(c, ts=now, path=odd[0], op="damaged", origin="system",
+                                    note={"what": "state", "paths": odd[:50]}))
             base = set(json.loads(_meta(c, "baseline", "[]")))        # folders added since the last look
             jobs = [r[0] for r in c.execute(
                 "SELECT job FROM ledger_turns WHERE started<? AND (ended IS NULL OR ended>?) ORDER BY job",
@@ -550,8 +612,13 @@ def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = No
             for ch in changes:
                 old, new, p = ch["old"], ch["new"], ch["path"]
                 op = "changed" if old and new else "new" if new else "deleted"
-                mine = bool(restored) and restored["path"] == p
-                n: Dict[str, Any] = dict(restored["note"]) if mine else {}
+                n: Dict[str, Any] = {}
+                said = c.execute("SELECT rowid, by, why FROM ledger_announced WHERE path=? AND sha=? AND ts>? "
+                                 "ORDER BY ts DESC LIMIT 1", (p, new.get("sha", ""), now - ANNOUNCE_S)).fetchone()
+                mine = said is not None               # another plugin said it would write exactly these bytes
+                if mine:
+                    n["announced"] = {"by": said["by"], "why": said["why"]}
+                    c.execute("DELETE FROM ledger_announced WHERE path=?", (p,))
                 added = removed = None
                 if op == "new" and lost.get(new["sha"], p) != p:
                     n["same_as"] = lost[new["sha"]]             # a moved or copied file
@@ -564,11 +631,15 @@ def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = No
                     added, removed = new["lines"], 0
                 elif op == "deleted" and old["lines"] is not None:
                     added, removed = 0, old["lines"]
-                trims = [r[0] for r in c.execute(
-                    f"SELECT line FROM ledger_trims WHERE path=? AND job IN ({','.join('?' * len(jobs)) or 'NULL'})",
-                    (p, *jobs))]
+                trims = c.execute(
+                    f"SELECT line, words FROM ledger_trims WHERE path=? AND job IN ({','.join('?' * len(jobs)) or 'NULL'})",
+                    (p, *jobs)).fetchall()
                 if trims:
-                    n["trimmed"] = trims
+                    words = max(r[1] for r in trims)
+                    n["trimmed"] = [r[0] for r in trims]
+                    n["trim_words"] = words
+                    # one long lesson that pushes the old lines out is a way to empty a memory: that is a loss
+                    n["trim_loss"] = len(trims) > 1 or words > TRIM_WORDS
                     c.execute("DELETE FROM ledger_trims WHERE path=?", (p,))
                 if p in sealed:                       # the seal was there before this look
                     n["sealed"] = {"since": sealed[p][0], "by": sealed[p][1]}
@@ -578,9 +649,9 @@ def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = No
                     if active:
                         n["active"] = [{"who": str(a.get("who") or ""), "where": str(a.get("where") or "")}
                                        for a in active[:20]]
-                ids.append(_add_row(c, ts=now, since=last or None, path=p, op="restored" if mine else op,
-                                    origin="human" if mine else who, jobs=[] if mine else jobs,
-                                    old=old, new=new, added=added, removed=removed, note=n))
+                ids.append(_add_row(c, ts=now, since=last or None, path=p, op=op,
+                                    origin=said["by"] if mine and said["by"] in ("human", "system") else who,
+                                    jobs=[] if mine else jobs, old=old, new=new, added=added, removed=removed, note=n))
             for p in lifted - set(info["gates"]):      # the sealing file is gone: its return seals again
                 c.execute("DELETE FROM ledger_seals WHERE path=?", (p,))
             for p, gate in sorted(info["gates"].items()):
@@ -604,9 +675,25 @@ def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = No
             _set_meta(c, "installed", "1")
             _set_meta(c, "baseline", "[]")
             _set_meta(c, "not_followed", json.dumps(sorted(set(info["not_followed"]))))
+            c.execute("DELETE FROM ledger_announced WHERE ts<?", (now - ANNOUNCE_S,))
+        _remember(c)
         if ids or not head_file().exists():
             _write_head(c)
         return {"now": now, "rows": ids}
+
+
+def _remember(c) -> None:
+    """Keep what the database holds now as this process's own copy (call right after this process wrote it)."""
+    _mem[str(store.home())] = {"look": int(_meta(c, "look", "0")),
+                               "state": {r["path"]: dict(r) for r in c.execute("SELECT * FROM ledger_state")}}
+
+
+def file_written(c, path: str, by: str, why: str, sha256: str) -> None:
+    """Hook for other plugins: "I am about to write these bytes to this watched file, for the human or the system".
+    The ledger files the change under that origin only when the content it then finds has this sha256."""
+    ensure(c, SCHEMA)
+    c.execute("INSERT INTO ledger_announced(path,sha,by,why,ts) VALUES(?,?,?,?,?)",
+              (norm(str(path)), str(sha256), str(by), str(why)[:60], time.time()))
 
 
 # ---------------------------------------------------------------- hooks
@@ -632,8 +719,9 @@ def remembered(c, ctx: Dict[str, Any]) -> None:
     """Lines the core dropped from a memory file for size: noted, so the diff can say that the system did it."""
     ensure(c, SCHEMA)
     path = str(store.agent_dir(ctx["agent"]) / "memory.md")
+    words = len(str(ctx.get("lesson") or ctx.get("line") or "").split())
     for line in ctx.get("dropped") or []:
-        c.execute("INSERT INTO ledger_trims(job,path,line) VALUES(?,?,?)", (ctx["job"]["id"], path, line))
+        c.execute("INSERT INTO ledger_trims(job,path,line,words) VALUES(?,?,?,?)", (ctx["job"]["id"], path, line, words))
 
 
 def tick(c) -> None:
@@ -699,6 +787,7 @@ def watch_remove(c, path: str) -> Dict[str, Any]:
                 c.execute("DELETE FROM ledger_seals WHERE path=?", (sp,))
         _add_row(c, ts=time.time(), path=p, op="watch_removed", origin="human",
                  note={"sealed_by": was[0]} if was[0] else {})
+    _remember(c)                              # this process took those rows out itself
     _write_head(c)
     return watch_list(c)
 
@@ -744,7 +833,7 @@ def watch_list(c) -> Dict[str, Any]:
                        **counts.get(p, {"files": 0, "bytes": 0, "no_copy": 0, "sealed": 0})} for p, a in tops],
             "not_followed": json.loads(_meta(c, "not_followed", "[]")),
             "file_cap_mb": file_cap() // MB, "store_cap_mb": store_cap() // MB, "max_files": max_files(),
-            "skipped_folders": list(SKIP_DIRS), "look_every_s": TICK_S}
+            "skipped_folders": list(SKIP_DIRS), "look_every_s": TICK_S, "trim_words": TRIM_WORDS}
 
 
 # ---------------------------------------------------------------- restore
@@ -772,20 +861,44 @@ def restore(c, row_id: int, side: str = "old") -> Dict[str, Any]:
         _write_head(c)
         raise ValueError("copy_gone")
     sync(c)                                   # keep what is there now before it is replaced
-    if path.startswith(VIRTUAL):
-        store.update_agent(c, path[len(VIRTUAL):], charter=data.decode("utf-8"))
-    else:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.{os.getpid()}.restore"
-        with open(tmp, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    out = sync(c, restored={"path": path, "note": {"restored_from": int(row_id), "side": side}})
-    made = c.execute(f"SELECT id FROM ledger_rows WHERE op='restored' AND path=? AND id IN "
-                     f"({','.join(str(int(x)) for x in out['rows']) or 'NULL'})", (path,)).fetchone()
-    return {"ok": True, "path": path, "sha": sha, "row": made[0] if made else None}
+    now = time.time()
+    with _lock:
+        if path.startswith(VIRTUAL):
+            store.update_agent(c, path[len(VIRTUAL):], charter=data.decode("utf-8"))
+        else:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            _replace(path, data)
+        # The row of the restore is written here, from the two versions this function knows: the one the last look
+        # kept and the one it just wrote. It does not wait for a look, which another writer could beat.
+        with store.tx(c):
+            was = c.execute("SELECT * FROM ledger_state WHERE path=?", (path,)).fetchone()
+            old = _version(c, dict(was)) if was is not None else {}
+            new = {"sha": sha, "size": len(data), "lines": _count_lines(data), "kept": 1}
+            made = None
+            if old.get("sha") != sha:
+                added = removed = None
+                before = blob(old["sha"]) if old.get("sha") and old.get("kept") and old.get("lines") is not None else None
+                if before is not None and new["lines"] is not None:
+                    added, removed = _line_counts(before, data)
+                elif not old.get("sha") and new["lines"] is not None:
+                    added, removed = new["lines"], 0
+                look = int(_meta(c, "look", "0")) + 1
+                made = _add_row(c, ts=now, since=float(_meta(c, "last_sync", "0")) or None, path=path, op="restored",
+                                origin="human", old=old, new=new, added=added, removed=removed,
+                                note={"restored_from": int(row_id), "side": side})
+                c.execute("INSERT INTO ledger_state(path,sha,size,lines,kept,stat,seen,look) VALUES(?,?,?,?,1,'',?,?) "
+                          "ON CONFLICT(path) DO UPDATE SET sha=excluded.sha, size=excluded.size, lines=excluded.lines, "
+                          "kept=1, stat='', seen=excluded.seen, look=excluded.look",
+                          (path, sha, new["size"], new["lines"], now, look))
+                _set_meta(c, "look", look)
+        _remember(c)
+        _write_head(c)
+    # Read it back: when someone put another version there at once, say so. The next look shows that change.
+    back = _read(c, path, None)
+    if back is None or back["sha"] != sha:
+        sync(c)
+        return {"ok": False, "error": "changed_again", "path": path, "sha": sha, "row": made}
+    return {"ok": True, "path": path, "sha": sha, "row": made}
 
 
 # ---------------------------------------------------------------- views
@@ -931,7 +1044,7 @@ def diff(c, args: Dict[str, Any]) -> Dict[str, Any]:
             if x.startswith(("---", "+++")):
                 continue
             lines.append(["@", x] if x.startswith("@@") else [x[0], x[1:]])
-    trimmed = set(v["note"].get("trimmed") or [])
+    trimmed = set() if v["note"].get("trim_loss") else set(v["note"].get("trimmed") or [])
     for ln in lines:
         if ln[0] == "-" and ln[1] in trimmed:
             ln[0] = "t"                                   # dropped by the system for size, not by the agent

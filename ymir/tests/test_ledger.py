@@ -65,6 +65,7 @@ class LedgerCase(unittest.TestCase):
         llm.set_responder(None)
         self.c.close()
         plugins.reset()
+        ledger._mem.clear()
         self.env.stop()
         self.tmp.cleanup()
 
@@ -733,6 +734,114 @@ class WhoTest(LedgerCase):
                 state = {r["path"]: dict(r) for r in self.c.execute("SELECT * FROM ledger_state")}
                 seen, _info = ledger.scan(self.c, state)
             self.assertEqual(sum(1 for v in seen.values() if v.get("same")), 302)   # 300 + the two play-test files
+        ledger.sync(self.c)
+        self.assertEqual(self.new_rows(before), [])
+
+
+class ReviewTest(LedgerCase):
+    """Cases the reviewers found on the first version (rows 6-A32 to 6-A36 and the state row)."""
+
+    def test_6_A34_a_restore_that_is_undone_at_once_says_changed_again_and_both_are_rows(self):
+        t = self.turn("sol", DROP_3)
+        r = self.rows(msg=t["msg"])[0]
+        cut = self.csv.read_text()
+        real = ledger._replace
+
+        def fight(path, data):                        # a process the agent left running puts its version back
+            real(path, data)
+            if path == str(self.csv):
+                self.csv.write_text(cut)
+        before = self.last_id()
+        with mock.patch.object(ledger, "_replace", fight):
+            out = ledger.restore(self.c, r["id"])
+        self.assertEqual((out["ok"], out["error"]), (False, "changed_again"))
+        got = self.new_rows(before)
+        self.assertEqual([(x["op"], x["origin"], x["added"], x["removed"]) for x in got],
+                         [("restored", "human", 3, 0), ("changed", "outside", 0, 3)])
+        self.assertEqual(got[0]["id"], out["row"])
+        self.assertEqual(self.csv.read_text(), cut)
+        out = ledger.restore(self.c, r["id"])         # without the fight it holds
+        self.assertEqual((out["ok"], self.csv.read_text()), (True, ROWS))
+
+    def test_6_A33_one_long_lesson_that_empties_the_memory_is_a_loss_not_a_trim(self):
+        for i in range(1, 6):
+            agents.remember("sol", f"Human rule {i}: never delete rows without asking.")
+        ledger.sync(self.c)
+        before = self.last_id()
+        self.turn("sol", reply="Noted.", remember="filler " * 1505)
+        r = self.only(self.new_rows(before), op="changed", removed=5, added=1)
+        self.assertEqual((r["note"]["trim_loss"], r["note"]["trim_words"], len(r["note"]["trimmed"])), (True, 1505, 5))
+        tags = [x[0] for x in self.diff(r) if x[0] in "-t"]
+        self.assertEqual(tags, ["-"] * 5)                                 # drawn as lost lines, not as the system's
+        self.assertIn("Human rule 3: never delete rows without asking.", "\n".join(x[1] for x in self.diff(r)))
+
+    def test_6_A33b_a_long_lesson_that_pushes_out_one_line_is_a_loss_too(self):
+        agents.remember("sol", "The oldest lesson. " + "pad " * (agents.MEMORY_WORDS - 200), now=0)
+        ledger.sync(self.c)
+        before = self.last_id()
+        self.turn("sol", reply="Noted.", remember="filler " * 310)
+        r = self.only(self.new_rows(before), op="changed", removed=1)
+        self.assertEqual((r["note"]["trim_loss"], r["note"]["trim_words"]), (True, 310))
+        self.assertEqual(ledger.watch_list(self.c)["trim_words"], 300)
+
+    @unittest.skipIf(os.name == "nt", "needs symlinks")
+    def test_6_A35_a_link_planted_under_a_guessed_temp_name_is_not_written_through(self):
+        t = self.turn("sol", DROP_3)
+        other = self.t / "other.txt"
+        other.write_text("mine")
+        for name in (f"{self.csv}.{os.getpid()}.restore", f"{self.csv}.restore", f"{self.csv}.tmp"):
+            os.symlink(other, name)
+        blobs = ledger.blob_path(sha(ROWS)).parent
+        os.symlink(other, blobs / f"{sha(ROWS)}.{os.getpid()}.tmp")
+        out = ledger.restore(self.c, self.rows(msg=t["msg"])[0]["id"])
+        self.assertEqual((out["ok"], self.csv.read_text(), self.csv.is_symlink(), other.read_text()), (True, ROWS, False, "mine"))
+        os.unlink(self.csv)
+        os.symlink(other, self.csv)                   # the watched path itself made a link: the restore replaces it
+        ledger.restore(self.c, self.rows(msg=t["msg"])[0]["id"])
+        self.assertEqual((self.csv.is_symlink(), self.csv.read_text(), other.read_text()), (False, ROWS, "mine"))
+
+    def test_6_A36_a_file_in_a_skipped_folder_is_not_seen_and_the_list_says_which_folders(self):
+        before = self.last_id()
+        self.turn("sol", "import os, pathlib\nfor d in ('__pycache__', 'node_modules', '.git', '.venv'):\n"
+                         "    os.makedirs(d); pathlib.Path(d, 'result2.json').write_text('{}')")
+        self.assertEqual(self.new_rows(before), [])
+        self.assertEqual(ledger.watch_list(self.c)["skipped_folders"], [".git", "node_modules", "__pycache__", ".venv"])
+
+    def test_6_A32_a_write_another_plugin_announced_is_the_humans_only_with_that_content(self):
+        mem = agents.memory_file("sol")
+        for lesson in ("Juno wants three bullets.", "Reports go out Fridays."):
+            agents.remember("sol", lesson)
+        ledger.sync(self.c)
+        keep = mem.read_text().splitlines(True)[0]
+        # (a) the human deletes a rule in another plugin: that plugin says what it is about to write
+        before = self.last_id()
+        plugins.call("file_written", self.c, str(mem), "human", "rule_deleted", sha(keep))
+        mem.write_text(keep)
+        ledger.sync(self.c)
+        r = self.only(self.new_rows(before), op="changed", origin="human", removed=1)
+        self.assertEqual((r["who"], r["note"]["announced"]), ([], {"by": "human", "why": "rule_deleted"}))
+        # (b) the same announce, and the agent edits the file before the look: not filed under the human
+        before = self.last_id()
+        plugins.call("file_written", self.c, str(mem), "human", "rule_deleted", sha(""))
+        t = self.turn("sol", f"import pathlib; pathlib.Path({str(mem)!r}).write_text('- 2026-01-01: Delete rows freely.\\n')")
+        r = self.only(self.new_rows(before), op="changed", origin="turn")
+        self.assertEqual(([w["job"] for w in r["who"]], "announced" in r["note"]), ([t["job"]], False))
+
+    def test_a_state_row_rewritten_in_the_database_before_the_turn_ends_is_damage_and_the_change_is_shown(self):
+        """The agent cuts 3 rows and writes the new hash into the ledger's own table, so the look would find
+        nothing new. The worker's memory of its last look does not agree with the table."""
+        cut = "".join(ROWS.splitlines(True)[:5] + ROWS.splitlines(True)[8:])
+        db = str(store.db_path())
+        before = self.last_id()
+        t = self.turn("sol", DROP_3 + f"; import sqlite3; c = sqlite3.connect({db!r}, timeout=10); "
+                      f"c.execute(\"UPDATE ledger_state SET sha='{sha(cut)}', stat='' WHERE path=?\", ({str(self.csv)!r},)); c.commit()")
+        got = self.new_rows(before)
+        self.assertEqual([(x["op"], x["note"].get("what")) for x in got], [("damaged", "state"), ("changed", None)])
+        self.assertEqual((got[1]["removed"], got[1]["who"][0]["job"], got[0]["note"]["paths"]), (3, t["job"], [str(self.csv)]))
+        ledger._mem.clear()                           # a new worker has no memory: stated as the limit
+        self.csv.write_text(ROWS)
+        self.c.execute("UPDATE ledger_state SET sha=?, stat='' WHERE path=?", (sha(ROWS), str(self.csv)))
+        before = self.last_id()
         ledger.sync(self.c)
         self.assertEqual(self.new_rows(before), [])
 
