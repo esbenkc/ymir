@@ -1,0 +1,52 @@
+/* The sources plugin's look: a plain first version on the app's own colours.
+
+   THE MARK (a placeholder copy of the design sheet, family "02 Fraction"). One element:
+   <span class="mk k-src" data-t="{tone}" style="--f:0..1"><i class="g" data-s="{symbol}"></i><b class="l">{label}</b></span>
+   tone: me (a human) · ag (an agent) · warn (held) · bad (came back) · none (no source kept). --f is a fraction. */
+.mk{--c:var(--sage);display:inline-flex;align-items:center;gap:4px;vertical-align:-2px;font-size:11.5px;line-height:1;white-space:nowrap;cursor:pointer;color:var(--c)}
+.mk[data-t=ok]{--c:var(--cs-accent)}.mk[data-t=bad]{--c:var(--cs-bad)}.mk[data-t=warn]{--c:var(--cs-warn)}
+.mk[data-t=add]{--c:var(--cs-good)}.mk[data-t=me]{--c:var(--k-me)}.mk[data-t=ag]{--c:var(--k-run)}.mk[data-t=none]{--c:var(--sage)}
+.mk .g{font-style:normal;display:inline-grid;place-items:center}
+.mk .l{font-weight:500}
+.mk .g{width:14px;height:14px;border-radius:50%;
+ background:conic-gradient(var(--c) calc(var(--f,1)*360deg),color-mix(in srgb,var(--c) 22%,transparent) 0);
+ -webkit-mask:radial-gradient(circle,transparent 3.2px,#000 3.6px);mask:radial-gradient(circle,transparent 3.2px,#000 3.6px)}
+.mk[data-t=none] .g{background:none;-webkit-mask:none;mask:none;box-shadow:inset 0 0 0 1.3px var(--c);outline:0;
+ background-image:repeating-conic-gradient(var(--surface) 0 12deg,transparent 12deg 30deg);border-radius:50%}
+.mk[data-t=warn] .g{background:conic-gradient(var(--c) calc(var(--f,1)*360deg),transparent 0),repeating-conic-gradient(color-mix(in srgb,var(--c) 30%,transparent) 0 10deg,transparent 10deg 20deg)}
+.k-src .g{-webkit-mask:none;mask:none}
+.k-src[data-t=ag] .g{background:none;box-shadow:inset 0 0 0 1.4px var(--c)}
+.mk .l{color:var(--moss)}.mk[data-t=bad] .l{color:var(--cs-bad)}
+.mk[data-t=bad][style="--f:0"] .g{background:var(--c);-webkit-mask:none;mask:none;box-shadow:none}
+
+/* the list */
+.xs .xs-p{width:min(1040px,96vw);max-height:88vh;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.xs-head{display:flex;align-items:center;gap:10px}
+.xs-head h2{margin:0;font-size:17px;flex:1;min-width:0}
+.xs-pick{width:auto;max-width:200px;height:30px;padding:2px 8px;font-size:13px}
+.xs-note{padding:6px 10px;border-radius:8px;background:color-mix(in srgb,var(--cs-warn) 12%,transparent);color:var(--ink);font-size:12.5px}
+.xs-facts,.xs-none{color:var(--moss);font-size:12.5px}
+.xs-list{overflow:auto;display:flex;flex-direction:column;gap:6px;min-height:120px;padding-right:2px}
+.xs-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--surface)}
+.xs-row[data-deleted="1"] .xs-text{text-decoration:line-through;color:var(--sage)}
+.xs-l1{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.xs-agent{font-weight:600;font-size:12.5px;color:var(--ink)}
+.xs-t{margin-left:auto;color:var(--sage);font-size:12px;font-variant-numeric:tabular-nums}
+.xs-text{margin-top:5px;font-size:13.5px;line-height:1.4;color:var(--ink);overflow-wrap:anywhere;max-height:8.4em;overflow:auto}
+.xs-flags{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.xs-flags:empty{display:none}
+.xs-flag{padding:1px 7px;border:1px solid var(--line);border-radius:999px;font-size:11.5px;color:var(--moss);font-variant-numeric:tabular-nums}
+.xs-flag[data-tone=warn]{border-color:color-mix(in srgb,var(--cs-warn) 50%,transparent);color:var(--cs-warn)}
+.xs-flag[data-tone=bad]{border-color:color-mix(in srgb,var(--cs-bad) 50%,transparent);color:var(--cs-bad)}
+.xs-acts{display:flex;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap;font-size:12.5px;color:var(--moss)}
+.xs-src{border-left:2px solid var(--k-me);padding-left:10px;min-width:0}
+.xs-src[data-window="0"]{border-left-color:var(--cs-warn)}
+.xs-src.none{border-left:2px dashed var(--line);color:var(--sage);font-size:12.5px}
+.xs-src-h{display:block;color:var(--moss);font-size:12px;text-decoration:none;font-variant-numeric:tabular-nums}
+a.xs-src-h:hover{color:var(--cs-accent)}
+.xs-quote{margin:3px 0 0;font-size:13.5px;line-height:1.4;color:var(--ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:8.4em;overflow:auto}
+.xs-now{margin-top:6px;padding-top:5px;border-top:1px dashed var(--line)}
+.xs-make-box{border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--cs-faint)}
+.xs-make-box .cs-in{width:auto;height:30px;padding:2px 8px;font-size:13px}
+.xs-say:not(:empty){color:var(--cs-bad)}
+@media(max-width:700px){.xs-row{grid-template-columns:minmax(0,1fr)}}
