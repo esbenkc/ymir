@@ -45,6 +45,8 @@ jobs:
           ditto "$RUNNER_TEMP/mnt/Ymir.app" "$RUNNER_TEMP/Applications/Ymir.app"
           hdiutil detach "$RUNNER_TEMP/mnt"
       - name: Start it twice and read the notice
+        env:
+          GH_TOKEN: ${{ github.token }}     # for the script's own read of the public feed; the app is started with env -i
         run: |
           python packaging/desktop/update_notice.py --app "$RUNNER_TEMP/Applications/Ymir.app" --feed "${{ inputs.feed }}" \
             --expect "${{ inputs.expect }}" --from-version "${{ inputs.from }}" --out out/update

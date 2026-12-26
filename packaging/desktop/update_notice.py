@@ -171,7 +171,13 @@ def main() -> int:
              "the app is started with `env -i` and HOME, PATH, YMIR_HOME, YMIR_DESKTOP_TEST" + (", YMIR_UPDATE_FEED" if a.feed == "local" else "")]
     srv = None
     if a.feed == "local":
-        with urllib.request.urlopen(urllib.request.Request(FEED, headers={"User-Agent": "ymir-update-notice-test"}), timeout=30) as r:
+        # This script's own read of the public feed carries the job's token when it has one: GitHub's runners share
+        # their addresses, and a read without a token is often refused there (403, rate limit). The app under test
+        # never gets the token: it is started with `env -i` and asks the server below.
+        head = {"User-Agent": "ymir-update-notice-test", "Accept": "application/vnd.github+json"}
+        if os.environ.get("GH_TOKEN"):
+            head["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+        with urllib.request.urlopen(urllib.request.Request(FEED, headers=head), timeout=30) as r:
             today = r.read()
         body = today.replace(a.from_version.encode(), a.expect.encode())
         lines.append(f"local feed: the public feed's JSON of today ({len(today)} bytes, tag {json.loads(today).get('tag_name')}) with "
