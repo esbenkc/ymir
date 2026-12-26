@@ -40,6 +40,10 @@ out.sched = { h1: k.schedText("every:60"), h2: k.schedText("every:120"), m15: k.
   wd: k.schedText("weekdays:08:00"), daily: k.schedText("daily:07:30"), bad: k.schedText("hourly"), empty: k.schedText("") };
 out.misc.secMs = [k.secMs(1797551568.5), k.secMs(1797551568500), Number.isFinite(k.secMs("2026-12-17T10:00:00.123456+00:00"))];
 out.misc.safeHref = ["https://example.com", "mailto:a@example.com", "/x", "//evil.com", "javascript:1", "#m12", "#evil"].map(k.safeHref);
+const seen = (hidden, focused, notchShown, notchPage, notchMode) => k.seenNow({ hidden, focused, notchShown, notchPage, notchMode });
+out.seen = { old: [seen(false, true, false), seen(false, false, false), seen(true, true, false)],
+  shown: [seen(false, true, true), seen(false, false, true), seen(true, true, true)],
+  notch: [seen(false, true, true, true, "full"), seen(false, true, true, true, "strip"), seen(false, false, true, true, "full"), seen(false, true, true, true, "pill")] };
 console.log(JSON.stringify(out));
 """
 
@@ -53,6 +57,17 @@ class LibTest(unittest.TestCase):
         if r.returncode:
             raise AssertionError(r.stderr)
         cls.o = json.loads(r.stdout)
+
+    # ---- when the open thread counts as seen ----
+
+    def test_seen_rule_without_the_notch_is_the_rule_of_0_1_0(self):
+        # Windows, Linux, a browser, a Mac with the notch off: visible = seen, with or without the keyboard.
+        self.assertEqual(self.o["seen"]["old"], [True, True, False])
+
+    def test_seen_rule_where_the_notch_is_shown(self):
+        # The big window: visible and with the keyboard. The notch's own page: only while its column shows the thread.
+        self.assertEqual(self.o["seen"]["shown"], [True, False, False])
+        self.assertEqual(self.o["seen"]["notch"], [True, False, False, False])
 
     # ---- markdown: escape first, then format ----
 

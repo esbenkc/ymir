@@ -389,9 +389,19 @@ th{font-weight:500;color:var(--moss)}
   }
 
 
+  // Does the thread that is open on a page count as seen right now? The rule of every page: while the page is
+  // visible. Only where the notch of the Mac app is shown, the page must also have the keyboard: a window half
+  // behind another app is visible, but you are not reading it, and the notch then still tells you. In the notch's
+  // own page: only while its column shows the thread.
+  function seenNow(p) {
+    if (p.hidden) return false;
+    if (p.notchPage) return !!p.focused && p.notchMode === "full";
+    return p.notchShown ? !!p.focused : true;
+  }
+
   const api = {
     chartSvg, widgetHtml, secretHtml, WIDGET_MAX, pasteStats, isBigPaste, pasteLabel, pasteFence,
-    P, isoMs, secMs, clock, dayKey, dayLabel, fullTime, rel, size, schedText, esc, safeHref, md, setChannels,
+    P, isoMs, secMs, clock, dayKey, dayLabel, fullTime, rel, size, schedText, esc, safeHref, md, setChannels, seenNow,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.YmirLib = api;

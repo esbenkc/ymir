@@ -1965,10 +1965,9 @@
     if (!box) return;
     const list = S.focus || [];
     const open = paneRoot();
-    // The open thread counts as seen while this page is in front of you: visible, with the keyboard. (A window
-    // half behind another app is not hidden, but you are not reading it: the notch then still tells you.) In the
-    // notch also: only while the column shows the thread.
-    const seenNow = !document.hidden && document.hasFocus() && (!NOTCH || notchMode() === "full");
+    // The open thread counts as seen while the page is visible; where the notch is shown, only while the page also
+    // has the keyboard (lib.js seenNow).
+    const seenNow = YmirLib.seenNow({ hidden: document.hidden, focused: document.hasFocus(), notchShown, notchPage: NOTCH, notchMode: notchMode() });
     fseenMerge();
     let dirty = false;
     for (const f of list) {                                           // new in this browser: it starts as seen
@@ -2011,6 +2010,16 @@
 
   const NOTCH = document.documentElement.classList.contains("notch");
   const notchMode = () => document.documentElement.dataset.notch || "";
+  // Is the notch of the Mac app shown? The big window asks the app (desktop/notch) at its start, once a minute, and
+  // when Settings change it. A browser and the Windows app get no such answer: false, and nothing else is asked.
+  let notchShown = NOTCH;
+  async function notchWatch() {
+    if (NOTCH) return;
+    let d = null;
+    try { d = await api("desktop/notch"); } catch (e) { d = null; }
+    notchShown = !!(d && d.available && d.on);
+    if (d && d.available && !notchWatch.t) notchWatch.t = setInterval(notchWatch, 60000);
+  }
   const notchApp = () => { try { return !!window.webkit.messageHandlers.ymirNotch; } catch (e) { return false; } };
   function tellNotch(msg) {
     try { window.webkit.messageHandlers.ymirNotch.postMessage(msg); } catch (e) { /* a browser tab */ }
@@ -2256,7 +2265,7 @@
   }
 
   async function setNotch(change) {
-    try { SET.d = await api("desktop/notch", { body: change }); } catch (e) { toast(`Error: ${e.message}.`); }
+    try { SET.d = await api("desktop/notch", { body: change }); notchShown = !!SET.d.on; } catch (e) { toast(`Error: ${e.message}.`); }
     renderSettings();
   }
 
@@ -3077,6 +3086,7 @@
     renderAll();
     poll();
     setup();
+    notchWatch();
     window.addEventListener("focus", setup);
     updateNotice();
     setInterval(updateNotice, 30 * 60 * 1000);

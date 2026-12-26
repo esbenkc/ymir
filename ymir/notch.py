@@ -314,8 +314,10 @@ def _cocoa() -> Dict[str, Any]:
             # the office from under another app.
             owner = getattr(self, "owner", None)
             flags = event.modifierFlags() & AppKit.NSEventModifierFlagDeviceIndependentFlagsMask
-            if owner is not None and flags == AppKit.NSEventModifierFlagCommand \
-                    and str(event.charactersIgnoringModifiers() or "").lower() in ("q", "h", "w"):
+            # Both readings of the key: with Command held, `characters` is the Latin letter also on a keyboard
+            # that types Cyrillic, Greek or Hebrew; `charactersIgnoringModifiers` is the letter on Dvorak.
+            typed = {str(event.characters() or "").lower(), str(event.charactersIgnoringModifiers() or "").lower()}
+            if owner is not None and flags == AppKit.NSEventModifierFlagCommand and typed & {"q", "h", "w"}:
                 owner.guard(owner.collapse)
                 return True
             return objc.super(YmirNotchPanel, self).performKeyEquivalent_(event)
