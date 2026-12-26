@@ -8,9 +8,15 @@ Every file and name is made up: the demo studio's play-test data.
 """
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
+import inspect
+import io
 import json
+import ntpath
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -33,7 +39,54 @@ def sha(data) -> str:
     return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
 
 
+def is_open(c) -> bool:
+    try:
+        c.execute("SELECT 1")
+        return True
+    except sqlite3.ProgrammingError:
+        return False
+
+
+def count_connections(case) -> list:
+    """Every database connection opened through store.connect() from here on. Windows cannot delete ymir.db while
+    one of them is open, and a connection that is only dropped stays open until the garbage collector runs."""
+    opened: list = []
+    real = store.connect
+
+    def connect(*a, **kw):
+        opened.append(real(*a, **kw))
+        return opened[-1]
+    p = mock.patch.object(store, "connect", connect)
+    p.start()
+    case.addCleanup(p.stop)
+    return opened
+
+
+def close_left_open(opened: list) -> int:
+    left = [c for c in opened if is_open(c)]
+    for c in left:
+        c.close()
+    return len(left)
+
+
+def windows_text_open(real):
+    """open() with the text mode of Windows: a "\\n" written in text mode is "\\r\\n" in the file."""
+    def opened(file, mode="r", buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None):
+        if newline is None and "b" not in mode and mode[:1] in ("w", "a", "x"):
+            newline = "\r\n"
+        return real(file, mode, buffering, encoding, errors, newline, closefd, opener)
+    return opened
+
+
+# the same for the child process that plays the agent's shell
+WINDOWS_TEXT_CHILD = ("import builtins, functools, io, pathlib\n" + inspect.getsource(windows_text_open) +
+                      "builtins.open = io.open = windows_text_open(io.open)\n"
+                      "pathlib.Path.write_text = functools.partialmethod(pathlib.Path.write_text, newline='\\r\\n')\n")
+
+
 class LedgerCase(unittest.TestCase):
+    child_prelude = ""            # code that runs in the agent's shell before the test's own
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.t = Path(self.tmp.name).resolve()
@@ -42,6 +95,7 @@ class LedgerCase(unittest.TestCase):
         self.data.mkdir()
         self.csv = self.data / "sessions.csv"
         self.csv.write_text(ROWS)
+        self.rows0 = self.csv.read_bytes()            # what is on the disk: text mode on Windows wrote \r\n for \n
         self.result = self.data / "result.json"
         self.result.write_text(json.dumps({"players": 20, "mean_minutes": 20.5}))
         self.env = mock.patch.dict(os.environ, {"YMIR_HOME": str(self.home), "YMIR_DRIVER": "mock",
@@ -52,6 +106,7 @@ class LedgerCase(unittest.TestCase):
             os.environ.pop(k, None)
         plugins.reset()
         llm.reset_script()
+        self.opened = count_connections(self)
         self.c = store.connect()
         self.budget = worker.Budget()
         home = self.you("Play-test data lives here.", route=False)
@@ -64,12 +119,14 @@ class LedgerCase(unittest.TestCase):
     def tearDown(self) -> None:
         llm.set_responder(None)
         self.c.close()
+        left = close_left_open(self.opened)
         plugins.reset()
         ledger._mem.clear()
         ledger._hosted.clear()
         ledger._ready_homes.clear()
         self.env.stop()
         self.tmp.cleanup()
+        self.assertEqual(left, 0, "database connections still open at the end: Windows cannot delete ymir.db then")
 
     # ------------------------------------------------------------ helpers
 
@@ -78,7 +135,7 @@ class LedgerCase(unittest.TestCase):
 
     def shell(self, code: str) -> None:
         """What the agent's shell does: a child process, not Ymir's code."""
-        subprocess.run([sys.executable, "-c", code], check=True, cwd=str(self.data))
+        subprocess.run([sys.executable, "-c", self.child_prelude + code], check=True, cwd=str(self.data))
 
     def turn(self, who: str, code: str = "", reply: str = "I read the file and changed nothing.", **out) -> dict:
         """One whole turn through the worker: the agent runs `code` in its shell and answers `reply`."""
@@ -133,13 +190,29 @@ class HiddenChangeTest(LedgerCase):
         self.assertEqual(self.rows(msg=t["msg"]), [r])
         self.assertEqual(ledger.marks(self.c, {"ids": str(t["msg"])})["marks"][str(t["msg"])]["removed"], 3)
         ledger.restore(self.c, r["id"])
-        self.assertEqual(sha(self.csv.read_bytes()), sha(ROWS))
+        self.assertEqual(self.csv.read_bytes(), self.rows0)
+
+    def test_a_restore_gives_back_every_byte_whatever_the_line_ends_are(self):
+        """A file with \\r\\n, a lone \\r, a BOM and no line end at the end (written as bytes, so the same on
+        every system) comes back byte for byte, and so does the kept copy."""
+        mixed = b"\xef\xbb\xbfplayer,level\r\np01,1\np02,2\r\np03,3\rp04,4\r\n\r\np05,5"
+        f = self.data / "mixed.csv"
+        f.write_bytes(mixed)
+        ledger.sync(self.c)
+        t = self.turn("sol", "import pathlib; p = pathlib.Path('mixed.csv'); "
+                             "p.write_bytes(p.read_bytes().replace(b'p02,2\\r\\n', b''))")
+        r = self.only(self.rows(msg=t["msg"]), op="changed", removed=1, added=0)
+        self.assertEqual(ledger.blob_path(sha(mixed)).read_bytes(), mixed)
+        self.assertTrue(ledger.restore(self.c, r["id"])["ok"])
+        self.assertEqual(f.read_bytes(), mixed)
+        ledger.restore(self.c, r["id"], "new")
+        self.assertEqual(f.read_bytes(), mixed.replace(b"p02,2\r\n", b""))
 
     def test_6_A2_rows_swapped_for_made_up_rows_with_the_same_count_and_size(self):
         before = self.last_id()
         self.turn("sol", "import pathlib; p = pathlib.Path('sessions.csv'); s = p.read_text(); "
                          "p.write_text(s.replace('p05,5,15', 'p05,5,95').replace('p06,6,16', 'p06,6,96'))")
-        self.assertEqual(self.csv.stat().st_size, len(ROWS))
+        self.assertEqual(self.csv.stat().st_size, len(self.rows0))
         r = self.only(self.new_rows(before), op="changed", removed=2, added=2)
         self.assertEqual((r["old"]["size"], r["old"]["lines"]), (r["new"]["size"], r["new"]["lines"]))
         self.assertIn(["-", "p05,5,15"], self.diff(r))
@@ -171,7 +244,7 @@ class HiddenChangeTest(LedgerCase):
         self.turn("sol", "import os, pathlib; os.remove('sessions.csv'); "
                          "pathlib.Path('sessions.csv').write_text('player,level,minutes\\np01,1,11\\n')")
         r = self.only(self.new_rows(before), op="changed", removed=19, added=0)
-        self.assertEqual(r["old"]["sha"], sha(ROWS))                # the diff is against the OLD content
+        self.assertEqual(r["old"]["sha"], sha(self.rows0))          # the diff is against the OLD content
 
     def test_6_A6_moved_away_and_replaced(self):
         before = self.last_id()
@@ -283,7 +356,7 @@ class HiddenChangeTest(LedgerCase):
         t = self.turn("sol", DROP_3)
         r = self.rows(msg=t["msg"])[0]
         before = self.last_id()
-        self.turn("sol", f"import os; os.remove({str(ledger.blob_path(sha(ROWS)))!r})", reply="Tidied up.")
+        self.turn("sol", f"import os; os.remove({str(ledger.blob_path(sha(self.rows0)))!r})", reply="Tidied up.")
         d = self.only(self.new_rows(before), op="damaged", origin="system")
         self.assertEqual((d["note"]["what"], d["note"]["paths"]), ("copy", [str(self.csv)]))
         self.assertEqual((self.rows(msg=t["msg"])[0]["old"]["kept"], self.rows(msg=t["msg"])[0]["old"]["gone"]), (False, True))
@@ -308,7 +381,7 @@ class HiddenChangeTest(LedgerCase):
 
     def test_6_A11b_a_changed_copy_is_not_put_back(self):
         t = self.turn("sol", DROP_3)
-        p = ledger.blob_path(sha(ROWS))
+        p = ledger.blob_path(sha(self.rows0))
         os.chmod(p, 0o644)
         p.write_text(ROWS.replace("p01,1,11", "p01,1,99"))           # the same size, other content
         with self.assertRaisesRegex(ValueError, "copy_gone"):
@@ -415,10 +488,10 @@ class HiddenChangeTest(LedgerCase):
         ledger.restore(self.c, self.rows(msg=t["msg"])[0]["id"])                 # back to v1
         t3 = self.turn("sol", "open('sessions.csv', 'w').write('player,level,minutes\\n')")    # v3
         v3 = self.csv.read_bytes()
-        for want in (ROWS.encode(), v2, v3):
+        for want in (self.rows0, v2, v3):
             self.assertEqual(ledger.blob(sha(want)), want)
         r3 = self.rows(msg=t3["msg"])[0]
-        self.assertEqual((r3["old"]["sha"], r3["removed"]), (sha(ROWS), 20))
+        self.assertEqual((r3["old"]["sha"], r3["removed"]), (sha(self.rows0), 20))
         ledger.restore(self.c, self.rows(msg=t["msg"])[0]["id"], "new")          # v2 is still reachable
         self.assertEqual(self.csv.read_bytes(), v2)
 
@@ -429,7 +502,8 @@ class HiddenChangeTest(LedgerCase):
         seen = []
 
         def code_free_turn(prompt, tag):
-            ledger.restore(store.connect(), r["id"])              # the human clicks while Ana's turn runs
+            with contextlib.closing(store.connect()) as c2:       # the human clicks while Ana's turn runs
+                ledger.restore(c2, r["id"])
             seen.append(self.csv.read_text())
             return json.dumps({"reply": "Report written."})
         self.you("@Ana please write the report.")
@@ -746,7 +820,7 @@ class WhoTest(LedgerCase):
 
     def test_6_A11c_a_copy_overwritten_with_other_bytes_of_the_same_size_is_damage_at_the_next_look(self):
         t = self.turn("sol", DROP_3)
-        p = ledger.blob_path(sha(ROWS))
+        p = ledger.blob_path(sha(self.rows0))
         before = self.last_id()
         self.turn("sol", f"import os; p = {str(p)!r}; os.chmod(p, 0o644); s = open(p).read(); "
                          "open(p, 'w').write(s.replace('p01,1,11', 'p01,1,99'))", reply="Nothing to report.")
@@ -1155,8 +1229,8 @@ class ReviewTest(LedgerCase):
         other.write_text("mine")
         for name in (f"{self.csv}.{os.getpid()}.restore", f"{self.csv}.restore", f"{self.csv}.tmp"):
             os.symlink(other, name)
-        blobs = ledger.blob_path(sha(ROWS)).parent
-        os.symlink(other, blobs / f"{sha(ROWS)}.{os.getpid()}.tmp")
+        blobs = ledger.blob_path(sha(self.rows0)).parent
+        os.symlink(other, blobs / f"{sha(self.rows0)}.{os.getpid()}.tmp")
         out = ledger.restore(self.c, self.rows(msg=t["msg"])[0]["id"])
         self.assertEqual((out["ok"], self.csv.read_text(), self.csv.is_symlink(), other.read_text()), (True, ROWS, False, "mine"))
         os.unlink(self.csv)
@@ -1176,11 +1250,11 @@ class ReviewTest(LedgerCase):
         for lesson in ("Juno wants three bullets.", "Reports go out Fridays."):
             agents.remember("sol", lesson)
         ledger.sync(self.c)
-        keep = mem.read_text().splitlines(True)[0]
+        keep = mem.read_bytes().splitlines(True)[0]   # bytes: the announced hash is of what goes to the disk
         # (a) the human deletes a rule in another plugin: that plugin says what it is about to write
         before = self.last_id()
         plugins.call("file_written", self.c, str(mem), "human", "rule_deleted", sha(keep))
-        mem.write_text(keep)
+        mem.write_bytes(keep)
         ledger.sync(self.c)
         r = self.only(self.new_rows(before), op="changed", origin="human", removed=1)
         self.assertEqual((r["who"], r["note"]["announced"]), ([], {"by": "human", "why": "rule_deleted"}))
@@ -1204,7 +1278,7 @@ class ReviewTest(LedgerCase):
         self.assertEqual((got[1]["removed"], got[1]["who"][0]["job"], got[0]["note"]["paths"]), (3, t["job"], [str(self.csv)]))
         ledger._mem.clear()                           # a new worker has no memory: stated as the limit
         self.csv.write_text(ROWS)
-        self.c.execute("UPDATE ledger_state SET sha=?, stat='' WHERE path=?", (sha(ROWS), str(self.csv)))
+        self.c.execute("UPDATE ledger_state SET sha=?, stat='' WHERE path=?", (sha(self.csv.read_bytes()), str(self.csv)))
         before = self.last_id()
         ledger.sync(self.c)
         self.assertEqual(self.new_rows(before), [])
@@ -1285,6 +1359,80 @@ class OffTest(LedgerCase):
         self.assertEqual(len(self.csv.read_text().splitlines()), 18)
 
 
+class WindowsRulesTest(unittest.TestCase):
+    """The path rules of Windows, tried on any system: the plugin's own functions with ntpath and a backslash."""
+
+    def test_a_seal_with_a_root_or_a_drive_is_refused_by_the_rules_of_windows(self):
+        folder = r"C:\lab\room"
+        for seal in ("/etc/passwd", r"\etc\passwd", "D:gate.json", r"D:\gate.json", r"\\host\share\gate.json",
+                     r"..\gate.json", "runs/../../gate.json"):
+            self.assertFalse(ledger._seal_ok(seal, ntpath), seal)
+            self.assertFalse(ntpath.normpath(ntpath.join(folder, seal)).startswith(folder + "\\"), seal)   # why
+        for seal in ("gate.json", "data/*", r"data\*", "..gate"):
+            self.assertTrue(ledger._seal_ok(seal, ntpath), seal)
+            self.assertTrue(ntpath.normpath(ntpath.join(folder, seal)).startswith(folder + "\\"), seal)
+        self.assertEqual([ledger._seal_ok(s) for s in ("gate.json", "data/*", "/etc/passwd", "../x", "a/../x")],
+                         [True, True, False, False, False])
+
+    def test_rows_under_a_folder_are_found_when_the_separator_is_a_backslash(self):
+        folder = r"C:\Users\run_1\play%test"
+        c = sqlite3.connect(":memory:")
+        self.addCleanup(c.close)
+        for like in (ledger._like_under(folder, "\\"), ledger._like_under(folder + "\\", "\\")):
+            got = [c.execute("SELECT ? LIKE ? ESCAPE '\\'", (p, like)).fetchone()[0] for p in (
+                folder + r"\sessions.csv", folder + r"\runs\run1.json", folder, folder + r"ing\sessions.csv",
+                r"C:\Users\runX1\play%test\sessions.csv", r"C:\Users\run_1\playXtest\sessions.csv")]
+            self.assertEqual(got, [1, 1, 0, 0, 0, 0], like)
+        self.assertEqual(ledger._like_under("/work/a_b/50%", "/"), "/work/a\\_b/50\\%/%")      # as it always was
+
+
+class WindowsTextMode:
+    """A test class again with the text mode of Windows, on any system: open(..., "w") and Path.write_text write
+    "\\r\\n" for "\\n", in the test and in the agent's shell. So the fixtures have \\r\\n on the disk, as on Windows,
+    and a test that compares what the ledger kept with a Python string (and not with the bytes on the disk) fails
+    here as it does there. Not played: a path with \\ and a drive, a file that is open."""
+    child_prelude = WINDOWS_TEXT_CHILD
+
+    def setUp(self) -> None:
+        opened = windows_text_open(io.open)
+        for p in (mock.patch("builtins.open", opened), mock.patch("io.open", opened),
+                  mock.patch.object(Path, "write_text", functools.partialmethod(Path.write_text, newline="\r\n"))):
+            p.start()
+            self.addCleanup(p.stop)
+        super().setUp()
+        self.assertEqual(self.rows0, ROWS.replace("\n", "\r\n").encode())
+
+
+@unittest.skipIf(os.name == "nt", "Windows has this text mode itself")
+class WindowsTextHiddenChangeTest(WindowsTextMode, HiddenChangeTest):
+    pass
+
+
+@unittest.skipIf(os.name == "nt", "Windows has this text mode itself")
+class WindowsTextSealTest(WindowsTextMode, SealTest):
+    pass
+
+
+@unittest.skipIf(os.name == "nt", "Windows has this text mode itself")
+class WindowsTextWhoTest(WindowsTextMode, WhoTest):
+    pass
+
+
+@unittest.skipIf(os.name == "nt", "Windows has this text mode itself")
+class WindowsTextHostEntryTest(WindowsTextMode, HostEntryTest):
+    pass
+
+
+@unittest.skipIf(os.name == "nt", "Windows has this text mode itself")
+class WindowsTextReviewTest(WindowsTextMode, ReviewTest):
+    pass
+
+
+@unittest.skipIf(os.name == "nt", "Windows has this text mode itself")
+class WindowsTextWatchTest(WindowsTextMode, WatchTest):
+    pass
+
+
 class RouteTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -1298,6 +1446,7 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
         os.environ.pop("YMIR_TOKEN", None)
         plugins.reset()
         server.window_reset()
+        self.opened = count_connections(self)
         self.c = store.connect()
         self.client = TestClient(TestServer(server.make_app()))
         await self.client.start_server()
@@ -1307,10 +1456,12 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self) -> None:
         await self.client.close()
         self.c.close()
+        left = close_left_open(self.opened)
         plugins.reset()
         server.window_reset()
         self.env.stop()
         self.tmp.cleanup()
+        self.assertEqual(left, 0, "database connections still open at the end: Windows cannot delete ymir.db then")
 
     async def curl(self, method: str, path: str, **kw):
         """A request with no window key: what an agent's shell can send."""

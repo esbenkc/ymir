@@ -291,7 +291,7 @@ def host_entries(c) -> Optional[List[Dict[str, Any]]]:
                 continue                          # the same rules as for an entry of the person
             seal = e.get("seal")
             seal = seal.get("when") if isinstance(seal, dict) else seal
-            if not isinstance(seal, str) or os.path.isabs(seal) or ".." in Path(seal).parts:
+            if not isinstance(seal, str) or not _seal_ok(seal):
                 seal = ""
             opts: Dict[str, Any] = {"keep": "hash" if e.get("keep") == "hash" else "copy"}
             for k, low, high in (("keep_days", 0, 36500), ("max_files", 1, 500000)):
@@ -401,6 +401,20 @@ def _inside(path: str, parent: str) -> bool:
 
 def is_pattern(path: str) -> bool:
     return "*" in path or "?" in path
+
+
+def _seal_ok(seal: str, os_path: Any = os.path) -> bool:
+    """A seal is a name or pattern NEXT TO the watched file: no root, no drive, no "..". isabs() is not the
+    question: on Windows "/etc/passwd" and "D:gate.json" are not absolute, and joined to a folder they leave it."""
+    drive, rest = os_path.splitdrive(seal)
+    seps = tuple(s for s in (os_path.sep, os_path.altsep) if s)
+    return not drive and not rest.startswith(seps) and ".." not in re.split("|".join(map(re.escape, seps)), rest)
+
+
+def _like_under(folder: str, sep: str = os.sep) -> str:
+    """The LIKE pattern (ESCAPE '\\') for every path under a folder. The separator is escaped with the rest: on
+    Windows it is the escape character itself, and one left bare before the % made that % a plain character."""
+    return (folder.rstrip(sep) + sep).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 @functools.lru_cache(maxsize=8192)       # a host can name some thousand patterns (one set per room)
@@ -1030,7 +1044,7 @@ def watch_add(c, path: str, sealed_by: str = "") -> Dict[str, Any]:
         raise ValueError("not_found")
     if _inside(top, str(root())) or _inside(home, top) or (is_pattern(p) and len(Path(top).parts) < 3):
         raise ValueError("own_files")         # the office's own files, or a pattern that starts too near the root
-    if sealed_by and (os.path.isabs(sealed_by) or ".." in Path(sealed_by).parts):
+    if sealed_by and not _seal_ok(sealed_by):
         raise ValueError("bad_seal")          # a seal is a name or pattern next to the watched file
     if is_pattern(p) or os.path.isdir(p):
         _files, _links, left = _walk(p, ())
@@ -1249,7 +1263,7 @@ def rows(c, args: Dict[str, Any], with_status: bool = True) -> Dict[str, Any]:
     if args.get("path"):
         p = norm(str(args["path"]))
         q += " AND (path=? OR path LIKE ? ESCAPE '\\')"
-        vals += [p, p.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").rstrip(os.sep) + os.sep + "%"]
+        vals += [p, _like_under(p)]
     if args.get("msg"):
         jobs = [r[0] for r in c.execute("SELECT job FROM ledger_turns WHERE msg=?", (int(args["msg"]),))]
         q += " AND EXISTS (SELECT 1 FROM json_each(ledger_rows.jobs) WHERE value IN (%s))" % (
