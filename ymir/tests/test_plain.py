@@ -23,6 +23,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from ymir import llm, plugins, server, store
 from ymir.plugins import plain
+from ymir.tests.test_plugins import window_key_in
 
 PROBE = "ymirtest.plainprobe"
 
@@ -414,6 +415,7 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
             os.environ.pop(k, None)
         plugins.reset()
         server.window_reset()
+        self.key = ""
         self.c = store.connect()
         self.client = TestClient(TestServer(server.make_app()))
         await self.client.start_server()
@@ -427,8 +429,13 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    async def call(self, method: str, path: str, status: int = 200):
-        r = await self.client.request(method, path, **({"json": {}} if method == "POST" else {}))
+    async def call(self, method: str, path: str, status: int = 200, window: bool = True):
+        """window: the request carries the app window's key (the human's click). False = any other local program."""
+        if window and not self.key:
+            r = await self.client.get(f"/window?code={server.window_code()}", allow_redirects=False)
+            self.key = window_key_in(await r.text())
+        r = await self.client.request(method, path, headers={server.WINDOW_HEADER: self.key} if window else {},
+                                      **({"json": {}} if method == "POST" else {}))
         body = await r.read()
         self.assertEqual(r.status, status, body[:300])
         return json.loads(body)
@@ -440,7 +447,12 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
                            home_msg_id=root["id"])
         ms = [store.post(self.c, text=REPORT, author=who, author_kind="agent", parent_id=root["id"], route_jobs=False)
               for who in ("sol", store.ODIN)]
-        llm.set_responder(lambda prompt, tag: LOSSY)
+        calls = []
+        llm.set_responder(lambda prompt, tag: calls.append(tag) or LOSSY)
+        for path in (f"/api/x/plain/message/{ms[0]['id']}", "/api/x/plain/glossary/FZ9/explain",
+                     f"/api/x/plain/thread/{ms[1]['id']}/summary"):          # 3-C1: a shell cannot spend model calls
+            self.assertEqual(await self.call("POST", path, 403, window=False), {"error": "window only"})
+        self.assertEqual(calls, [])
         r = await self.call("POST", f"/api/x/plain/message/{ms[0]['id']}")
         self.assertEqual((r["text"], r["model"], "negation" in r["dropped"], "26" in r["dropped"]), (LOSSY, "mock", True, True))
         self.assertEqual(store.get(self.c, ms[0]["id"])["text"], REPORT)

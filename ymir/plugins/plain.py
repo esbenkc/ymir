@@ -540,10 +540,12 @@ def marks(c, args: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+# The three routes that can make a model call are the human's buttons: only the app window gets in, so an agent's
+# shell cannot spend calls. What was made before is kept and comes back with no call.
 ROUTES = [
-    ("POST", "/api/x/plain/message/{id}", lambda c, a: rewrite(c, int(a["id"]))),
+    ("POST", "/api/x/plain/message/{id}", lambda c, a: rewrite(c, int(a["id"])), "human"),
     ("GET", "/api/x/plain/glossary", lambda c, a: glossary(c)),
-    ("POST", "/api/x/plain/glossary/{word}/explain", lambda c, a: explain(c, str(a["word"]))),
-    ("POST", "/api/x/plain/thread/{id}/summary", lambda c, a: summary(c, int(a["id"]))),
+    ("POST", "/api/x/plain/glossary/{word}/explain", lambda c, a: explain(c, str(a["word"])), "human"),
+    ("POST", "/api/x/plain/thread/{id}/summary", lambda c, a: summary(c, int(a["id"])), "human"),
     ("GET", "/api/x/plain/marks", marks),
 ]
