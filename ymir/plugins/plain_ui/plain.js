@@ -182,7 +182,7 @@
           onclick: () => { sum = null; drawSum(); } })),
       factsEl(f),
       res.state === "ok" ? el("div", { class: "plain-prose" }, byModel("plain.summary.by_model", res),
-        el("div", { class: "plain-note plain-read" }, num(`${f.read}/${f.messages}`, "plain.summary.read")),
+        el("div", { class: "plain-note plain-read" }, num(`${f.read}/${f.messages + (f.linked || 0)}`, "plain.summary.read")),
         el("div", { class: "plain-text", text: res.prose })) : stateEl(res));
   }
 
