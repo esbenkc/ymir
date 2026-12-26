@@ -263,6 +263,7 @@ class KeyTests(ViaCase):
                 stdin.isatty = lambda tty=tty: tty                                    # type: ignore[method-assign]
                 self.assertEqual(server.main(["--no-worker"]), 0)
             self.assertEqual("/window?code=" in out.getvalue(), shown, (env, tty))
+            self.assertIn("[window.link] 5 http" if shown else "[window.none]", out.getvalue())   # empty slots
             self.assertEqual(len(server._window["codes"]), 1 if shown else 0)         # not shown: no code is made
             self.assertEqual(server.window_armed(), shown)
             self.assertEqual(thread.called, shown, (env, tty))                        # nothing reads Enter either

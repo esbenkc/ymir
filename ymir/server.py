@@ -1254,15 +1254,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     if window_terminal():
         # Never into a log file: an agent can read a file, and the code is the human's. A code dies after CODE_LIFE,
         # so Enter in this terminal prints a new link.
-        def link() -> None:
-            print(f"Window link (works once, for {int(CODE_LIFE / 60)} minutes; Enter here gives a new one): "
-                  f"{url}window?code={window_code()}", flush=True)
+        def link() -> None:      # the words are the slot window.link (values: minutes, url)
+            print(plugins.text("window.link", minutes=int(CODE_LIFE / 60), url=f"{url}window?code={window_code()}"),
+                  flush=True)
 
         def links() -> None:
             for _ in sys.stdin:
                 link()
         link()
         threading.Thread(target=links, name="window-links", daemon=True).start()
+    else:                        # no link is printed here; the slot window.none says where a person gets one
+        print(plugins.text("window.none"), flush=True)
     web.run_app(make_app(), sock=sock, access_log=None, print=None)
     return 0
 
