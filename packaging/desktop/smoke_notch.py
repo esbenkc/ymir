@@ -24,6 +24,7 @@ import plistlib
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -750,48 +751,54 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         r.log(f"panel frame={f} click at ({px}, {py}) office window={big}")
         c.h.js("location.hash = '#general'")
         c.fold()
-        # The same with another app: its window lies under the panel's frame; Ymir is in front, its big window
-        # parked in a corner (test hook) so that the other app's window shows.
-        calm()
-        ow = other_window()
+        # The same with another app: a window of a second app (other_app.py: it writes down every click it gets) lies
+        # under the panel's frame, beside the shape. Ymir is in front, its big window parked in a corner (test hook).
         c.nx("park")
-        front(BUNDLE)
         f = c.st()["frame"]
-        ox, oy = max(f[0] + 30, ow[0] + 30), ow[1] + 150             # on the other app's window AND inside the panel's frame
-        before = front_app()
+        wx, wy = f[0] + 16, 70.0                                     # inside the panel's frame, left of the parked window
+        seen = smoke.out / "N9-other-app.jsonl"
+        for old in (seen, Path(str(seen) + ".stop")):
+            old.unlink(missing_ok=True)
+        helper = subprocess.Popen([sys.executable, str(Path(__file__).with_name("other_app.py")), str(seen), str(wx), str(wy), "110", "110",
+                                   str(c.H)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def got(kind: str) -> List[Dict[str, Any]]:
+            try:
+                rows = [json.loads(ln) for ln in seen.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            except (OSError, ValueError):
+                rows = []
+            return [x for x in rows if x.get("kind") == kind]
+        ready = bool(wait(lambda: got("ready"), 20, 0.3))
+        front(BUNDLE)
+        ox, oy = wx + 55, wy + 55
         mouse_to(ox, oy)
         time.sleep(0.5)
         s0 = c.st()
         under = [f"{w['owner']}/layer {w['layer']}/{w['bounds']}" for w in windows()
                  if w["bounds"][0] <= ox <= w["bounds"][0] + w["bounds"][2] and w["bounds"][1] <= oy <= w["bounds"][1] + w["bounds"][3]]
-        click(ox, oy)                                                # beside the shape
-        time.sleep(1.0)
-        went = front_app()
-        key(K["x"])                                                  # a key now lands in the app that the click reached
-        time.sleep(0.5)
-        p = c.top_mid()
-        click(p[0], p[1])                                            # ON the shape
-        time.sleep(1.0)
-        stayed, opened2 = front_app(), c.mode() in ("strip", "full")
+        n0 = len(got("click"))
+        click(ox, oy)                                                # beside the shape, on the other app's window
+        wait(lambda: len(got("click")) > n0, 3, 0.2)
+        n1 = len(got("click"))
         r.shot("other-app")
-        c.fold()
-        typed = other_text()
-        r.check("a click beside the shape on another app's window brings that app to the front, and the next key lands there",
-                [BUNDLE, OTHER, "x"], [before, went, typed], how="real")
-        r.check("a click ON the shape leaves that app in front (the notch never takes the front)", [OTHER, True], [stayed, opened2], how="real")
-        r.log(f"other app's window={ow} click at ({ox}, {oy}) panel frame={f}; before the click the panel let clicks fall through: "
-              f"{s0.get('ignores_mouse')}, mode {s0.get('mode')}, mouse {s0.get('mouse')}; windows at that point, front first: {under[:6]}")
-        # The control: the same click with the notch switched off.
-        c.setting(on=False)
-        wait(lambda: len(c.notch_windows()) == 0, 5)
-        front(BUNDLE)
-        off_before = front_app()
-        click(ox, oy)
+        calm()                                                       # now with TextEdit in front: a click ON the shape
+        p = c.top_mid()
+        click(p[0], p[1])
         time.sleep(1.0)
-        off_went = front_app()
-        c.setting(on=True)
-        wait(lambda: len(c.notch_windows()) == 1 and c.mode() == "pill", 8)
-        r.check("the same click with the notch switched off (what the screen does without it)", [BUNDLE, OTHER], [off_before, off_went], how="real")
+        stayed, opened2, n2 = front_app(), c.mode() in ("strip", "full"), len(got("click"))
+        c.fold()
+        r.check("a click beside the shape, on another app's window under the panel's frame, reaches that app: clicks it counted", 1, n1 - n0,
+                how="real", carries=True, control={"what": "clicks that app counted for the click ON the shape", "want": 1, "got": n2 - n1})
+        r.check("a click ON the shape opens the notch and leaves the app in front as it was (the notch never takes the front)",
+                [OTHER, True], [stayed, opened2], how="real")
+        r.log(f"other app ready={ready} window at ({wx}, {wy}) 110x110, click at ({ox}, {oy}), panel frame={f}; before the click the panel let "
+              f"clicks fall through: {s0.get('ignores_mouse')}, mode {s0.get('mode')}; windows at that point, front first: {under[:6]}; "
+              f"what the other app wrote: {(got('click') + got('active'))[:6]}")
+        Path(str(seen) + ".stop").write_text("", encoding="utf-8")
+        try:
+            helper.wait(timeout=6)
+        except subprocess.TimeoutExpired:
+            helper.kill()
         c.nx("big 1")
     row(c, "N9", n9)
 
