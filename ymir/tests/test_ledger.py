@@ -1004,7 +1004,7 @@ class HostEntryTest(LedgerCase):
         self.assertEqual([r["op"] for r in got], ["watch_added", "first_look"])       # 100 files, and no row per file
         n = got[1]["note"]
         self.assertEqual((n["files"], n["looks"], n["bytes"], got[1]["origin"]), (100, 3, sum(f.stat().st_size for f in self.runs.iterdir()), "system"))
-        self.assertGreater(n["seconds"], 0)
+        self.assertGreaterEqual(n["seconds"], 0)      # 0.0 is a true answer: on Windows the clock steps by ~16 ms
         # after it: a new file is a row, as under every entry
         (self.runs / "late.txt").write_text("x\n")
         worker.tick(self.c)
