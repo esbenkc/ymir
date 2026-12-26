@@ -955,6 +955,59 @@ class Smoke:
         h.quit()
         self.after_quit(port)
         self.sweep()
+
+        def live(r: Row) -> None:
+            """The packaged app asks the PUBLIC feed over TLS. The other update rows use a feed on this machine over
+            plain http, so they never made a TLS call; a packaged Python with no list of certificate authorities
+            passed them and failed every real check.
+
+            macOS: the packaged Python looks for its certificate list where the Python that BUILT it keeps one. On
+            this runner that Python is installed and has such a file, so the app would find it here and on no user's
+            Mac. The file and the folder are moved aside for this row and put back after it."""
+            import ssl
+            hidden: List[tuple] = []
+            if not WIN:
+                # Never the system's own files: a Python whose list IS the system's file behaves the same on every Mac.
+                own = ("/etc/", "/private/etc/", "/System/", "/usr/")
+                paths = ssl.get_default_verify_paths()
+                for p in dict.fromkeys(x for x in (paths.openssl_cafile, paths.cafile, paths.openssl_capath, paths.capath) if x):
+                    if os.path.lexists(p) and not p.startswith(own):
+                        aside = p + ".aside-for-smoke"
+                        if run(["mv", p, aside]).returncode != 0:
+                            run(["sudo", "-n", "mv", p, aside])
+                        if not os.path.lexists(p):
+                            hidden.append((p, aside))
+                paths = ssl.get_default_verify_paths()
+                left = [p for p in (paths.openssl_cafile, paths.openssl_capath) if p and os.path.lexists(p) and not p.startswith(own)]
+                r.log("hidden for this row: " + (", ".join(p for p, _ in hidden) or "(nothing was there)"))
+                r.check("Python's own certificate file is absent, as on a user's Mac", [], left)
+            try:
+                (h.dir / "update.json").unlink(missing_ok=True)      # the answer kept from the offline start says nothing here
+                st3 = h.start({"YMIR_UPDATE_FEED": None, "SSL_CERT_FILE": None, "SSL_CERT_DIR": None})
+                r.check("the window loaded", True, st3["loaded"])
+                wait(lambda: "update check" in h.new_log(), 60, 0.5)
+            finally:
+                for p, aside in hidden:
+                    if run(["mv", aside, p]).returncode != 0:
+                        run(["sudo", "-n", "mv", aside, p])
+            lines = [ln for ln in h.new_log().splitlines() if "update check" in ln]
+            try:
+                kept = json.loads((h.dir / "update.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                kept = {}
+            answer = str(kept.get("latest") or kept.get("error") or "")
+            r.log("app log: " + " | ".join(lines))
+            r.log(f"update.json: feed={kept.get('feed')} latest={kept.get('latest')} error={kept.get('error')}")
+            r.log("a version, 'no release (404)' or an HTTP status all mean that the TLS connection to GitHub worked; "
+                  "a certificate error or a connection error fails this row")
+            r.check("the app asked the public feed", "https://api.github.com/repos/esbenkc/ymir/releases/latest", kept.get("feed"))
+            r.check("the answer came over TLS", True,
+                    bool(kept.get("latest")) or answer.startswith("no release (404)") or answer.startswith("HTTP "))
+            r.check("no certificate error in the log", 0, sum("CERTIFICATE" in ln or "SSL" in ln for ln in lines))
+        self.row("update-live", live)
+        h.quit()
+        self.after_quit(port)
+        self.sweep()
         self.row("B7", b7)                    # last: it installs a second copy, and no app may run while it does
         self.sweep()
 

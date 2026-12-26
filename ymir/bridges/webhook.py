@@ -14,7 +14,7 @@ import os
 import urllib.request
 from typing import Any, Dict
 
-from .. import agents
+from .. import agents, osdep
 
 TIMEOUT_S = 10
 
@@ -27,5 +27,5 @@ def on_message(c: Any, msg: Dict[str, Any]) -> None:
             "url": f"{agents.base_url()}#m{msg['id']}"}
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT_S) as r:
+    with urllib.request.urlopen(req, timeout=TIMEOUT_S, context=osdep.tls_context()) as r:
         r.read()
