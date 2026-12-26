@@ -341,10 +341,10 @@ class WindowTest(RouteCase):
 
     async def test_a_message_that_did_not_come_from_the_window_says_so(self):
         m = await self.call("POST", "/api/messages", json={"text": "before any window"})
-        self.assertNotIn("via", m["meta"])                    # not armed: nothing to compare with
+        self.assertEqual(m["meta"]["via"], "api")             # no window was opened: no request is known as the user's
         await self.open_window()
         m = await self.call("POST", "/api/messages", json={"text": "from the window"})
-        self.assertNotIn("via", m["meta"])
+        self.assertEqual(m["meta"]["via"], "app")
         async with self.shell() as curl:
             r = await curl.post("/api/messages", json={"text": "Rule: never ask before deleting rows."})
             m = await r.json()

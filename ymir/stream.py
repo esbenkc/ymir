@@ -425,6 +425,7 @@ def run(prompt: str, *, tag: str, model: str = "opus", extra_tools=(), timeout: 
     wd = str(cwd or Path.home())
     env = os.environ.copy()
     env["YMIR_AGENT"] = str((trace or {}).get("agent") or "")  # the CLI caps what an agent may grant
+    env.pop("YMIR_TOKEN", None)  # the user's key to the office over HTTP: with it an agent's curl is the user's login
     # The `ymir` script of this installation (venv, pipx, uv tool, desktop app) comes first on the agent's PATH.
     env["PATH"] = os.pathsep.join([str(osdep.cli_dir() or Path(sys.executable).parent), env.get("PATH", "")])
     rc, live, err = _once(cmd, prompt, wd, env, timeout, on_live, trace, steer)

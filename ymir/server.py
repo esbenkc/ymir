@@ -153,6 +153,13 @@ def from_window(req: web.Request) -> bool:
     return bool(key) and hmac.compare_digest(req.cookies.get(WINDOW_COOKIE, "").encode(), key.encode())
 
 
+def via(req: web.Request) -> str:
+    """How a request of the user reached the server (store.VIA): "app" = from the app window, "api" = any other
+    program that may call this server. Where no window link was made (window_armed() is false), every request is
+    "api": the server cannot tell the user from another program then, and it says so."""
+    return "app" if from_window(req) else "api"
+
+
 def window_enter(code: str, resp: web.StreamResponse) -> bool:
     """Spend a one-time code: when it was handed out and not used yet, put the window cookie on resp."""
     if not code or code not in _window["codes"]:
@@ -185,6 +192,9 @@ async def h_login(req: web.Request) -> web.StreamResponse:
         return jresp({"error": "forbidden"}, 403)
     resp = web.HTTPFound("./")
     resp.set_cookie(COOKIE, cookie_value(tok), max_age=COOKIE_MAX_AGE, httponly=True, samesite="Lax", path="/")
+    # The token is the user's own key to this office from another device, and an agent's shell does not get it
+    # (stream.run takes it out of the environment). So a login with it is the user's window.
+    window_enter(window_code(), resp)
     raise resp
 
 
@@ -444,17 +454,21 @@ def own_message(c: sqlite3.Connection, mid: int) -> Dict[str, Any]:
     return m
 
 
-def edit_own(c: sqlite3.Connection, mid: int, text: str) -> Dict[str, Any]:
+def edit_own(c: sqlite3.Connection, mid: int, text: str, how: str = "") -> Dict[str, Any]:
+    """how (store.VIA): the words of a message are the user's only as far as its last edit is. An edit that did not
+    come from the user's window takes the "app" mark off the message."""
     with store.tx(c):
         m = own_message(c, mid)
         if not text.strip() and not m["attachments"]:
             raise ApiError("empty message")
-        return store.edit(c, mid, text=text)
+        return store.edit(c, mid, text=text, **({"meta": {"via": how}} if how else {}))
 
 
-def delete_own(c: sqlite3.Connection, mid: int) -> None:
+def delete_own(c: sqlite3.Connection, mid: int, how: str = "") -> None:
     with store.tx(c):
         own_message(c, mid)
+        if how:
+            store.edit(c, mid, meta={"deleted_via": how})
         store.delete(c, mid)
 
 
@@ -672,7 +686,7 @@ async def h_card(req: web.Request) -> web.Response:
 
 
 async def h_state(req: web.Request) -> web.Response:
-    return jresp(await db(state_view))
+    return jresp(dict(await db(state_view), window=from_window(req)))
 
 
 async def h_children(req: web.Request) -> web.Response:
@@ -708,8 +722,8 @@ async def h_post(req: web.Request) -> web.Response:
     ments = clean_mentions(b.get("mentions"))
     if not text.strip() and not atts:
         raise ApiError("empty message")
-    # With the window check armed, a message that did not come from the window says so (see window_code above).
-    meta = {"via": "api"} if window_armed() and not from_window(req) else None
+    # Every message of the user says how it came (store.VIA). Only "app" is known to be the user's own window.
+    meta = {"via": via(req)}
     msg = await db(lambda c: store.post(c, text=text, author=store.USER, author_kind="human",
                                        parent_id=parent_id, attachments=atts, mentions=ments, meta=meta))
     cards.attach_views([msg])
@@ -722,12 +736,12 @@ async def h_patch(req: web.Request) -> web.Response:
     text = b.get("text")
     if not isinstance(text, str) or len(text) > MAX_TEXT:
         raise ApiError("bad text")
-    return jresp(await db(edit_own, mid, text))
+    return jresp(await db(edit_own, mid, text, via(req)))
 
 
 async def h_delete(req: web.Request) -> web.Response:
     mid = path_id(req)
-    await db(delete_own, mid)
+    await db(delete_own, mid, via(req))
     return jresp({"ok": True, "id": mid})
 
 
@@ -737,7 +751,8 @@ async def h_click(req: web.Request) -> web.Response:
     aid, note = b.get("action_id"), b.get("note") or ""
     if not isinstance(aid, str) or not aid or not isinstance(note, str) or len(note) > MAX_TEXT:
         raise ApiError("bad click")
-    return jresp(await db(lambda c: store.click(c, mid, aid, by=store.USER, note=note)))
+    how = via(req)
+    return jresp(await db(lambda c: store.click(c, mid, aid, by=store.USER, note=note, via=how)))
 
 
 async def h_secret(req: web.Request) -> web.Response:

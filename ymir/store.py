@@ -516,9 +516,15 @@ def search(c: sqlite3.Connection, q: str, limit: int = 30) -> List[Dict[str, Any
         "ORDER BY m.id DESC LIMIT ?", (q, limit))]
 
 
-def click(c: sqlite3.Connection, mid: int, action_id: str, by: str = USER, note: str = "") -> Dict[str, Any]:
+VIA = ("app", "bridge", "api", "cli")   # how a human message came in (meta.via): the user's own window; a chat the
+# office owner linked, which checks the sender itself; another local program over HTTP; the ymir command. Only the
+# first two are known to be the user. No value: the message is older than this mark.
+
+
+def click(c: sqlite3.Connection, mid: int, action_id: str, by: str = USER, note: str = "",
+          via: str = "") -> Dict[str, Any]:
     """The user pressed a button on message mid. Records the choice on mid, posts the choice next to it and queues an
-    'action' job for the message's author (agent). Returns the posted message."""
+    'action' job for the message's author (agent). Returns the posted message. via: see VIA."""
     with tx(c):
         m = get(c, mid)
         act = next((a for a in m["actions"] if a.get("id") == action_id), None)
@@ -526,10 +532,11 @@ def click(c: sqlite3.Connection, mid: int, action_id: str, by: str = USER, note:
             raise NotFound(action_id)
         if m["meta"].get("chosen"):
             raise ValueError("already chosen")
-        edit(c, mid, meta={"chosen": {"action_id": action_id, "label": act.get("label"), "at": time.time()}})
+        how = {"via": via} if via else {}
+        edit(c, mid, meta={"chosen": {"action_id": action_id, "label": act.get("label"), "at": time.time(), **how}})
         text = f"▸ {act.get('label', action_id)}" + (f"\n{note}" if note else "")
         posted = post(c, text=text, author=by, author_kind="human", parent_id=reply_parent(m),
-                      meta={"action": {"msg_id": mid, "id": action_id, "payload": act.get("payload")}},
+                      meta={"action": {"msg_id": mid, "id": action_id, "payload": act.get("payload")}, **how},
                       route_jobs=False)
         if m["author_kind"] == "agent":
             enqueue(c, m["author"], posted["id"], "action",

@@ -72,7 +72,12 @@ def cmd_post(c, a) -> int:
             print(f"unknown or retired agent: {a.author}", file=sys.stderr)
             return 2
         kind = "agent"
-    m = store.post(c, text=" ".join(a.text), author=who, author_kind=kind, parent_id=a.parent, status=a.status or "")
+    meta = None
+    if kind == "human":      # not the user's window; from an agent's shell (YMIR_AGENT is set there) it says whose
+        by = os.environ.get("YMIR_AGENT") or ""
+        meta = {"via": "cli", **({"via_agent": by} if by else {})}
+    m = store.post(c, text=" ".join(a.text), author=who, author_kind=kind, parent_id=a.parent, status=a.status or "",
+                   meta=meta)
     print(json.dumps(m, ensure_ascii=False) if a.json else f"#{m['id']}")
     return 0
 
