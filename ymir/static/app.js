@@ -2148,8 +2148,10 @@
       },
       // Esc closes the top-most thing: a dialog or a menu of the page ("page"), else the whole island ("close").
       esc() {
+        const menu = document.querySelector("details.cs-menu[open]");
+        if (menu) { menu.open = false; return "page"; }
         const over = !$("#lightbox").hidden || !$("#confirm").hidden || !$("#cmdk").hidden || !$("#profile").hidden ||
-          document.querySelector(".ac:not([hidden]), details.cs-menu[open]");
+          document.querySelector(".ac:not([hidden])");
         if (over) {
           (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
           return "page";

@@ -122,6 +122,8 @@ class Server:
         if self.notch is None:
             return web.json_response({"available": False})
         if req.method == "POST":
+            if req.content_type != "application/json":         # a form or text/plain post of another page: no
+                raise web.HTTPUnsupportedMediaType()
             try:
                 body = await req.json()
             except ValueError:

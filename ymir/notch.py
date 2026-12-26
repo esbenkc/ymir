@@ -1306,7 +1306,13 @@ class Notch:
     def state(self) -> Dict[str, Any]:
         import AppKit
         f = self.panel.frame()
+        w = self.web.frame()
+        front = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         return {"mode": self.mode, "shape": list(self.on_screen()), "frame": [f.origin.x, f.origin.y, f.size.width, f.size.height],
+                "web": [f.origin.x + w.origin.x, f.origin.y + w.origin.y, w.size.width, w.size.height],
+                "behavior": int(self.panel.collectionBehavior()), "can_hide": bool(self.panel.canHide()),
+                "front_app": str(front.bundleIdentifier() or front.localizedName() or "") if front is not None else "",
+                "picking": self.picking, "web_class": type(self.web).__name__,
                 "screen": self.screen.__dict__ if self.screen else None, "visible": bool(self.panel.isVisible()),
                 "key": bool(self.panel.isKeyWindow()), "ignores_mouse": bool(self.panel.ignoresMouseEvents()),
                 "level": int(self.panel.level()), "window": int(self.panel.windowNumber()),
@@ -1353,6 +1359,7 @@ class Controller:
         self.url, self.home, self.open_settings = url, home, open_settings
         self.test = bool(os.environ.get("YMIR_DESKTOP_TEST"))
         self.notch: Optional[Notch] = None
+        self.last: Optional[Notch] = None      # the island that was taken down last (the smoke test reads what it left)
         self.seen_notch = False
         self.menu_target: Any = None
         self.watch: Any = None
@@ -1430,7 +1437,7 @@ class Controller:
                     self.notch = n
             elif not want and self.notch is not None:
                 self.notch.stop()
-                self.notch = None
+                self.last, self.notch = self.notch, None
             elif self.notch is not None:
                 self.notch.set_prefs(p)
         except Exception as e:  # noqa: BLE001  (the office must run when the notch cannot)
@@ -1464,7 +1471,23 @@ class Controller:
 
         def run(line: str) -> None:
             try:
-                if line.strip() == "view":
+                word, _, rest = line.strip().partition(" ")
+                if word == "fake":                             # the screens "change": a notch of this size, or none
+                    import AppKit
+                    import Foundation
+                    os.environ.pop("YMIR_NOTCH_TEST", None)
+                    if rest and rest != "none":
+                        os.environ["YMIR_NOTCH_TEST"] = rest
+                    Foundation.NSNotificationCenter.defaultCenter().postNotificationName_object_(
+                        AppKit.NSApplicationDidChangeScreenParametersNotification, AppKit.NSApp)
+                    write({"ok": True, "view": self.view()})
+                elif word == "gone":                           # what the last island left behind after stop()
+                    n = self.last
+                    write({"stopped": n is not None, "panel": n is not None and n.panel is not None,
+                           "timer": n is not None and n.timer is not None, "monitors": len(n.monitors) if n else None,
+                           "observers": len(n.tokens) if n else None, "hot_keys": n is not None and n.keys is not None,
+                           "shown": self.notch is not None})
+                elif line.strip() == "view":
                     write(self.view())
                 elif self.notch is None:
                     write({"error": "no island", "view": self.view()})
