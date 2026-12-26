@@ -1,7 +1,7 @@
 {
  "title": "Juno Runs a Game Studio",
  "user": "Juno",
- "about": "A made-up game studio. Text: Blaek. Numbers: made up. Seven scenes grow the office; scene 8 is one ordinary day.",
+ "about": "Juno Runs a Game Studio",
  "unscripted": "This demo office is a script, so no one reads your message. Real answers come in your own office. Close this and set up your office.",
  "focus_names": {
   "What do players like most about our game": "Player feedback",
@@ -724,7 +724,7 @@
     "contains": "Who can own the streamer email"
    },
    "reply": {
-    "reply": "Kit owns this in #press. Goal: every key request gets an answer within a day.",
+    "reply": "Kit owns the streamer email in #press. Goal: every key request gets an answer within a day.",
     "create_agent": {
      "handle": "kit",
      "name": "Kit",
