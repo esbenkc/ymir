@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import gzip
 import json
+import ntpath
 import os
+import posixpath
 import re
 import sys
 import tempfile
@@ -673,7 +675,7 @@ class SecondCheckTest(ProofCase):
         self.assertEqual(self.sent, [])
         self.assertEqual(self.marks(self.turn(self.REPLY, reads(26)))["check"]["state"], "done")   # other folders: allowed
         self.assertEqual(len(self.sent), 1)
-        self.assertEqual(proof.settings(self.c)["private_roots"], [str(self.home), "/studio/payroll"])
+        self.assertEqual(proof.settings(self.c)["private_roots"], [str(self.home), os.path.normpath("/studio/payroll")])
         with self.assertRaisesRegex(ValueError, "bad_roots"):
             proof.set_settings(self.c, {"private_roots": ["payroll"]})
 
@@ -755,6 +757,104 @@ class SecondCheckTest(ProofCase):
             proof.check(self.c, 99999)
         st = proof.settings(self.c)
         self.assertEqual((st["on"], st["checker"], st["cap_usd"], st["other_key"]), ([], "same", 0.5, False))
+
+
+def isabs_313(s: str) -> bool:
+    """ntpath.isabs as Python 3.13 and later have it: a path from a root with no drive is not absolute."""
+    s = s[:3].replace("/", "\\")
+    return s.startswith("\\\\") or s[1:3] == ":\\"
+
+
+class WindowsPathTest(ProofCase):
+    """Windows' path rules on any machine: the plugin asks proof.PATHS for every split and compare of a path, and
+    here that is ntpath. This proves the plugin's own text rules for paths in Windows' form. It cannot prove what
+    a real Windows file system adds: a short name (RUNNER~1), a link, a path with a drive and no root (C:a.csv)."""
+    REPLY = "I checked 50 of 50 level files. All are valid."
+    ON = {"scope": "all", "on": True, "checker": "other", "cap_usd": 5}
+
+    def setUp(self) -> None:
+        super().setUp()
+        rules = mock.patch.object(proof, "PATHS", ntpath)
+        rules.start()
+        self.addCleanup(rules.stop)
+        os.environ["YMIR_PROOF_OTHER_KEY"] = "k-test"
+
+    def check_of(self, calls: list) -> tuple:
+        ch = self.marks(self.turn(self.REPLY, reads(26) + calls))["check"]
+        return ch["state"], ch["verdict"]
+
+    @staticmethod
+    def read(path: str) -> list:
+        return [{"name": "Read", "input": {"file_path": path}, "result": "x"}]
+
+    def test_2_X7_win_a_private_root_holds_every_form_a_tool_prints(self):
+        st = proof.set_settings(self.c, {**self.ON, "private_roots": ["C:\\Users\\zoe\\study"]})
+        self.assertEqual(st["private_roots"][1:], ["C:\\Users\\zoe\\study"])
+        typed = {"name": "mcp__sheets__open_sheet", "input": {"sheet": "C:\\Users\\zoe\\study\\raw\\a.xlsx"}, "result": "x"}
+        for calls in (self.read("c:/users/zoe/study/raw/a.csv"),                 # / and lower case
+                      self.read("C:\\Users\\Zoe\\Study\\raw\\a.csv"),            # another case
+                      self.read("C:\\Users\\zoe/study\\raw/a.csv"),              # both kinds in one path
+                      self.read("C:\\Users\\zoe\\other\\..\\study\\a.csv"),      # a way round
+                      self.read("C:\\Users\\zoe\\study"),                        # the folder itself
+                      [bash("wc -l /c/users/zoe/study/raw/a.csv", "12")],        # the drive as a POSIX shell writes it
+                      [bash('python sum.py "C:\\\\Users\\\\zoe\\\\study\\\\raw\\\\a.csv"', "12")],   # \\ doubled in quotes
+                      [typed]):                                                  # a path in a tool's JSON input
+            self.assertEqual(self.check_of(calls), ("private", ""), calls)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.check_of(self.read("C:\\Users\\zoe\\study2\\a.csv"))[0], "done")   # the folder beside it
+        self.assertEqual(len(self.sent), 1)
+
+    def test_2_X7_win_a_root_with_no_drive_is_taken_and_holds(self):
+        """The Windows run: Python 3.13 and later refused /studio/payroll (bad_roots); 3.12 took it, kept it as
+        \\studio\\payroll, and then a read of /studio/payroll/2026-12.csv went to the other vendor."""
+        with mock.patch.object(ntpath, "isabs", isabs_313):
+            st = proof.set_settings(self.c, {**self.ON, "private_roots": ["/studio/payroll"]})
+            for bad in ("payroll", "C:payroll", ""):
+                with self.assertRaisesRegex(ValueError, "bad_roots"):
+                    proof.set_settings(self.c, {"private_roots": [bad]})
+        self.assertEqual(st["private_roots"][1:], ["\\studio\\payroll"])
+        for calls in (self.read("/studio/payroll/2026-12.csv"), self.read("\\studio\\Payroll\\2026-12.csv"),
+                      [bash("wc -l /studio/payroll/2026-12.csv", "12")],
+                      self.read(str(self.home / "agents" / "odin" / "memory.md")),          # the office folder
+                      self.read(str(self.home).upper().replace("/", "\\") + "\\agents\\odin\\memory.md")):
+            self.assertEqual(self.check_of(calls), ("private", ""), calls)
+        self.assertEqual(self.sent, [])
+
+    def test_2_A16_win_the_folder_of_a_read_is_found_in_a_windows_path(self):
+        text = "I checked 50 of 50 result files in runs/."
+
+        def opened(form: str) -> list:
+            return [{"name": "Read", "input": {"file_path": form.format(i)}, "result": "{}"} for i in range(50)]
+        for form in ("D:\\work\\runs\\r_{:02d}.json", "d:/work/runs/r_{:02d}.json", "D:\\work/Runs\\r_{:02d}.json",
+                     "/studio/runs/r_{:02d}.json"):                              # the last one is the Windows run's
+            self.one(self.turn(text, opened(form)), state="covered")
+        cl = self.one(self.turn(text, opened("D:\\work\\other\\r_{:02d}.json")), state="cannot_tell")
+        self.assertEqual((cl["detail"]["named"], cl["detail"]["opened_elsewhere"], cl["detail"]["opened"]), (["runs"], 50, 0))
+        two = opened("D:\\work\\runs\\r_{:02d}.json")[:25] + opened("d:/work/RUNS/R_{:02d}.json")[:25]
+        self.assertEqual(self.one(self.turn(text, two), state="contradicted")["detail"]["opened"], 25)   # one file, two forms
+        named = "I checked 50 of 50 result files in `D:\\work\\runs\\`."        # the folder in Windows' form
+        self.one(self.turn(named, opened("d:/work/runs/r_{:02d}.json")), state="covered")
+        self.one(self.turn(named, opened("d:/work/other/r_{:02d}.json")), state="cannot_tell")
+
+    def test_win_a_name_a_program_and_what_leaves_the_machine(self):
+        self.assertEqual(proof.names_of(["D:\\work\\runs\\a.json", "d:/work/b.md", "C:\\x\\dir\\"]), ["a.json", "b.md", "dir"])
+        self.assertEqual([proof._bash(x)["test"] for x in ("C:\\Python312\\python.exe -m pytest -q", "PYTEST.EXE -q",
+                                                           "scripts\\run_tests.cmd", "echo pytest")], ["yes", "yes", "script", ""])
+        self.one(self.turn("I read `Report.md`.", self.read("D:\\work\\docs\\report.md")), state="covered")
+        proof.set_settings(self.c, self.ON)
+        calls = [bash("sort C:\\Users\\zoe\\notes\\people C:\\Users\\zoe\\notes\\plan.md", "x"), *self.read("c:/users/zoe/notes/plan.md")]
+        out = json.dumps(proof.payload(self.c, self.turn(self.REPLY, reads(26) + calls)))
+        for planted in ("zoe", "notes", "people", "plan", "Users", "users"):
+            self.assertNotIn(planted, out, planted)
+        self.assertEqual(out.count("file28.md"), 3)        # one name for both forms of one path: sort, its path, the Read
+
+    def test_posix_rules_take_a_path_as_it_is_written(self):
+        with mock.patch.object(proof, "PATHS", posixpath):
+            self.assertEqual(proof._fold("C:\\Users/Zoe"), "C:\\Users/Zoe")
+            self.assertEqual(proof._key("/studio/./runs/../Runs/a.json"), "/studio/Runs/a.json")
+            self.assertEqual(proof.names_of(["/studio/runs/a.json", "D:\\work\\a.json"]), ["a.json", "D:\\work\\a.json"])
+            self.assertEqual((proof._is_path("a\\b"), proof._rooted("C:\\Users\\zoe"), proof._rooted("/srv/x")), (False, False, True))
+            self.assertEqual(proof._bash("C:\\Python312\\python.exe -m pytest")["test"], "")
 
 
 class OffTest(ProofCase):

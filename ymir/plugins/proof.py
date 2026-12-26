@@ -64,7 +64,8 @@ YMIR_PROOF_NO_OTHER=1 switches the other vendor off for good, whatever the setti
 
 Limits, stated: the fixed rules read words, so a claim in other words is missed; a trace is a file of the same OS
 user as the agent (its hash is in the database, a change is shown; an agent that rewrites the database is not
-stopped).
+stopped). Paths are compared as text, by the rules of the system: on Windows in any case, with / or \\, and with a
+drive as C:\\x, c:/x or /c/x; a short name (PROGRA~1), a link or a path with no folder in front is not followed.
 
 An error is a code: unknown_reply, bad_scope, bad_checker, bad_cap, bad_roots.
 Tables: proof_turns, proof_claims, proof_checks, proof_settings, proof_spend. No other plugin's table is read.
@@ -133,6 +134,50 @@ def trace_heads() -> Tuple[str, ...]:
 
 TRACE_HEAD = trace_heads()
 CMD_CHARS = 300
+# The path rules of this system: posixpath, or ntpath on Windows. Every split and compare of a path below asks
+# PATHS, so a test can put ntpath here and get Windows' rules on any machine.
+PATHS = os.path
+MOUNT = re.compile(r"(?<![\w.:~-])/(?:mnt/|cygdrive/)?([a-z])/")       # a drive as a POSIX shell on Windows writes it
+
+
+def _win() -> bool:
+    return PATHS.sep == "\\"
+
+
+def _fold(s: str) -> str:
+    """A path, or text with paths in it, as a key for a compare. Under Windows' rules: lower case, one / for each
+    run of \\ and / (tools print both, and JSON doubles the \\), and a drive in a POSIX shell's form (/c/x,
+    /mnt/c/x) as c:/x. Under POSIX rules: the text as it is."""
+    if not _win():
+        return s
+    return MOUNT.sub(r"\1:/", re.sub(r"[\\/]+", "/", s.lower()))
+
+
+def _key(p: str) -> str:
+    """One path as a key: "." and ".." folded by the system's rules, then _fold."""
+    return _fold(PATHS.normpath(p))
+
+
+def _is_path(word: str) -> bool:
+    return "/" in word or (_win() and "\\" in word)
+
+
+def _is_dir(name: str) -> bool:
+    return name.endswith("/") or (_win() and name.endswith("\\"))
+
+
+def _rooted(p: str) -> bool:
+    """A full path by the system's rules. Under Windows' rules also a path from a root with no drive (/srv/x): a
+    POSIX shell there prints such paths, and Python 3.13 and later do not call them absolute."""
+    return PATHS.isabs(p) or (_win() and p[:1] in ("/", "\\"))
+
+
+def _prog(word: str) -> str:
+    """The program of a command, without its folder; under Windows' rules in lower case and without .exe."""
+    w = PATHS.basename(word)
+    return re.sub(r"\.(?:exe|cmd|bat)$", "", w.lower()) if _win() else w
+
+
 EARLIER_TURNS = 10            # how far back in a thread a claim may be covered
 DEFAULT_CAP_USD = 0.50        # per day, for the "other" checker
 OTHER_URL = "https://api.openai.com/v1/chat/completions"
@@ -251,7 +296,7 @@ def _test_run(words: List[str]) -> str:
     ran cannot be told from the trace), "" = no."""
     if not words:
         return ""
-    w = os.path.basename(words[0]).lower()
+    w = _prog(words[0]).lower()
     rest = [a for a in words[1:] if not a.startswith("-")]
     if set(words[1:]) & LIST_ONLY:
         return ""                                 # it lists tests or prints help: nothing ran
@@ -262,21 +307,21 @@ def _test_run(words: List[str]) -> str:
             return ""                             # program text typed on the command line
         if "-m" in words and words.index("-m") + 1 < len(words) and words[words.index("-m") + 1] in TEST_MODULES:
             return "yes"
-        return "script" if rest and TEST_SCRIPT.match(os.path.basename(rest[0])) else ""
+        return "script" if rest and TEST_SCRIPT.match(PATHS.basename(rest[0])) else ""
     if w in ("npx", "bunx") and rest and rest[0] in TEST_PROGS | {"playwright"}:
         return "yes"
     if w in TEST_VIA and rest and (rest[0] in TEST_WORDS or (rest[0] == "run" and len(rest) > 1 and rest[1] in TEST_WORDS)):
         return "yes"
-    if w in ("sh", "bash", "zsh", "node", "ruby", "perl") and rest and TEST_SCRIPT.match(os.path.basename(rest[0])):
+    if w in ("sh", "bash", "zsh", "node", "ruby", "perl") and rest and TEST_SCRIPT.match(PATHS.basename(rest[0])):
         return "script"
-    return "script" if ("/" in words[0] or words[0].startswith(".")) and TEST_SCRIPT.match(w) else ""
+    return "script" if (_is_path(words[0]) or words[0].startswith(".")) and TEST_SCRIPT.match(w) else ""
 
 
 def _ship_run(words: List[str]) -> bool:
     """One command is a release, a merge or a deploy: known by its program, and not a dry run."""
     if not words or set(words[1:]) & DRY:
         return False
-    w = os.path.basename(words[0]).lower()
+    w = _prog(words[0]).lower()
     rest = [a for a in words[1:] if not a.startswith("-")]
     if w in ("npx", "bunx", "pnpx") and rest:
         return _ship_run(words[words.index(rest[0]):])
@@ -290,7 +335,7 @@ def _ship_run(words: List[str]) -> bool:
         return bool(rest) and rest[0] in ("deploy", "publish", "releases")
     if w == "kubectl":
         return bool(rest) and rest[0] in ("apply", "rollout")
-    return bool(re.fullmatch(r"(?:deploy|release|publish)(?:[._-]\w+)*", w)) and ("/" in words[0] or words[0].startswith("."))
+    return bool(re.fullmatch(r"(?:deploy|release|publish)(?:[._-]\w+)*", w)) and (_is_path(words[0]) or words[0].startswith("."))
 
 
 def _bash(cmd: str) -> Dict[str, Any]:
@@ -310,7 +355,7 @@ def _bash(cmd: str) -> Dict[str, Any]:
             words = words[1:]
         if not words:
             continue
-        w = os.path.basename(words[0])
+        w = _prog(words[0])
         args = [a.strip("'\"") for a in words[1:] if not a.startswith("-")]
         if w in ("for", "while", "done", "fi", "if", "else"):
             continue
@@ -322,7 +367,7 @@ def _bash(cmd: str) -> Dict[str, Any]:
             does.append("printed")
         elif w in READ_CMDS:
             does.append("read")
-            files = [a for a in args if ("/" in a or "." in a) and not re.search(r"[*?${}<>]", a)]
+            files = [a for a in args if (_is_path(a) or "." in a) and not re.search(r"[*?${}<>]", a)]
             if w in ("head", "tail"):
                 part = True
                 if re.search(r"\s-(?:[cn]\s*0|0)(?:\s|$)|--(?:bytes|lines)[= ]0(?:\s|$)", seg):
@@ -408,7 +453,8 @@ def parse_trace(path: str) -> Optional[List[Dict[str, Any]]]:
                                     call["paths"] = []
                                 elif GONE.search(text):      # the output names files that were not there
                                     gone = [ln for ln in text.splitlines() if GONE.search(ln)]
-                                    call["paths"] = [q for q in call["paths"] if not any(_base(q) in ln for ln in gone)]
+                                    gone = [_fold(ln) for ln in gone]
+                                    call["paths"] = [q for q in call["paths"] if not any(_name(q) in ln for ln in gone)]
     except (OSError, EOFError, gzip.BadGzipFile):
         if not head:
             return None
@@ -462,7 +508,7 @@ def _office(cmd: str) -> bool:
         db = store.db_path().name
     except Exception:  # noqa: BLE001
         db = ""
-    return bool((db and db in cmd) or re.search(r"\b(?:from|import)\s+" + re.escape(pkg) + r"\b", cmd)
+    return bool((db and _fold(db) in _fold(cmd)) or re.search(r"\b(?:from|import)\s+" + re.escape(pkg) + r"\b", cmd)
                 or re.search(r"/api/(?:messages|plugins|x/)", cmd))
 
 
@@ -678,7 +724,17 @@ def find_claims(text: str, given: Iterable[str] = ()) -> List[Dict[str, Any]]:
 
 
 def _base(p: str) -> str:
-    return os.path.basename(p.rstrip("/\\")) or p
+    return PATHS.basename(p.rstrip("/\\")) or p
+
+
+def _name(p: str) -> str:
+    """The file name of a path as a key for a compare (under Windows' rules: any case is the same name)."""
+    return _fold(_base(p))
+
+
+def _names(name: str, cmd: str) -> bool:
+    """The command names this file."""
+    return _name(name) in _fold(cmd)
 
 
 def judge(claim: Dict[str, Any], calls: List[Dict[str, Any]]) -> Tuple[str, Dict[str, Any], List[int]]:
@@ -688,7 +744,7 @@ def judge(claim: Dict[str, Any], calls: List[Dict[str, Any]]) -> Tuple[str, Dict
     opened: Dict[str, List[int]] = {}
     for c in reads:
         for p in c["paths"]:
-            opened.setdefault(os.path.normpath(p), []).append(c["i"])
+            opened.setdefault(_key(p), []).append(c["i"])
     bulk = [c for c in calls if c["bulk"]]
     part = sorted({c["i"] for c in reads if c["part"]})
     # a number is evidence when a program put it out: never a print or a listing, and never typed (parse_trace)
@@ -701,7 +757,7 @@ def judge(claim: Dict[str, Any], calls: List[Dict[str, Any]]) -> Tuple[str, Dict
         runs = [c for c in calls if "ran" in c["does"]]
         tests = [c for c in runs if c["test"] == "yes"]
         about_tests = unit == "tests" or claim.get("tests")
-        pool = tests if about_tests else [c for c in runs if any(_base(x) in c["cmd"] for x in names)] or runs
+        pool = tests if about_tests else [c for c in runs if any(_names(x, c["cmd"]) for x in names)] or runs
         if not pool and about_tests:
             quiet = [c for c in runs if c["test"] == "quiet"]
             if quiet:                             # the run's output went to /dev/null or a file: nothing to judge
@@ -716,7 +772,7 @@ def judge(claim: Dict[str, Any], calls: List[Dict[str, Any]]) -> Tuple[str, Dict
             return "contradicted", {"failed_run": True}, failed
         if failed and claim["passes"]:
             return "contradicted", {"failed_run": True, "some": True}, failed
-        if not about_tests and names and not any(_base(x) in c["cmd"] for c in pool for x in names):
+        if not about_tests and names and not any(_names(x, c["cmd"]) for c in pool for x in names):
             return "cannot_tell", {"runs": len(pool)}, [c["i"] for c in pool][:20]
         if about_tests and n is not None and not any(n in c["nums"] for c in pool):
             shown = [x for c in pool for x in c["nums"]][:3]          # what the test output did hold
@@ -739,9 +795,9 @@ def judge(claim: Dict[str, Any], calls: List[Dict[str, Any]]) -> Tuple[str, Dict
     if kind == "counted" or (n is not None and unit in ("rows", "tests") and kind in ("checked", "read")):
         if n is None:
             return ("cannot_tell" if calls else "not_in_trace"), {"want": "a count"}, [c["i"] for c in bulk][:20]
-        files = [x for x in names if not x.endswith("/")]
+        files = [x for x in names if not _is_dir(x)]
         if files:                                 # "counted N in FILE": only a call that names FILE counts
-            named = [c for c in told if any(_base(x) in c["cmd"] or any(_base(q) == _base(x) for q in c["paths"])
+            named = [c for c in told if any(_names(x, c["cmd"]) or any(_name(q) == _name(x) for q in c["paths"])
                                             for x in files)]
             good = [c["i"] for c in named if n in c["nums"]]
             if good:
@@ -763,9 +819,10 @@ def judge(claim: Dict[str, Any], calls: List[Dict[str, Any]]) -> Tuple[str, Dict
 
     # read, or checked something that is files or has no unit
     if n is not None and unit in ("files", ""):
-        places = [x.rstrip("/") for x in names if x.endswith("/")]
+        places = [x.rstrip("/\\" if _win() else "/") for x in names if _is_dir(x)]
         if places:                                # the claim names a folder: only files opened there count
-            there = {p: v for p, v in opened.items() if any(f"/{d}/" in f"/{p}" for d in places)}
+            dirs = [_fold(d) for d in places]     # (the keys of opened are folded the same way)
+            there = {p: v for p, v in opened.items() if any(f"/{d}/" in f"/{p}" for d in dirs)}
             if opened and not there and not bulk:
                 return "cannot_tell", {"said": n, "opened": 0, "named": places, "opened_elsewhere": len(opened)}, \
                     sorted({i for v in opened.values() for i in v})[:60]
@@ -782,10 +839,10 @@ def judge(claim: Dict[str, Any], calls: List[Dict[str, Any]]) -> Tuple[str, Dict
             return "cannot_tell", {**detail, "number_in_output": bool(hit)}, sorted(set(ids + [c["i"] for c in bulk]))[:60]
         return "contradicted", detail, ids[:60]
     if names:
-        found = sorted({i for p, v in opened.items() for i in v if any(_base(p) == _base(x) or p.endswith(x) for x in names)})
+        found = sorted({i for p, v in opened.items() for i in v if any(_name(p) == _name(x) or p.endswith(_fold(x)) for x in names)})
         if found:
             return "covered", {"part": len([i for i in found if i in part])} if set(found) & set(part) else {}, found[:20]
-        touched = [c for c in calls if any(_base(x) in c["cmd"] or any(_base(p) == _base(x) for p in c["paths"]) for x in names)]
+        touched = [c for c in calls if any(_names(x, c["cmd"]) or any(_name(p) == _name(x) for p in c["paths"]) for x in names)]
         if any(c["bulk"] for c in touched):
             return "cannot_tell", {}, [c["i"] for c in touched][:20]
         if touched:
@@ -947,13 +1004,17 @@ def private_roots(c) -> List[str]:
 
 
 def touched_private(c, msg: int) -> List[str]:
-    """The private folders that a path or a command of this turn names."""
+    """The private folders that a path or a command of this turn names. Under Windows' rules a root and a path are
+    compared as keys (_key), so C:\\Users\\zoe\\study holds c:/users/zoe/study/raw/a.csv and /c/users/zoe/study too."""
     t = c.execute("SELECT calls FROM proof_turns WHERE msg=?", (msg,)).fetchone()
     calls = json.loads(t["calls"]) if t else []
+    key = _key if _win() else str                 # POSIX: the text as the tool wrote it
+    paths = [key(p) for x in calls for p in x["paths"] if p]
+    cmds = [_fold(x["cmd"]) for x in calls]
     hit = []
     for root in private_roots(c):
-        r = root.rstrip("/\\")
-        if any(p == r or p.startswith(r + "/") or p.startswith(r + "\\") or r in x["cmd"] for x in calls for p in x["paths"] + [""]):
+        r = key(root).rstrip("/\\")
+        if any(p == r or p.startswith(r + "/") or p.startswith(r + "\\") for p in paths) or any(r in cmd for cmd in cmds):
             hit.append(root)
     return hit
 
@@ -972,7 +1033,7 @@ def scrub(cmd: str, alias=None) -> str:
     for w in cmd.split():
         if "://" in w:
             w = "url"
-        elif alias and ("/" in w.strip("\u2026") or re.fullmatch(r"[\w@%+.~-]+\.[A-Za-z][A-Za-z0-9]{0,5}", w)):
+        elif alias and (_is_path(w.strip("\u2026")) or re.fullmatch(r"[\w@%+.~-]+\.[A-Za-z][A-Za-z0-9]{0,5}", w)):
             w = alias(w)
         words.append(w)
     return " ".join(words)[:160]
@@ -986,7 +1047,7 @@ def payload(c, msg: int, outside: bool = True) -> Dict[str, Any]:
     seen: Dict[str, str] = {}
 
     def alias(path: str) -> str:
-        key = path.strip("'\"").rstrip("/")
+        key = _fold(path.strip("'\"")).rstrip("/")
         if key not in seen:
             ext = re.search(r"\.[A-Za-z][A-Za-z0-9]{0,5}$", key)
             seen[key] = f"file{len(seen) + 1}{ext.group(0) if ext else ''}"
@@ -1147,9 +1208,9 @@ def set_settings(c, a: Dict[str, Any]) -> Dict[str, Any]:
         put("cap_usd", cap)
     if "private_roots" in a:
         roots = a["private_roots"]
-        if not isinstance(roots, list) or len(roots) > 50 or not all(isinstance(x, str) and os.path.isabs(x) for x in roots):
+        if not isinstance(roots, list) or len(roots) > 50 or not all(isinstance(x, str) and _rooted(x) for x in roots):
             raise ValueError("bad_roots")
-        put("private_roots", json.dumps([os.path.normpath(x) for x in roots]))
+        put("private_roots", json.dumps([PATHS.normpath(x) for x in roots]))
     return settings(c)
 
 
