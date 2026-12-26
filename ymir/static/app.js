@@ -1965,8 +1965,10 @@
     if (!box) return;
     const list = S.focus || [];
     const open = paneRoot();
-    // In the notch a thread counts as seen only while the column shows it (the closed island shows nothing of it).
-    const seenNow = !document.hidden && (!NOTCH || notchMode() === "full");
+    // The open thread counts as seen while this page is in front of you: visible, with the keyboard. (A window
+    // half behind another app is not hidden, but you are not reading it: the notch then still tells you.) In the
+    // notch also: only while the column shows the thread.
+    const seenNow = !document.hidden && document.hasFocus() && (!NOTCH || notchMode() === "full");
     fseenMerge();
     let dirty = false;
     for (const f of list) {                                           // new in this browser: it starts as seen
@@ -2244,6 +2246,13 @@
     SET.d = d;
     SET.on = true;
     renderAll();
+    // While Settings are open, read the state again every 2 s: the screens can change (a lid opens), and the
+    // file can change under the app.
+    clearInterval(SET.t);
+    SET.t = setInterval(async () => {
+      if (!SET.on) { clearInterval(SET.t); return; }
+      try { const now = await api("desktop/notch"); if (SET.on && now.available) { SET.d = now; renderSettings(); } } catch (e) { /* next time */ }
+    }, 2000);
   }
 
   async function setNotch(change) {
@@ -2949,6 +2958,7 @@
   }, true);
   document.addEventListener("pointercancel", () => { repDown = null; }, true);
   window.addEventListener("focus", markReadSoon);
+  window.addEventListener("focus", () => { if (S.booted) renderFocus(); });     // back in front: the open thread is seen now
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     markReadSoon();
@@ -3108,7 +3118,7 @@
       if (on) make();
     };
     put("setup-bar", o.show, () => $("#main").prepend(h("a", { id: "setup-bar", class: "setup-bar", href: "welcome",
-      text: `${t("onb.bar.finish")} (${4 - o.todo} / 4)` })));
+      text: t("onb.bar.finish").replace("{n}", String(4 - o.todo)) })));
     put("no-model", o.model_waits, () => $("#main-compose").before(h("div", { id: "no-model", class: "no-model" },
       h("span", { text: t("office.no_model") }),
       h("a", { class: "cs-btn outline sm", href: "welcome", text: t("office.no_model.button") }))));
