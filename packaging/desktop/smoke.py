@@ -268,6 +268,7 @@ class Smoke:
         self.before = self.listing()
         self.first_seen: Dict[str, str] = {}      # a new path -> the part of the test after which it was first there
         self.idle_steps: set = set()              # steps of the test itself with no app process before and after
+        self.explained: Dict[str, str] = {}       # a new path -> its maker, where a row of the test saw it come
         self.was_idle = False
         self.trace_file = self.out / "fs-trace.txt"
         self.trace_start()
@@ -383,7 +384,7 @@ class Smoke:
         (r"/(T|C)/[a-z]+(d|agent)(/TemporaryItems)?$", "temp folders of macOS's own background services (their "
                                                          "names end in d or agent: assistantd, duetexpertd, ...)"),
         (r"/Library/[^/]+/(group\.)?(com\.apple\.|\.?Apple|CloudKit|CrashReporter|DiagnosticReports|Knowledge|Biome|Assistant|"
-         r"IdentityServices|Trial|DuetExpertCenter|IntelligencePlatform|DataDeliveryServices|Metadata)",
+         r"IdentityServices|Trial|DuetExpertCenter|IntelligencePlatform|DataDeliveryServices|Metadata|PassKit)",
          "macOS's own services write under ~/Library all the time"),
         (r"/Library/(Biome|Trial|Metadata|DuetExpertCenter|IntelligencePlatform|Daemon Containers|Group Containers|"
          r"Containers|Assistants?|Suggestions|Spotlight|Shortcuts|Weather|News|Finance|Mail|Messages|Calendars|"
@@ -678,7 +679,7 @@ class Smoke:
             for ln in trace[:12]:
                 r.log(f"trace: {' '.join(ln.split())[:300]}")
             for p in new:
-                why = next((reason for pattern, reason in noise if re.search(pattern, p)), None)
+                why = self.explained.get(p) or next((reason for pattern, reason in noise if re.search(pattern, p)), None)
                 made = [ln for ln in trace if Path(p).name in ln and re.search(r"\bmkdir", ln)]
                 # the last column of a trace line is the process: name.thread
                 makers = sorted({re.sub(r"\.\d+$", "", ln.split()[-1]) for ln in made})

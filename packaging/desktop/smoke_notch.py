@@ -759,24 +759,44 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         f = c.st()["frame"]
         ox, oy = max(f[0] + 30, ow[0] + 30), ow[1] + 150             # on the other app's window AND inside the panel's frame
         before = front_app()
+        mouse_to(ox, oy)
+        time.sleep(0.5)
+        s0 = c.st()
+        under = [f"{w['owner']}/layer {w['layer']}/{w['bounds']}" for w in windows()
+                 if w["bounds"][0] <= ox <= w["bounds"][0] + w["bounds"][2] and w["bounds"][1] <= oy <= w["bounds"][1] + w["bounds"][3]]
         click(ox, oy)                                                # beside the shape
         time.sleep(1.0)
         went = front_app()
+        key(K["x"])                                                  # a key now lands in the app that the click reached
+        time.sleep(0.5)
         p = c.top_mid()
         click(p[0], p[1])                                            # ON the shape
         time.sleep(1.0)
-        stayed = front_app()
-        r.check("a click beside the shape on another app's window brings that app to the front", [BUNDLE, OTHER], [before, went], how="real")
-        r.check("a click ON the shape leaves that app in front (the notch never takes the front)", [OTHER, True],
-                [stayed, c.mode() in ("strip", "full")], how="real")
-        r.log(f"other app's window={ow} click at ({ox}, {oy}) panel frame={f}")
+        stayed, opened2 = front_app(), c.mode() in ("strip", "full")
         r.shot("other-app")
         c.fold()
+        typed = other_text()
+        r.check("a click beside the shape on another app's window brings that app to the front, and the next key lands there",
+                [BUNDLE, OTHER, "x"], [before, went, typed], how="real")
+        r.check("a click ON the shape leaves that app in front (the notch never takes the front)", [OTHER, True], [stayed, opened2], how="real")
+        r.log(f"other app's window={ow} click at ({ox}, {oy}) panel frame={f}; before the click the panel let clicks fall through: "
+              f"{s0.get('ignores_mouse')}, mode {s0.get('mode')}, mouse {s0.get('mouse')}; windows at that point, front first: {under[:6]}")
+        # The control: the same click with the notch switched off.
+        c.setting(on=False)
+        wait(lambda: len(c.notch_windows()) == 0, 5)
+        front(BUNDLE)
+        off_before = front_app()
+        click(ox, oy)
+        time.sleep(1.0)
+        off_went = front_app()
+        c.setting(on=True)
+        wait(lambda: len(c.notch_windows()) == 1 and c.mode() == "pill", 8)
+        r.check("the same click with the notch switched off (what the screen does without it)", [BUNDLE, OTHER], [off_before, off_went], how="real")
         c.nx("big 1")
     row(c, "N9", n9)
 
     def n10(r: NRow) -> None:
-        calm()
+        front(BUNDLE)
         opened = c.open_by_click()
         click(*c.calm_spot())                                        # the office window's title bar
         folded = c.until("pill", 3)
@@ -1094,8 +1114,11 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         hidden = [len(c.big_windows()), len(c.notch_windows())]
         r.shot()
         front(BUNDLE)
-        key(K["m"], cmd=True)
-        time.sleep(1.5)
+        wait(lambda: len(c.big_windows()) == 1, 5)
+        b = (c.big_windows() or [{"bounds": [0.0, 0.0, 0.0, 0.0]}])[0]["bounds"]
+        click(b[0] + 35, b[1] + 14)                                  # the yellow button of the big window
+        wait(lambda: len(c.big_windows()) == 0, 4)
+        time.sleep(1.0)
         mini = [len(c.big_windows()), len(c.notch_windows())]
         c.raise_big()
         front(BUNDLE)
@@ -1191,6 +1214,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
             out = subprocess.run(["pgrep", "-x", "Safari"], capture_output=True, text=True, timeout=15).stdout.strip()
             return bool(out)
         before = browser()
+        paths0 = smoke.listing()
         c.open_by_click()                                            # the link is clicked in the open notch (the shape is at rest)
         c.njs("(function(){var a=document.createElement('a');a.id='x1';a.href='https://example.com/';a.textContent='example.com';"
               "a.style.cssText='position:fixed;left:40px;top:calc(var(--notch-top) + 8px);z-index:999;color:#fff;font-size:11px';"
@@ -1205,10 +1229,17 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         for pid in subprocess.run(["pgrep", "-x", "Safari"], capture_output=True, text=True, timeout=15).stdout.split():
             subprocess.run(["kill", pid], timeout=15)
         c.njs("(function(){var a=document.querySelector('#x1');if(a)a.remove();return 1})()")
+        time.sleep(5.0)
+        came = sorted(smoke.listing() - paths0)
+        for p in came:              # (a path named after the app is never excused: smoke.py checks the name first)
+            smoke.explained[p] = ("first there in the seconds in which the browser started: row N18 clicked a link in the notch and the "
+                                  "system opened Safari (the listing before that click against the one after Safari was stopped)")
+        r.log(f"new paths outside YMIR_HOME while the browser started ({len(came)}): {came[:12]}")
+        c.fold()
     row(c, "N18", n18, also=["X1"])
 
     def q1(r: NRow) -> None:
-        wait(lambda: c.mode() == "pill", 10, 0.5)
+        c.fold()                                        # (with the keyboard in the notch, Cmd-Q folds the notch: row K1)
         front(BUNDLE)
         port, pid = int(c.h.info().get("port") or 0), c.pid
         before = [len(c.notch_windows()), len(smoke.procs()) > 0]
@@ -1363,6 +1394,60 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         """The shape's width and height in the island's own points."""
         return [s["shape"][2] / Z, (s["shape"][3] - 2) / Z]
 
+    def cost(seconds: float, work: Optional[Callable[[], None]] = None) -> List[float]:
+        """[% of one core, MB] of the app and every WebKit helper process (the web views live there), over `seconds`."""
+        def read() -> List[float]:
+            out = subprocess.run(["ps", "-axo", "pid=,rss=,time=,command="], capture_output=True, text=True, timeout=30).stdout
+            cpu = rss = n = 0.0
+            for ln in out.splitlines():
+                f = ln.split(None, 3)
+                if len(f) < 4 or not (f[0] == str(c.pid) or "com.apple.WebKit" in f[3]):
+                    continue
+                m, sec = f[2].rsplit(":", 1)
+                cpu += sum(int(x) * 60 ** (i + 1) for i, x in enumerate(reversed(m.split(":")))) + float(sec)
+                rss += int(f[1]) / 1024
+                n += 1
+            return [cpu, rss, n]
+        a, t0 = read(), time.time()
+        while work is not None and time.time() - t0 < seconds:
+            work()
+        time.sleep(max(0.0, seconds - (time.time() - t0)))
+        b = read()
+        return [round(100 * (b[0] - a[0]) / (time.time() - t0), 2), round(b[1], 1), int(b[2])]
+
+    def c1(r: NRow) -> None:
+        # First row of this launch: nobody works yet, so no face moves in the ear. The mouse is far from the top edge.
+        def open_close() -> None:
+            c.nx("mode strip")
+            time.sleep(0.5)
+            c.nx("mode pill")
+            time.sleep(0.5)
+        c.fold()
+        time.sleep(6)
+        faces = c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length")
+        on = cost(30)
+        c.setting(on=False)
+        time.sleep(3)
+        off = cost(30)
+        c.setting(on=True)
+        wait(lambda: c.mode() == "pill", 10, 0.5)
+        c.nx("scripted on")
+        moving = cost(10, open_close)                                # the control: the reader sees work when there is work
+        c.nx("mode pill")
+        c.nx("scripted off")
+        held["off"] = off
+        added = [round(on[0] - off[0], 2), round(on[1] - off[1], 1)]
+        r.log(f"30 s each, the app and every WebKit helper process: notch closed and idle ({int(faces or 0)} faces in the ear) = {on[0]} % of one core, "
+              f"{on[1]} MB in {on[2]} processes; switch off = {off[0]} %, {off[1]} MB in {off[2]} processes "
+              "(the system may keep the notch's helper process for a while after the switch goes off)")
+        r.check("idle cost of the closed notch against the switch off [% of one core, MB]: under 2 % and under 150 MB", True,
+                added[0] < 2.0 and added[1] < 150.0, how="read", carries=True,
+                control={"what": "the same reader and the same limit while the notch opens and closes once a second for 10 s",
+                         "want": True, "got": round(moving[0] - off[0], 2) < 2.0})
+        r.log(f"opening and closing once a second: {moving[0]} % of one core")
+        r.check("added [% of one core, MB]", added, added, how="read")
+    row(c, "C1", c1)
+
     def n1(r: NRow) -> None:
         s = c.st()
         r.log(f"screen of this launch [wide, high, pixels per point]: {screen_now()}; the island is drawn {Z} times as large "
@@ -1374,6 +1459,13 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         r.check("one agent works: one face in the left ear", 1, c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length"), how="self",
                 carries=True, control={"what": "before the working message", "want": 0, "got": before})
         r.shot()
+        c.away()
+        time.sleep(3)
+        busy = cost(30)
+        off = held.get("off") or [0.0, 0.0, 0]
+        r.log(f"30 s with one agent working (its face in the ear moves all the time): {busy[0]} % of one core; switch off (row C1) = {off[0]} %")
+        r.check("cost of the closed notch while one agent works, over the switch off [% of one core] (a number for the reader, no limit set)",
+                round(busy[0] - off[0], 2), round(busy[0] - off[0], 2), how="read")
     row(c, "N1", n1)
 
     def n3(r: NRow) -> None:
@@ -1478,62 +1570,6 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         finder()
     row(c, "M2", m2)
 
-    def c1(r: NRow) -> None:
-        def cost(seconds: float, work: Optional[Callable[[], None]] = None) -> List[float]:
-            def read() -> List[float]:
-                out = subprocess.run(["ps", "-axo", "pid=,rss=,time=,command="], capture_output=True, text=True, timeout=30).stdout
-                cpu = rss = 0.0
-                for ln in out.splitlines():
-                    f = ln.split(None, 3)
-                    if len(f) < 4 or not (f[0] == str(c.pid) or "com.apple.WebKit" in f[3]):
-                        continue
-                    m, sec = f[2].rsplit(":", 1)
-                    cpu += sum(int(x) * 60 ** (i + 1) for i, x in enumerate(reversed(m.split(":")))) + float(sec)
-                    rss += int(f[1]) / 1024
-                return [cpu, rss]
-            a, t0 = read(), time.time()
-            while work is not None and time.time() - t0 < seconds:
-                work()
-            time.sleep(max(0.0, seconds - (time.time() - t0)))
-            b = read()
-            return [round(100 * (b[0] - a[0]) / (time.time() - t0), 2), round(b[1], 1)]
-
-        def open_close() -> None:
-            c.nx("mode strip")
-            time.sleep(0.5)
-            c.nx("mode pill")
-            time.sleep(0.5)
-        c.fold()
-        time.sleep(3)
-        faces = c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length")
-        busy = cost(30)                                              # one agent works: its face in the ear moves all the time
-        c.post(t["who"], t["other"] or t["t1"], t["line"])           # the agent's answer ends its work
-        wait(lambda: c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length") == 0, 10)
-        c.until("peek", 6)
-        c.until("pill", 14)
-        time.sleep(3)
-        faces_idle = c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length")
-        on = cost(30)
-        c.setting(on=False)
-        time.sleep(3)
-        off = cost(30)
-        c.setting(on=True)
-        wait(lambda: c.mode() == "pill", 10, 0.5)
-        c.nx("scripted on")
-        moving = cost(10, open_close)                                # the control: the reader sees work when there is work
-        c.nx("scripted off")
-        added = [round(on[0] - off[0], 2), round(on[1] - off[1], 1)]
-        r.log(f"30 s each, the app and every WebKit helper: notch closed and idle ({faces_idle} faces) = {on[0]} % of one core, {on[1]} MB; "
-              f"switch off = {off[0]} %, {off[1]} MB; notch closed while one agent works ({faces} moving face) = {busy[0]} %, {busy[1]} MB")
-        r.check("while an agent works its face moves; added then [% of one core] (no limit set: a number for the reader)",
-                round(busy[0] - off[0], 2), round(busy[0] - off[0], 2), how="read")
-        r.check("idle cost of the closed notch against the switch off [% of one core, MB]: under 2 % and under 150 MB", True,
-                added[0] < 2.0 and added[1] < 150.0, how="read", carries=True,
-                control={"what": "the same reader and the same limit while the notch opens and closes once a second for 10 s",
-                         "want": True, "got": round(moving[0] - off[0], 2) < 2.0})
-        r.log(f"opening and closing once a second: {moving[0]} % of one core")
-        r.check("added [% of one core, MB]", added, added, how="read")
-    row(c, "C1", c1)
 
     def n21(r: NRow) -> None:
         c.quit()

@@ -440,6 +440,8 @@ class Notch:
         self.auto_full = False
         self.pane_until = 0.0                  # Option-Shift-Space asked the page for a thread: it may open the column
         self.far_y: Optional[float] = None     # under this height the mouse is far from the closed island (set by place)
+        self.ignoring = False                  # what the panel was last told about clicks (True = they fall through)
+        self.far_n = 0
         self.last_in = False
         self.strip_want = 86.0
         self.wait_exit = False
@@ -1164,9 +1166,18 @@ class Notch:
             return
         p = AppKit.NSEvent.mouseLocation()
         if self.mode == "pill" and self.far_y is not None and p.y < self.far_y and not self.last_in:
-            return                             # closed and the mouse is far below the top edge: nothing to work out
+            # Closed and the mouse is far below the top edge: it has left the island (so the next rest on it opens
+            # it again), clicks fall through, and there is nothing else to work out.
+            self.wait_exit, self.in_since = False, None
+            self.far_n += 1
+            if not self.ignoring or self.far_n % 20 == 0:      # asked again once a second
+                if not self.panel.ignoresMouseEvents():
+                    self.panel.setIgnoresMouseEvents_(True)
+                self.ignoring = True
+            return
         exact = self.inside(self.on_screen(), p)
-        if bool(self.panel.ignoresMouseEvents()) == exact:
+        if self.ignoring == exact or bool(self.panel.ignoresMouseEvents()) == exact:
+            self.ignoring = not exact
             self.panel.setIgnoresMouseEvents_(not exact)
         closed = self.mode in ("pill", "peek")
         zone = self.on_screen(36, 26) if closed else self.on_screen(10, 10)
