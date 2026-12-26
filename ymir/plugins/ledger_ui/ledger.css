@@ -33,8 +33,8 @@
 .xl-none,.xl-facts,.xl-say{color:var(--moss);font-size:12.5px;padding:4px 0}
 .xl-say:not(:empty){color:var(--cs-bad)}
 .xl-watch summary{cursor:pointer;color:var(--moss);font-size:13px}
-.xl-w{display:flex;align-items:center;gap:8px;padding:3px 0}
-.xl-w .xl-name{flex:1;max-width:none}
+.xl-w{display:flex;align-items:center;gap:8px;padding:3px 0;flex-wrap:wrap}
+.xl-w .xl-name{flex:1;max-width:none;min-width:14ch}
 .xl-add-f{display:flex;gap:8px;margin-top:6px}
 .xl-add-f .cs-in{flex:1}
 .xl-nav[data-damaged="1"] .nav-b{background:var(--cs-bad);color:#fff}

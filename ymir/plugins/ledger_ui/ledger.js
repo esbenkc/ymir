@@ -164,7 +164,7 @@
     if (d.kind !== "text") {
       // d.old = where an old version is, in the host's own words (data, not a slot)
       box.replaceChildren(el("div", { class: "xl-none", "data-kind": d.kind, text: t("ledger.diff." + d.kind) }),
-        d.old ? el("div", { class: "xl-none xl-old", "data-old": "1", text: t("ledger.diff.old_says", { text: d.old }) }) : "");
+        d.old ? el("div", { class: "xl-none xl-old", "data-old": d.old, text: t("ledger.diff.old_says", { text: d.old }) }) : "");
       return;
     }
     const pre = el("pre", { class: "xl-pre" });
@@ -229,9 +229,19 @@
     if (!filter.msg && !filter.path && d.rows.length) { try { localStorage.setItem(SEEN, String(d.rows[0].id)); } catch (e) { /* private mode */ } badge(); }
   }
 
+  let watchTimer = null;
   async function loadWatch(msg) {
     const box = document.getElementById("xl-watch-b");
     const d = await get("watch");
+    clearTimeout(watchTimer);
+    // while a first look runs its numbers move: read the list again in a few seconds, while it is open and
+    // nothing is typed
+    if (d.paths.some((p) => p.first)) {
+      watchTimer = setTimeout(() => {
+        const w = document.getElementById("xl-watch"), i = document.getElementById("xl-path");
+        if (w && w.open && document.getElementById("xl-watch-b") === box && !(i && i.value)) loadWatch();
+      }, 5000);
+    }
     const input = el("input", { class: "cs-in", type: "text", id: "xl-path", placeholder: t("ledger.watch.placeholder"), spellcheck: "false", autocomplete: "off" });
     const seal = el("input", { class: "cs-in xl-seal-in", type: "text", id: "xl-seal", placeholder: t("ledger.watch.seal_placeholder"), spellcheck: "false", autocomplete: "off" });
     const say = el("div", { class: "xl-say", id: "xl-say", text: msg || "" });
@@ -249,7 +259,8 @@
         p.from === "host" ? el("span", { class: "cs-badge", "data-from": "host", text: t("ledger.watch.from_host") }) : null,
         p.keep === "hash" ? el("span", { class: "cs-badge", "data-state": "KEEP_HASH", text: t("ledger.watch.keep_hash") })
           : p.keep_days != null ? el("span", { class: "cs-badge", "data-state": "KEEP_DAYS", text: t("ledger.watch.keep_days", { n: p.keep_days }) }) : null,
-        p.first ? el("span", { class: "cs-badge", "data-tone": "warn", "data-state": "FIRST_LOOK_RUNS", text: t("ledger.watch.first_look", { done: p.first.done, total: p.first.total }) }) : null,
+        p.first ? el("span", { class: "cs-badge", "data-tone": "warn", "data-state": "FIRST_LOOK_RUNS", "data-done": p.first.done, "data-total": p.first.total,
+          text: t("ledger.watch.first_look", { done: p.first.done, total: p.first.total }) }) : null,
         p.note ? el("span", { class: "xl-note", text: p.note }) : null,
         p.no_copy && p.keep !== "hash" ? el("span", { class: "cs-badge", "data-tone": "warn", text: t("ledger.watch.no_copy", { n: p.no_copy }) }) : null,
         p.sealed_by ? el("span", { class: "cs-badge", "data-state": "SEALED", text: t("ledger.watch.sealed_by", { by: p.sealed_by, n: p.sealed }) }) : null,
