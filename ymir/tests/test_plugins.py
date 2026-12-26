@@ -10,6 +10,7 @@ import gzip
 import json
 import os
 import re
+import sqlite3
 import sys
 import tempfile
 import time
@@ -24,6 +25,37 @@ from aiohttp.test_utils import TestClient, TestServer
 from ymir import agents, llm, plugins, server, store, worker
 
 PROBE = "ymirtest.probe"             # a dot: a name with no dot would mean ymir.plugins.<name>
+
+
+class Connections:
+    """Every sqlite connection made while a test runs, kept, so that open() can say which are still open when the
+    temp home is removed. Windows cannot delete a database file that a connection holds (WinError 32); elsewhere the
+    file just goes, and a connection that nobody closed shows nowhere. Keeping the connection here means that one
+    which is only dropped (and closed some time later by the garbage collector) counts as open: it must be closed."""
+
+    def __init__(self) -> None:
+        self.made: list = []
+        real = sqlite3.connect
+
+        def connect(database, *args, **kw):
+            c = real(database, *args, **kw)
+            self.made.append((str(database), c))
+            return c
+        self.patch = mock.patch.object(sqlite3, "connect", connect)
+        self.patch.start()
+
+    def open(self) -> list:
+        """The database of every connection that is not closed. Stops the tracking."""
+        self.patch.stop()
+        out = []
+        for database, c in self.made:
+            try:
+                c.execute("SELECT 1")
+            except sqlite3.ProgrammingError:      # "Cannot operate on a closed database."
+                continue
+            out.append(database)
+            c.close()
+        return out
 
 
 def make_probe(**attrs) -> types.ModuleType:
@@ -44,6 +76,7 @@ def make_probe(**attrs) -> types.ModuleType:
 class PluginCase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        self.conns = Connections()
         self.t = Path(self.tmp.name)
         self.home = self.t / "home"
         self.env = mock.patch.dict(os.environ, {"YMIR_HOME": str(self.home), "YMIR_DRIVER": "mock",
@@ -65,7 +98,9 @@ class PluginCase(unittest.TestCase):
         sys.modules.pop(PROBE, None)
         plugins.reset()
         self.env.stop()
+        still = self.conns.open()
         self.tmp.cleanup()
+        self.assertEqual(still, [], "a connection to the office database was left open")
 
     def you(self, text: str) -> dict:
         return store.post(self.c, text=text, author=store.USER, author_kind="human")
@@ -428,6 +463,7 @@ class SwitchTest(PluginCase):
 class RouteCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
+        self.conns = Connections()
         self.t = Path(self.tmp.name)
         ui = self.t / "probe-ui"
         ui.mkdir()
@@ -467,7 +503,9 @@ class RouteCase(unittest.IsolatedAsyncioTestCase):
         plugins.reset()
         server.window_reset()
         self.env.stop()
+        still = self.conns.open()
         self.tmp.cleanup()
+        self.assertEqual(still, [], "a connection to the office database was left open")
 
     async def call(self, method: str, path: str, status: int = 200, **kw):
         r = await self.client.request(method, path, **kw)
@@ -614,8 +652,7 @@ class SwitchPageTest(RouteCase):
             mine = lambda names: [n for n in names if n.startswith("zz_")]     # noqa: E731  (other plugins may ship too)
             self.assertEqual((mine(st["shipped"]), st["broken"]), (["zz_gone", "zz_quiet"], {}))
             self.assertFalse(mark.exists())                              # the plugin that is off did not run
-            c = store.connect()
-            plugins.switch(c, "zz_gone", True)
+            plugins.switch(self.c, "zz_gone", True)       # the case's own connection: tearDown closes it
             (here / "zz_gone.py").write_text("ROUTES = []\n\ndef tick(c):\n    pass\nthis line is not python\n")
             plugins.forget()
             sys.modules.pop("ymir.plugins.zz_gone", None)

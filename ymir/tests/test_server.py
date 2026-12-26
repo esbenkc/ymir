@@ -16,6 +16,7 @@ from unittest import mock
 from aiohttp.test_utils import TestClient, TestServer
 
 from ymir import server, store
+from ymir.tests.test_plugins import Connections
 
 TOKEN = "test-token"
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 56
@@ -33,6 +34,7 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         for k in ("YMIR_TOKEN", "YMIR_USER", "YMIR_CEO_NAME", "YMIR_WHISPER_URL"):
             os.environ.pop(k, None)
         server.window_reset()
+        self.conns = Connections()
         self.c = store.connect()
         self.client = TestClient(TestServer(server.make_app()))
         await self.client.start_server()
@@ -41,7 +43,9 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         await self.client.close()
         self.c.close()
         self.env.stop()
+        still = self.conns.open()
         self.tmp.cleanup()
+        self.assertEqual(still, [], "a connection to the office database was left open")
 
     def auth(self, **extra: str) -> dict:
         return dict(extra)    # the test client connects over loopback: no token needed unless YMIR_TOKEN is set
