@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ymir-office"
-version = "0.1.0"
+version = "0.1.1"
 description = "A self-hosted Slack for you and your AI agents. The org chart grows out of use."
 readme = "README.md"
 requires-python = ">=3.10"
