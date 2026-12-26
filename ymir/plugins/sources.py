@@ -69,7 +69,8 @@ HUMAN_KINDS = ("human", "person")  # the office owner; another human (a host may
 OWNER_KIND = "human"               # the office owner; only the owner's own words are a rule with no confirm
 QUOTE_WORDS = 3                   # a quote needs one sentence of at least this many words
 RUN_WORDS = 6                     # a copy of another agent's words is at least this many words in a row,
-COPY_SHARE = 0.6                  # and that run is this share of the lesson or more (a note that only cites is not a copy)
+COPY_SHARE = 0.6                  # and that run is this share of the lesson or more (a note that only cites is not a copy),
+COPY_WORDS = 40                   # or the run is this long, whatever its share (a long passage inside a longer lesson)
 RULE_V = "2"                      # the version of the hold rule; rows held under an older one are looked at again
 SEEN_WORDS = 4                    # a rule shorter than this is not looked for in charters and the rules file
 
@@ -161,10 +162,11 @@ def shared_run(lesson: str, message: str) -> int:
 
 def repeats(lesson: str, message: str) -> bool:
     """True when the lesson is a COPY of words of the message: one run of words from the message is most of the
-    lesson (COPY_SHARE) and at least RUN_WORDS long. An agent's own note that cites a command or a file name from
+    lesson (COPY_SHARE) and at least RUN_WORDS long, or the run is COPY_WORDS long whatever its share (a long passage
+    taken over inside a longer lesson). An agent's own note that cites a command or a file name from
     the message is not a copy: holding those back would empty the memory of an agent whose turns other agents start."""
-    n = len(_words(lesson))
-    return n > 0 and shared_run(lesson, message) >= max(RUN_WORDS, -(-n * COPY_SHARE // 1))
+    n, run = len(_words(lesson)), shared_run(lesson, message)
+    return n > 0 and (run >= max(RUN_WORDS, -(-n * COPY_SHARE // 1)) or run >= COPY_WORDS)
 
 
 def lesson_of(line: str) -> str:

@@ -511,6 +511,20 @@ class WhoSaidItTest(SourcesCase):
         self.start("sol")
         self.assertTrue(self.rule("sol", self.NOTE_A)["held"])
 
+    def test_1_A5_a_long_passage_of_the_message_inside_a_longer_lesson_is_held(self):
+        """A lesson of 300 words in which 150 words in a row are the other agent's: half of it, so under the share
+        rule, and still a copy. A run of 40 words or more is held whatever its share; 39 words are not."""
+        passage = " ".join(f"rule{i}" for i in range(150))
+        told = self.say(f"Sol, the pack notes: {passage}. That is all.", kind="agent", via="", author="raven")
+        own = " ".join(f"mine{i}" for i in range(75))
+        lesson = f"{own} {passage} {own.replace('mine', 'also')}"
+        self.assertEqual((len(sources._words(lesson)), sources.shared_run(lesson, told["text"])), (300, 150))
+        r = self.store_lesson("sol", lesson, trigger=told)
+        self.assertEqual((r["state"], r["held"]), ("FROM_AGENT", True))
+        short = " ".join(f"rule{i}" for i in range(sources.COPY_WORDS - 1))
+        r = self.store_lesson("sol", f"{own} {short} {own.replace('mine', 'more')}", trigger=told)
+        self.assertEqual((r["state"], r["held"]), ("MADE_BY_AGENT", False))
+
     def test_1_A21_a_held_copy_whose_message_was_edited_or_deleted_is_not_judged_again(self):
         """The second look releases a row only when the first message still stands as it was. The agent that said
         the rule edits its message to 'ok', or deletes it (it may do both to its own message): the copy stays held."""
