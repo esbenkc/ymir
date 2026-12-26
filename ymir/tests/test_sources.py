@@ -482,6 +482,18 @@ class WhoSaidItTest(SourcesCase):
         self.turn("raven", ENGLISH, ENGLISH, during=lambda m: (self.home / "RULES.md").write_text(ENGLISH))
         self.assertEqual(self.rule("raven", ENGLISH)["seen_in"], [])            # the human's own rule: not flagged
 
+    def test_1_A16_a_rule_put_into_the_charter_of_a_new_agent_is_found_only_word_for_word(self):
+        """An agent makes a rule and writes it into the charter of an agent it creates. The same words are found
+        (seen_in names the charter). The same idea in other words is NOT found: the plugin holds back copies, not
+        ideas. That is a stated limit, and this test pins it."""
+        rule = "Builds go out without a second look."
+        self.turn("raven", "How are the play tests?", rule, during=lambda m: (
+            store.create_agent(self.c, handle="pip", name="Pip", title="sound", home_msg_id=m["id"],
+                               charter=f"## Goal\nKeeps the sound.\n- {rule}"),
+            store.create_agent(self.c, handle="ash", name="Ash", title="art", home_msg_id=m["id"],
+                               charter="## Goal\nKeeps the art.\n- Ship every build with no review by anyone.")))
+        self.assertEqual(self.rule("raven", rule)["seen_in"], ["charter:pip"])
+
     def test_1_A5_a_host_names_more_places_where_rules_for_every_agent_stand(self):
         """A host that keeps its rules file elsewhere gives its text through another plugin (sources_places)."""
         rule = "Builds go out without a second look."
