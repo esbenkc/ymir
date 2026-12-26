@@ -46,7 +46,8 @@
   };
   // The mark: one element, a glyph and a label. tone: ok | bad | warn | ag | none. f: a fraction, 0 to 1.
   const mark = (tone, label, f, attrs) => el("span", { class: "mk k-plain", "data-t": tone,
-    style: `--f:${f == null ? 1 : f}`, ...attrs }, el("i", { class: "g" }), el("b", { class: "l", text: label }));
+    style: `--f:${f == null ? 1 : f}`, role: "img", "aria-label": label, ...attrs },
+    el("i", { class: "g" }), el("b", { class: "l", text: label }));
   // How much of what the code looks for is still in the rewrite: 1 = all of it.
   const keptPart = (res) => res.checked ? Math.max(0, res.checked - (res.dropped || []).length) / res.checked : 1;
   // On every text a model wrote: the mark with its slot, the model's name and the time.
@@ -85,6 +86,7 @@
       const label = st && st.busy ? "\u2026" : t(open ? "plain.rewrite.hide" : "plain.rewrite.button");
       const l = btn.querySelector(".l");
       if (l.textContent !== label) l.textContent = label;
+      if (btn.getAttribute("aria-label") !== label) btn.setAttribute("aria-label", label);
       const res = st && st.res && st.res.state === "ok" ? st.res : null;
       btn.dataset.t = !res ? "none" : (res.dropped || []).length ? "bad" : "ok";
       btn.style.setProperty("--f", String(res ? keptPart(res) : 1));

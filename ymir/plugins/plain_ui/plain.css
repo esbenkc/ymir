@@ -1,15 +1,7 @@
 /* Plain words: placeholder look. A designer replaces this file. Colours come from the app's variables. */
 
-/* The mark: one element for the action on a message, for "a model wrote this" and for the warning. Copied from
-   the mark sheet (family "02 Fraction"); --f is the part of the checked items that the rewrite kept. */
-.mk{--c:var(--sage);display:inline-flex;align-items:center;gap:4px;vertical-align:-2px;font-size:11.5px;line-height:1;white-space:nowrap;cursor:pointer;color:var(--c)}
-.mk[data-t=ok]{--c:var(--cs-accent)}.mk[data-t=bad]{--c:var(--cs-bad)}.mk[data-t=warn]{--c:var(--cs-warn)}
-.mk[data-t=ag]{--c:var(--k-run)}.mk[data-t=none]{--c:var(--sage)}
-.mk .g{font-style:normal;display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%}
-.mk .l{font-weight:500;color:var(--moss)}
-.mk[data-t=bad] .l{color:var(--cs-bad)}
-.k-plain .g{box-shadow:inset 0 0 0 1.3px var(--c);font-size:8px;font-weight:700}
-.k-plain .g::before{content:"Aa"}
+/* The mark itself (the tones, the letter box, the label) is the one look of static/plugins/mk.css; this file has no
+   rule for .mk. On the warning, --f is the part of the checked items that the rewrite kept. */
 .k-plain[data-t=bad] .g{background:conic-gradient(color-mix(in srgb,var(--c) 22%,transparent) calc(var(--f,1)*360deg),transparent 0)}
 
 .plain-btn{padding:0 6px;height:28px}
