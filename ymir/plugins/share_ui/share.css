@@ -1,0 +1,14 @@
+/* Share: the small percent icon on a thread row and a channel row. Placeholder look; a designer replaces it.
+   States: data-state OK (a pie and a number), PART_NOT_COUNTED (a dashed ring, no number), NO_MESSAGES (an empty
+   ring). data-unverified = some text came from another program on this machine. */
+.share-ic{display:inline-flex;align-items:center;align-self:center;flex:0 0 auto;gap:3px;height:16px;font-size:11px;
+  font-weight:500;line-height:16px;color:var(--moss);font-variant-numeric:tabular-nums;white-space:nowrap;cursor:default}
+.share-pie{flex:0 0 auto;width:12px;height:12px;border-radius:50%;
+  background:conic-gradient(var(--cs-accent) calc(var(--share-p,0) * 1%),var(--line) 0)}
+.share-n::after{content:"%"}
+.share-ic[data-state="PART_NOT_COUNTED"]{color:var(--cs-warn)}
+.share-ic[data-state="PART_NOT_COUNTED"] .share-pie{background:none;border:1.5px dashed var(--cs-warn)}
+.share-ic[data-state="NO_MESSAGES"] .share-pie{background:none;border:1.5px solid var(--line)}
+.share-ic[data-unverified] .share-pie{box-shadow:0 0 0 1.5px var(--cs-warn)}
+.nav-i .share-l{display:none}
+.rail .nav-i .share-ic{display:none}
