@@ -794,14 +794,22 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
 
     def n11(r: NRow) -> None:
         calm()
+        mouse_to(*c.top_mid())                                       # the control: open by the pointer only, then Esc
+        c.until("strip", 3)
+        key(ESC)
+        time.sleep(0.8)
+        by_pointer = c.mode()
+        c.away()
+        c.until("pill", 4)
+        other_text()                                                 # (that Esc went to the other app; its document is emptied)
         opened = c.open_by_click()
         keys_held = c.st().get("hot_keys")
         key(ESC)
         a = c.until("pill", 3)
         time.sleep(0.6)
         s = c.st()
-        r.check("Esc folds the notch", True, opened and a, how="real", carries=True,
-                control={"what": "Esc while the notch is open by the pointer only (row N12)", "want": "pill", "got": "see N12.none"})
+        r.check("Esc folds the notch", "pill", "pill" if opened and a else c.mode(), how="real", carries=True,
+                control={"what": "Esc while the notch is open by the pointer only (it does not have the keyboard)", "want": "pill", "got": by_pointer})
         r.check("the keyboard is back with the app you came from", [False, OTHER], [s.get("key"), front_app()], how="read")
         r.check("the notch's keys are free again", [True, []], [bool(keys_held), s.get("hot_keys")], how="self")
         time.sleep(1.2)
@@ -934,13 +942,15 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
 
     def n24(r: NRow) -> None:
         c.open_by_click()
+        c.njs("(function(){window.__ctx=0;document.addEventListener('contextmenu',function(){window.__ctx++},true);return 1})()")
         n0 = len(windows(c.pid))
         c.nclick("#main-compose textarea", right=True)
         time.sleep(1.0)
         n1 = len(windows(c.pid))
         r.shot()
-        r.check("a right click in the notch opens no menu window", n0, n1, how="real", carries=True)
-        r.check("the web view is the notch's own class (it empties every context menu)", "YmirNotchWeb", c.st().get("web_class"), how="self")
+        r.check("a right click in the notch opens no menu window: the app's windows after it, less those before", 0, n1 - n0, how="real", carries=True,
+                control={"what": "right clicks the page saw for that click (so the click arrived)", "want": 0, "got": c.njs("window.__ctx")})
+        r.check("the web view is the notch's own class (it empties every context menu)", True, "YmirNotchWeb" in str(c.st().get("web_class")), how="self")
         key(ESC)
     row(c, "N24", n24)
 
@@ -1441,7 +1451,7 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
     row(c, "M2", m2)
 
     def c1(r: NRow) -> None:
-        def cost(seconds: float) -> List[float]:
+        def cost(seconds: float, work: Optional[Callable[[], None]] = None) -> List[float]:
             def read() -> List[float]:
                 out = subprocess.run(["ps", "-axo", "pid=,rss=,time=,command="], capture_output=True, text=True, timeout=30).stdout
                 cpu = rss = 0.0
@@ -1453,21 +1463,47 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
                     cpu += sum(int(x) * 60 ** (i + 1) for i, x in enumerate(reversed(m.split(":")))) + float(sec)
                     rss += int(f[1]) / 1024
                 return [cpu, rss]
-            a = read()
-            time.sleep(seconds)
+            a, t0 = read(), time.time()
+            while work is not None and time.time() - t0 < seconds:
+                work()
+            time.sleep(max(0.0, seconds - (time.time() - t0)))
             b = read()
-            return [round(100 * (b[0] - a[0]) / seconds, 2), round(b[1], 1)]
+            return [round(100 * (b[0] - a[0]) / (time.time() - t0), 2), round(b[1], 1)]
+
+        def open_close() -> None:
+            c.nx("mode strip")
+            time.sleep(0.5)
+            c.nx("mode pill")
+            time.sleep(0.5)
         c.fold()
         time.sleep(3)
+        faces = c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length")
+        busy = cost(30)                                              # one agent works: its face in the ear moves all the time
+        c.post(t["who"], t["other"] or t["t1"], t["line"])           # the agent's answer ends its work
+        wait(lambda: c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length") == 0, 10)
+        c.until("peek", 6)
+        c.until("pill", 14)
+        time.sleep(3)
+        faces_idle = c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length")
         on = cost(30)
         c.setting(on=False)
         time.sleep(3)
         off = cost(30)
         c.setting(on=True)
+        wait(lambda: c.mode() == "pill", 10, 0.5)
+        c.nx("scripted on")
+        moving = cost(10, open_close)                                # the control: the reader sees work when there is work
+        c.nx("scripted off")
         added = [round(on[0] - off[0], 2), round(on[1] - off[1], 1)]
-        r.log(f"30 s each, the app and every WebKit helper: notch closed and idle = {on[0]} % of one core, {on[1]} MB; switch off = {off[0]} %, {off[1]} MB")
+        r.log(f"30 s each, the app and every WebKit helper: notch closed and idle ({faces_idle} faces) = {on[0]} % of one core, {on[1]} MB; "
+              f"switch off = {off[0]} %, {off[1]} MB; notch closed while one agent works ({faces} moving face) = {busy[0]} %, {busy[1]} MB")
+        r.check("while an agent works its face moves; added then [% of one core] (no limit set: a number for the reader)",
+                round(busy[0] - off[0], 2), round(busy[0] - off[0], 2), how="read")
         r.check("idle cost of the closed notch against the switch off [% of one core, MB]: under 2 % and under 150 MB", True,
-                added[0] < 2.0 and added[1] < 150.0, how="read", carries=True, control={"what": "the same reader with the switch off", "want": "the same", "got": off})
+                added[0] < 2.0 and added[1] < 150.0, how="read", carries=True,
+                control={"what": "the same reader and the same limit while the notch opens and closes once a second for 10 s",
+                         "want": True, "got": round(moving[0] - off[0], 2) < 2.0})
+        r.log(f"opening and closing once a second: {moving[0]} % of one core")
         r.check("added [% of one core, MB]", added, added, how="read")
     row(c, "C1", c1)
 

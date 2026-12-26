@@ -439,6 +439,8 @@ class Notch:
         self.mode = "pill"
         self.auto_full = False
         self.pane_until = 0.0                  # Option-Shift-Space asked the page for a thread: it may open the column
+        self.far_y: Optional[float] = None     # under this height the mouse is far from the closed island (set by place)
+        self.last_in = False
         self.strip_want = 86.0
         self.wait_exit = False
         self.peek_until = 0.0
@@ -496,6 +498,7 @@ class Notch:
     def frame(self) -> Tuple[float, float, float, float]:
         assert self.screen
         x, y, w, h = self.screen.window()
+        self.far_y = (self.screen.y + self.screen.h - 160) * self.z
         return (x * self.z, y * self.z, w * self.z, h * self.z)
 
     def bounds(self) -> Tuple[float, float]:
@@ -958,7 +961,8 @@ class Notch:
 
     def apply(self, m: str, animate: bool = True) -> None:
         """Every state change goes through here, one rule per kind of change:
-        fold   (to pill or peek): text out, the shape folds, the page switches while hidden, text in.
+        fold   (to pill, or from the open island to peek): text out, the shape folds, the page switches while hidden, text in.
+        card   (pill to peek): the card grows out of the closed notch like an unfold: words as soon as the page has drawn.
         unfold (pill or peek to strip or full): the shape springs at once, text hidden until the page has drawn.
         resize (strip and full): text stays; the page switches first, then the shape moves once, to the measured size.
         A newer change drops the steps of an older one, and every path ends with the text visible."""
@@ -991,7 +995,7 @@ class Notch:
             self.fade(1, 0.12)
             return
         self.switch_gen = g
-        if closed_new:
+        if closed_new and not (m == "peek" and old == "pill"):
             self.fade(0, 0.09)
 
             def folded() -> None:
@@ -1157,6 +1161,8 @@ class Notch:
         if self.scripted:
             return
         p = AppKit.NSEvent.mouseLocation()
+        if self.mode == "pill" and self.far_y is not None and p.y < self.far_y and not self.last_in:
+            return                             # closed and the mouse is far below the top edge: nothing to work out
         exact = self.inside(self.on_screen(), p)
         if bool(self.panel.ignoresMouseEvents()) == exact:
             self.panel.setIgnoresMouseEvents_(not exact)
