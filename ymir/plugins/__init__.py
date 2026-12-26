@@ -132,6 +132,17 @@ def configured() -> List[str]:
     return out
 
 
+def taken(name: str) -> bool:
+    """A module of this package cannot have the name of something this file defines (ask, call, switch, watch,
+    broken ...): Python sets an imported submodule as an attribute of its package, so the plugin would replace
+    that function for every caller."""
+    short_name_ = name.rsplit(".", 1)[-1]
+    if "." in name and name.rsplit(".", 1)[0] != __name__:
+        return False
+    got = globals().get(short_name_)
+    return got is not None and not (isinstance(got, ModuleType) and got.__name__ == f"{__name__}.{short_name_}")
+
+
 def load() -> List[ModuleType]:
     """The configured plugin modules, imported once per list. One that does not import is logged and left out;
     its error is kept in broken() and watch() says it."""
@@ -141,6 +152,9 @@ def load() -> List[ModuleType]:
         if mods is None:
             mods = []
             for name in names:
+                if taken(name):                   # never imported: it would replace a function of this file
+                    _broken[name] = "name_taken: a plugin cannot have the name of a function of the plugin layer"
+                    continue
                 try:
                     mods.append(importlib.import_module(name))
                     _broken.pop(name, None)
@@ -236,7 +250,7 @@ def failures(c: Any, limit: int = 50) -> List[Dict[str, Any]]:
 
 def available(name: str) -> bool:
     """A name the window can switch on: a module in this package (never a dotted name from the request)."""
-    if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name or ""):
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", name or "") or taken(name):
         return False
     try:
         return importlib.util.find_spec(f"{__name__}.{name}") is not None
@@ -247,7 +261,7 @@ def available(name: str) -> bool:
 def shipped() -> List[str]:
     """The names the window can switch on: the modules of this package. A new one comes with a release, not at
     run time."""
-    return sorted(m.name for m in pkgutil.iter_modules(__path__) if not m.name.startswith("_"))
+    return sorted(m.name for m in pkgutil.iter_modules(__path__) if not m.name.startswith("_") and not taken(m.name))
 
 
 def _event(c: Any, plugin: str, op: str, how: str) -> None:
@@ -315,6 +329,7 @@ def watch(c: Any) -> List[Dict[str, Any]]:
     there a program that writes the database can forge that event (a stated limit)."""
     ensure(c, SCHEMA)
     home = str(_store().home())
+    listed(c)                                     # the list as it is NOW, not as it was up to LIST_TTL_S ago
     now_on = sorted(short(m) for m in load())
     bad = broken()
     mem = _ran.get(home)

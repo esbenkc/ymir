@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -333,6 +334,50 @@ class SwitchTest(PluginCase):
             f.unlink()
             sys.modules.pop("ymir.plugins.zz_gone", None)
             plugins.forget()
+
+    def test_a_plugin_file_named_like_a_function_of_the_layer_is_never_imported(self):
+        """Python sets an imported submodule as an attribute of its package: a file ymir/plugins/ask.py would replace
+        plugins.ask for every caller. Such a name is refused: not on the list of what ships, not switched on, and
+        when it is put on the list by hand it is 'broken' with the reason and the function still answers."""
+        import sys
+        here = Path(plugins.__file__).parent
+        files = {n: here / f"{n}.py" for n in ("ask", "broken", "watch")}
+        mark = Path(self.tmp.name) / "imported.txt"
+        for f in files.values():
+            f.write_text(f"open({str(mark)!r}, 'w').write('ran')\n\ndef tick(c):\n    pass\n")
+        try:
+            self.assertEqual([n for n in files if n in plugins.shipped()], [])
+            for n in files:
+                self.assertTrue(plugins.taken(n))
+                with self.assertRaisesRegex(ValueError, "unknown_plugin"):
+                    plugins.switch(self.c, n, True)
+            self.c.execute("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                           (plugins.META_KEY, json.dumps(["ask", "broken", "checklist"])))      # an agent with sqlite3
+            plugins.reset()
+            self.assertEqual([plugins.short(m) for m in plugins.load()], ["checklist"])
+            self.assertFalse(mark.exists())                                # the files were never run
+            self.assertTrue(callable(plugins.ask) and callable(plugins.broken) and callable(plugins.watch))
+            self.assertEqual(sorted(plugins.broken()), ["ask", "broken"])
+            self.assertIn("name_taken", plugins.broken()["ask"])
+            self.assertFalse(plugins.taken("checklist") or plugins.taken("ymirtest.ask"))
+        finally:
+            for n, f in files.items():
+                f.unlink()
+                sys.modules.pop(f"ymir.plugins.{n}", None)
+            plugins.forget()
+
+    def test_a_look_reads_the_list_as_it_is_now(self):
+        """The list of what is switched on is kept for up to 2 s between reads. A look that used the kept list would
+        see a switch one look late, and then say the window's own switch as 'unknown'."""
+        self.assertEqual(plugins.watch(self.c), [])
+        plugins.switch(self.c, "checklist", True)                        # the window, in the server's process
+        plugins._mine.clear()                                            # the worker is another process:
+        plugins._listed.update(at=time.time(), home=str(store.home()), names=[])     # it still holds the old list
+        self.assertEqual(plugins.watch(self.c), [])                      # this look already sees it, as the window's
+        self.assertEqual(plugins._ran[str(store.home())]["names"], ["checklist"])
+        plugins._listed["at"] = 0.0
+        self.assertEqual(plugins.watch(self.c), [])
+        self.assertEqual(store.children(self.c, None), [])               # no line in #general
 
     def test_a_switch_by_the_window_in_another_process_is_not_said(self):
         plugins.switch(self.c, "checklist", True)
