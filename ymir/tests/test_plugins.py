@@ -277,6 +277,63 @@ class SwitchTest(PluginCase):
         self.assertEqual((m["meta"]["plugin_off"], m["meta"]["how"]), ("checklist", "unknown"))
         self.assertEqual([(e["op"], e["how"]) for e in plugins.events(self.c)], [("off", "unknown"), ("on", "app")])
 
+    def test_0_A19f_a_forged_app_event_does_not_hide_an_off(self):
+        """The agent takes the plugin off the list with sqlite3 and writes the row that says 'the window did it'.
+        With the worker in the server's process (ymir serve, the desktop app), only this process's own memory
+        says what the window did."""
+        plugins.same_process()                                           # what worker.start_thread() does
+        plugins.switch(self.c, "checklist", True)
+        self.assertEqual(plugins.watch(self.c), [])
+        forge = ("UPDATE meta SET v='[]' WHERE k IN ('plugins','plugins_running'); "
+                 "INSERT INTO plugin_events(ts,plugin,op,how) VALUES(strftime('%s','now')+1,'checklist','off','app');")
+        self.c.executescript(forge)
+        plugins.reset()
+        self.assertEqual(plugins.watch(self.c), [{"plugin": "checklist", "op": "off", "how": "unknown"}])
+        (m,) = store.children(self.c, None)
+        self.assertEqual((m["meta"]["plugin_off"], m["meta"]["how"]), ("checklist", "unknown"))
+        # the stated limit: with the worker as its own process, the event in the database is all it has
+        plugins.forget()
+        plugins.switch(self.c, "checklist", True)
+        plugins.watch(self.c)
+        plugins._mine.clear()
+        self.c.executescript(forge)
+        plugins.reset()
+        self.assertEqual(plugins.watch(self.c), [])
+
+    def test_0_A24_a_plugin_on_the_list_whose_file_does_not_import_is_said(self):
+        """What RUNS is compared, not what is listed. One bad line in the plugin's file (the installed code is the
+        same user's) and it no longer runs: an off event, a line in #general, the error kept, and the status says
+        on the list and not running."""
+        import sys
+        f = Path(plugins.__file__).parent / "zz_gone.py"
+        f.write_text("def tick(c):\n    pass\n")
+        try:
+            plugins.switch(self.c, "zz_gone", True)
+            self.assertEqual((plugins.watch(self.c), plugins.status(self.c)["running"]), ([], ["zz_gone"]))
+            f.write_text("def tick(c):\n    pass\nthis line is not python\n")     # the agent's shell
+            plugins.forget()                                             # the worker starts again
+            plugins.reset()
+            sys.modules.pop("ymir.plugins.zz_gone", None)
+            got = plugins.watch(self.c)
+            self.assertEqual([(e["plugin"], e["op"], e["how"]) for e in got], [("zz_gone", "off", "unknown")])
+            self.assertIn("SyntaxError", got[0]["error"])
+            (m,) = store.children(self.c, None)
+            self.assertEqual((m["author_kind"], m["meta"]["plugin_off"]), ("system", "zz_gone"))
+            st = plugins.status(self.c)
+            self.assertEqual((st["running"], st["listed"], list(st["broken"])), ([], ["zz_gone"], ["zz_gone"]))
+            self.assertEqual([(x["plugin"], x["hook"]) for x in st["failures"]], [("zz_gone", "import")])
+            self.assertEqual(st["events"][0]["how"], "unknown")
+            self.assertEqual(plugins.watch(self.c), [])                  # said once per process
+            # the same when the row that says what ran was set to [] too: the list still names it
+            plugins.forget()
+            plugins.reset()
+            self.c.execute("UPDATE meta SET v='[]' WHERE k=?", (plugins.SEEN_KEY,))
+            self.assertEqual([e["plugin"] for e in plugins.watch(self.c)], ["zz_gone"])
+        finally:
+            f.unlink()
+            sys.modules.pop("ymir.plugins.zz_gone", None)
+            plugins.forget()
+
     def test_a_switch_by_the_window_in_another_process_is_not_said(self):
         plugins.switch(self.c, "checklist", True)
         self.assertEqual(plugins.watch(self.c), [])                     # the worker's look

@@ -671,6 +671,7 @@ def start_thread() -> Optional[Worker]:
         log.info("another worker holds %s; this process only serves the web app", store.home() / "worker.lock")
         return None
     w = Worker(lock)
+    plugins.same_process()                # a switch by the window is in this process's memory (plugins.watch)
     threading.Thread(target=w.run, name="worker", daemon=True).start()
     log.info("worker up in-process (driver %s, kill switch %s)", llm.driver_name(), "ON" if kill_switch() else "off")
     return w
