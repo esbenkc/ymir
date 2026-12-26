@@ -238,6 +238,7 @@ class SwitchTest(PluginCase):
     def test_the_switch_is_kept_in_the_database_and_is_an_event(self):
         st = plugins.switch(self.c, "checklist", True)
         self.assertEqual((st["listed"], st["running"], st["env"]), (["checklist"], ["checklist"], False))
+        self.assertIn("checklist", st["shipped"])
         plugins.reset()                                  # another process reads the same list
         self.assertEqual(plugins.configured(), ["ymir.plugins.checklist"])
         plugins.switch(self.c, "checklist", True)        # no change, no event

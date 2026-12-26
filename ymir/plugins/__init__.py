@@ -41,6 +41,7 @@ import importlib.util
 import json
 import logging
 import os
+import pkgutil
 import re
 import sqlite3
 import threading
@@ -228,6 +229,12 @@ def available(name: str) -> bool:
         return False
 
 
+def shipped() -> List[str]:
+    """The names the window can switch on: the modules of this package. A new one comes with a release, not at
+    run time."""
+    return sorted(m.name for m in pkgutil.iter_modules(__path__) if not m.name.startswith("_"))
+
+
 def _event(c: Any, plugin: str, op: str, how: str) -> None:
     c.execute("INSERT INTO plugin_events(ts,plugin,op,how) VALUES(?,?,?,?)", (time.time(), plugin, op, how))
 
@@ -298,7 +305,7 @@ def events(c: Any, limit: int = 50) -> List[Dict[str, Any]]:
 def status(c: Any) -> Dict[str, Any]:
     """What the page needs: what runs, what the window switched on, whether the environment decides, the last
     events and the kept failures."""
-    return {"running": sorted(short(m) for m in load()), "listed": listed(c),
+    return {"running": sorted(short(m) for m in load()), "listed": listed(c), "shipped": shipped(),
             "env": os.environ.get("YMIR_PLUGINS") is not None, "events": events(c), "failures": failures(c)}
 
 
