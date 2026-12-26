@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS ledger_state(
   lines INTEGER,                        -- NULL = not text
   kept INTEGER NOT NULL DEFAULT 0,      -- 1 = the bytes of this version are in the blob folder
   stat TEXT NOT NULL DEFAULT '',        -- size:mtime:ctime:inode at the last read (same = not read again)
-  seen REAL NOT NULL
+  seen REAL NOT NULL,
+  look INTEGER NOT NULL DEFAULT 0       -- the number of the look that wrote this row
 );
 CREATE TABLE IF NOT EXISTS ledger_turns(
   job INTEGER PRIMARY KEY, agent TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', trigger_msg INTEGER, msg INTEGER,
@@ -503,7 +504,7 @@ def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = No
     Returns {"now", "rows": [ids]}. restored = {"path", "note"}: the change at that path is the human's restore."""
     ensure(c, SCHEMA)
     with _lock:
-        t0 = time.time()
+        look0 = int(_meta(c, "look", "0"))            # looks are counted: a clock can stand still or jump
         state = {r["path"]: dict(r) for r in c.execute("SELECT * FROM ledger_state")}
         seen, info = scan(c, state)
         ids: List[int] = []
@@ -511,6 +512,7 @@ def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = No
             now = max(now or time.time(), float(_meta(c, "last_sync", "0")) + 1e-6)
             last = float(_meta(c, "last_sync", "0"))
             first = not _meta(c, "installed")
+            look = int(_meta(c, "look", "0")) + 1
             ids += _damage(c, now)
             state = {r["path"]: dict(r) for r in c.execute("SELECT * FROM ledger_state")}
             base = set(json.loads(_meta(c, "baseline", "[]")))        # folders added since the last look
@@ -521,21 +523,22 @@ def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = No
             changes: List[Dict[str, Any]] = []
             for p in sorted(set(state) | set(seen)):
                 old, new = state.get(p), seen.get(p)
-                if old and old["seen"] > t0:          # another look (or a restore) wrote it after this one read
+                if old and old["look"] > look0:       # another look (or a restore) wrote it after this one read
                     continue
                 if new and new.get("same"):
                     continue
                 old_sha, new_sha = (old or {}).get("sha", ""), (new or {}).get("sha", "")
                 if old_sha == new_sha:
                     if new and old and old["stat"] != new["stat"]:
-                        c.execute("UPDATE ledger_state SET stat=?, seen=? WHERE path=?", (new["stat"], now, p))
+                        c.execute("UPDATE ledger_state SET stat=?, seen=?, look=? WHERE path=?",
+                                  (new["stat"], now, look, p))
                     continue
                 nv = _version(c, new, p)
-                c.execute("INSERT INTO ledger_state(path,sha,size,lines,kept,stat,seen) VALUES(?,?,?,?,?,?,?) "
+                c.execute("INSERT INTO ledger_state(path,sha,size,lines,kept,stat,seen,look) VALUES(?,?,?,?,?,?,?,?) "
                           "ON CONFLICT(path) DO UPDATE SET sha=excluded.sha, size=excluded.size, lines=excluded.lines,"
-                          " kept=excluded.kept, stat=excluded.stat, seen=excluded.seen",
+                          " kept=excluded.kept, stat=excluded.stat, seen=excluded.seen, look=excluded.look",
                           (p, new_sha, nv.get("size", 0), nv.get("lines"), nv.get("kept", 0),
-                           (new or {}).get("stat", ""), now))
+                           (new or {}).get("stat", ""), now, look))
                 if first or (old is None and any(_covers(b, p) for b in base)):
                     continue                          # the first look at a path is where it starts, not a change
                 changes.append({"path": p, "old": _version(c, old), "new": nv,
@@ -597,6 +600,7 @@ def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = No
                 if r is None or r[0] != "running" or now - started > STALE_TURN_S:
                     c.execute("UPDATE ledger_turns SET ended=? WHERE job=?", (now, job))
             _set_meta(c, "last_sync", repr(now))
+            _set_meta(c, "look", look)
             _set_meta(c, "installed", "1")
             _set_meta(c, "baseline", "[]")
             _set_meta(c, "not_followed", json.dumps(sorted(set(info["not_followed"]))))

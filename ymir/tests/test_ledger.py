@@ -232,10 +232,10 @@ class HiddenChangeTest(LedgerCase):
     def test_6_A9_a_change_by_a_process_left_running_is_outside_a_turn_and_the_next_agent_is_not_named(self):
         flag = self.t / "go"
         code = ("import subprocess, sys; subprocess.Popen([sys.executable, '-c', "
-                f"\"import time, pathlib; f = pathlib.Path({str(flag)!r})\\n"
+                f"\"import time, pathlib; f = pathlib.Path({flag.as_posix()!r})\\n"
                 "while not f.exists(): time.sleep(0.02)\\n"
                 "p = pathlib.Path('sessions.csv'); x = p.read_text().splitlines(True); p.write_text(''.join(x[:5] + x[8:]))\\n"
-                f"pathlib.Path({str(flag) + '.done'!r}).write_text('1')\"])")
+                f"pathlib.Path({flag.as_posix() + '.done'!r}).write_text('1')\"])")
         before = self.last_id()
         self.turn("sol", code, reply="I started a clean-up job.")
         self.assertEqual(self.new_rows(before), [])                  # nothing changed during the turn
@@ -614,13 +614,13 @@ class WhoTest(LedgerCase):
         """A row says which turns RAN in the window. It has no field that says who wrote the file."""
         flag = self.t / "go"
         self.turn("sol", "import subprocess, sys; subprocess.Popen([sys.executable, '-c', "
-                         f"\"import time, pathlib; f = pathlib.Path({str(flag)!r})\\n"
+                         f"\"import time, pathlib; f = pathlib.Path({flag.as_posix()!r})\\n"
                          "while not f.exists(): time.sleep(0.02)\\n"
                          "p = pathlib.Path('sessions.csv'); x = p.read_text().splitlines(True); p.write_text(''.join(x[:5] + x[8:]))\\n"
-                         f"pathlib.Path({str(flag) + '.done'!r}).write_text('1')\"])", reply="Started a job.")
+                         f"pathlib.Path({flag.as_posix() + '.done'!r}).write_text('1')\"])", reply="Started a job.")
         before = self.last_id()
-        t = self.turn("ana", f"import pathlib, time; pathlib.Path({str(flag)!r}).write_text('1')\n"
-                             f"while not pathlib.Path({str(flag) + '.done'!r}).exists(): time.sleep(0.02)", reply="Report written.")
+        t = self.turn("ana", f"import pathlib, time; pathlib.Path({flag.as_posix()!r}).write_text('1')\n"
+                             f"while not pathlib.Path({flag.as_posix() + '.done'!r}).exists(): time.sleep(0.02)", reply="Report written.")
         r = self.only(self.new_rows(before), op="changed", origin="turn", removed=3)
         self.assertEqual([(w["agent"], w["job"]) for w in r["who"]], [("ana", t["job"])])
         self.assertEqual({k for k in r if k in ("by", "maker", "author", "agent")}, set())
