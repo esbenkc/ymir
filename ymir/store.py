@@ -52,9 +52,28 @@ def home() -> Path:
     return p
 
 
+_settings: Dict[str, Any] = {"key": None, "d": {}}
+
+
+def settings() -> Dict[str, Any]:
+    """YMIR_HOME/settings.json: what you set in the app (today: your name). Read again when the file changed."""
+    p = home() / "settings.json"
+    try:
+        key = (str(p), p.stat().st_mtime_ns)
+    except OSError:
+        return {}
+    if _settings["key"] != key:
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            d = {}
+        _settings.update(key=key, d=d if isinstance(d, dict) else {})
+    return _settings["d"]
+
+
 def user_name() -> str:
-    """Display name of the human (YMIR_USER, default 'You')."""
-    return (os.environ.get("YMIR_USER") or "").strip() or "You"
+    """Display name of the human: YMIR_USER, else the name saved in the app (settings.json), else 'You'."""
+    return (os.environ.get("YMIR_USER") or "").strip() or str(settings().get("user") or "").strip()[:40] or "You"
 
 
 def ceo_name() -> str:
@@ -854,7 +873,7 @@ def create_agent(c: sqlite3.Connection, *, handle: str, name: str, title: str, c
                   "last_activity,status,created,created_by,rev) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                   (h, name.strip()[:24], title.strip()[:40], kind, model, charter, home_msg_id, schedule,
                    next_run(schedule) if schedule else None, now, "active", now, created_by, bump(c)))
-        (agent_dir(h) / "charter.md").write_text(charter)
+        (agent_dir(h) / "charter.md").write_text(charter, encoding="utf-8")
         sync_channels(c)
         return get_agent(c, h)
 
@@ -875,7 +894,7 @@ def update_agent(c: sqlite3.Connection, handle: str, **fields: Any) -> Dict[str,
         sets = ", ".join(f"{k}=?" for k in fields) + ", rev=?"
         c.execute(f"UPDATE agents SET {sets} WHERE handle=?", (*fields.values(), bump(c), handle.lower()))
         if "charter" in fields:
-            (agent_dir(handle) / "charter.md").write_text(fields["charter"])
+            (agent_dir(handle) / "charter.md").write_text(fields["charter"], encoding="utf-8")
         sync_channels(c)
         return get_agent(c, handle)
 
@@ -1203,7 +1222,7 @@ def channel_takeaway(name: str) -> Dict[str, Any]:
     """Odin's newest sweep line about a channel (agents/odin/overview.md: '## <date> sweep' then '- #name (Agent): ...'):
     {text, at}. The ⋯ overview shows it as the channel's takeaway. {} when there is none."""
     try:
-        lines = (agent_dir(ODIN) / "overview.md").read_text().splitlines()
+        lines = (agent_dir(ODIN) / "overview.md").read_text(encoding="utf-8").splitlines()
     except OSError:
         return {}
     at, hit = "", {}
@@ -1227,7 +1246,7 @@ def avatar_why(handle: str) -> str:
     """The agent's own line about why it chose its picture (avatars/<handle>.txt), or ''."""
     h = _handle(handle)
     try:
-        return (avatar_dir() / f"{h}.txt").read_text().strip()[:400] if h else ""
+        return (avatar_dir() / f"{h}.txt").read_text(encoding="utf-8").strip()[:400] if h else ""
     except OSError:
         return ""
 

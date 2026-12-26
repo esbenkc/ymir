@@ -17,7 +17,6 @@ oldest verbatim entries from the prompt (they stay in the db and in search).
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import re
@@ -27,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import llm, store
+from . import llm, osdep, store
 
 log = logging.getLogger("ymir")
 
@@ -273,13 +272,7 @@ NEW ENTRIES (e{first}..e{last}):
 
 
 def _lock():
-    f = open(store.home() / "context.lock", "w")
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return None
-    return f
+    return osdep.lock_file(store.home() / "context.lock")
 
 
 def _summarize(prompt: str) -> str:

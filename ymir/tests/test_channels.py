@@ -21,8 +21,8 @@ class ChannelsTest(WorkerCase):
         self.mk("sol", self.sup["id"])
         store.promote(self.c, self.sup["id"], "support", "sol")
         self.mech = self.you("#engineers", route=False)
-        self.mk("ken", self.mech["id"], "every:150")
-        store.promote(self.c, self.mech["id"], "engineers", "ken")
+        self.mk("forge", self.mech["id"], "every:150")
+        store.promote(self.c, self.mech["id"], "engineers", "forge")
 
     def test_existing_agent_owns_a_second_channel_and_keeps_its_home(self):
         j = self.you("Austin support backlog", route=False)
@@ -54,26 +54,26 @@ class ChannelsTest(WorkerCase):
 
     def test_members_watch_and_drop_in_but_tagged_and_drop_ins_do_not_chain(self):
         store.add_members(self.c, self.mech["id"], ["sol"])
-        self.assertEqual([m["agent"] for m in store.members(self.c, self.mech["id"])], ["ken", "sol"])
-        self.you("Is anyone seeing engineers skip the cracked-screen checklist?", parent=self.mech["id"])  # routed to ken (owner)
-        self.answer("ken", reply="Checking the job photos.")
+        self.assertEqual([m["agent"] for m in store.members(self.c, self.mech["id"])], ["forge", "sol"])
+        self.you("Is anyone seeing engineers skip the cracked-screen checklist?", parent=self.mech["id"])  # routed to forge (owner)
+        self.answer("forge", reply="Checking the job photos.")
         self.answer("sol", reply="Yes: three tickets mention a missed valve check.")
         self.drain()
         worker.schedule(self.c, self.budget)
         w = self.jobs(kind="watch")
-        self.assertEqual([x["agent"] for x in w], ["sol"])  # ken was routed, so no watch for it
+        self.assertEqual([x["agent"] for x in w], ["sol"])  # forge was routed, so no watch for it
         self.drain()
         drop = [m for m in store.tree(self.c, self.mech["id"]) if m["author"] == "sol"]
         self.assertEqual(len(drop), 1)
         self.assertTrue(drop[0]["meta"].get("watch"))
-        # ken gets no watch for sol's drop-in, and sol no second look within the gap
+        # forge gets no watch for sol's drop-in, and sol no second look within the gap
         worker.schedule(self.c, self.budget)
         self.assertEqual(len(self.jobs(kind="watch")), 1)
 
     def test_watch_with_nothing_to_add_posts_nothing_and_a_tag_always_answers(self):
         store.add_members(self.c, self.mech["id"], ["sol"])
         self.you("queue update?", parent=self.mech["id"])
-        self.answer("ken", reply="Engineers are covering every booking.")
+        self.answer("forge", reply="Engineers are covering every booking.")
         self.answer("sol", reply="", useful=False)
         self.drain()
         worker.schedule(self.c, self.budget)
@@ -87,17 +87,17 @@ class ChannelsTest(WorkerCase):
 
     def test_odin_promote_with_agent_and_members_and_invite(self):
         t = self.you("Audit engineer job quality twice a day")
-        self.answer("odin", reply="Ken leads, Sol joins.",
-                    promote={"name": "job-quality", "agent": "ken", "schedule": "every:150", "members": ["sol"]})
+        self.answer("odin", reply="Forge leads, Sol joins.",
+                    promote={"name": "job-quality", "agent": "forge", "schedule": "every:150", "members": ["sol"]})
         self.drain()
-        self.assertEqual([m["agent"] for m in store.members(self.c, t["id"])], ["ken", "sol"])
-        self.assertEqual(store.get_agent(self.c, "ken")["home_msg_id"], self.mech["id"])
+        self.assertEqual([m["agent"] for m in store.members(self.c, t["id"])], ["forge", "sol"])
+        self.assertEqual(store.get_agent(self.c, "forge")["home_msg_id"], self.mech["id"])
         self.mk("echo", None, "")
         self.you("Bring Echo in for reviews", parent=t["id"])
         self.c.execute("UPDATE agents SET status='active'")
         # the channel's owner answers untagged; Odin's invite works via a tag
         self.you("@Odin add echo", parent=t["id"])
-        self.answer("ken", reply="noted")
+        self.answer("forge", reply="noted")
         self.answer("odin", reply="Echo added.", invite=["echo"])
         self.drain()
         self.assertIn("echo", [m["agent"] for m in store.members(self.c, t["id"])])

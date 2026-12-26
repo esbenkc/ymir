@@ -58,6 +58,7 @@ class Script:
     def __init__(self, story: Dict[str, Any]):
         self.turns: List[Dict[str, Any]] = story["turns"]
         self.names: Dict[str, str] = story.get("focus_names") or {}
+        self.unscripted = str(story.get("unscripted") or "")     # the office's answer to a message of the visitor's own
         self.used: set = set()
         self.missed: List[str] = []                  # unscripted replies/actions: the mock's generic answer went out
         self.lock = threading.Lock()
@@ -114,6 +115,8 @@ class Script:
             if "YOUR TASK:" in prompt and kind in ("scheduled", "watch"):
                 return json.dumps({"reply": "", "useful": False})
             self.missed.append(f"{agent} {kind} {' '.join(focus.split()[:6])!r}")
+        if self.unscripted and kind in ("reply", "action"):
+            return {"reply": json.dumps({"reply": self.unscripted, "useful": True}, ensure_ascii=False), "live": [], "delay_s": 0.6}
         return None
 
 
@@ -296,7 +299,7 @@ def prepare(home: Path, story: Dict[str, Any]) -> Script:
     """Point this process at the demo home with the mock driver, install the story's agents and a short watch gap."""
     os.environ["YMIR_HOME"] = str(home)
     os.environ["YMIR_DRIVER"] = "mock"
-    os.environ["YMIR_USER"] = story.get("user") or "Steve"
+    os.environ["YMIR_USER"] = story.get("user") or "You"
     os.environ["YMIR_KEYBOX_ROOT"] = str(home / "config")   # a demo key box never writes to your ~/.config
     os.environ.setdefault("YMIR_MOCK_SPEED", str(NORMAL))
     from . import llm, store, worker
@@ -391,6 +394,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception as e:  # the server keeps running; say what broke
             print(f"demo player stopped: {e!r}", file=sys.stderr, flush=True)
 
+    parent = os.environ.get("YMIR_PARENT_PID")
+    if parent:   # the demo of the desktop app: it must not outlive the app, also when the app is killed
+        from . import osdep
+
+        def leave_with_parent() -> None:
+            while osdep.pid_alive(int(parent)):
+                time.sleep(2)
+            os._exit(0)
+        threading.Thread(target=leave_with_parent, name="parent-watch", daemon=True).start()
     print(f"Demo office in {home} (mock driver, nothing leaves this machine)", flush=True)
     threading.Thread(target=run, name="demo-player", daemon=True).start()
     from . import server

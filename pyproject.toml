@@ -18,6 +18,7 @@ classifiers = [
     "Framework :: AsyncIO",
     "Intended Audience :: Developers",
     "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
@@ -34,10 +35,12 @@ dependencies = ["aiohttp>=3.9"]
 
 [project.optional-dependencies]
 dev = ["ruff>=0.5"]
+desktop = ["pywebview>=6"]
 
 [project.scripts]
 ymir = "ymir.cli:main"
 ymir-office = "ymir.cli:main"
+ymir-desktop = "ymir.desktop:main"
 
 [project.urls]
 Homepage = "https://github.com/esbenkc/ymir"

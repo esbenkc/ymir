@@ -84,7 +84,7 @@ def write(spec: Dict[str, str], value: str) -> Dict[str, Any]:
         raise ValueError("an env key is one line")
     dest = _target(spec)
     dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    old = dest.read_text(errors="replace") if dest.is_file() else None
+    old = dest.read_text(encoding="utf-8", errors="replace") if dest.is_file() else None
     if spec["env"]:
         line = f"{spec['env']}={value}"
         keep = [ln for ln in (old or "").splitlines() if not re.match(rf"^\s*(export\s+)?{spec['env']}\s*=", ln)]
@@ -94,11 +94,11 @@ def write(spec: Dict[str, str], value: str) -> Dict[str, Any]:
     if old is not None:
         bak = dest.with_name(f"{dest.name}.bak-{time.strftime('%Y-%m-%d-%H%M%S')}-keybox")
         fd = os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(old)
     tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(body)
     os.chmod(tmp, 0o600)
     os.replace(tmp, dest)

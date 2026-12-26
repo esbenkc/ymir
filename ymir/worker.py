@@ -17,7 +17,6 @@ LLM jobs wait until midnight.
 """
 from __future__ import annotations
 
-import fcntl
 import importlib
 import json
 import logging
@@ -33,7 +32,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import agents, bridges, context, llm, store
+from . import agents, bridges, context, llm, onboarding, osdep, store
 
 log = logging.getLogger("ymir")
 
@@ -74,7 +73,7 @@ def _state_path(name: str) -> Path:
 
 def load_state(name: str) -> Dict[str, Any]:
     try:
-        d = json.loads(_state_path(name).read_text())
+        d = json.loads(_state_path(name).read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -83,8 +82,8 @@ def load_state(name: str) -> Dict[str, Any]:
 def save_state(name: str, d: Dict[str, Any]) -> None:
     p = _state_path(name)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1))
-    os.replace(tmp, p)
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    osdep.replace(tmp, p)
 
 
 class Budget:
@@ -146,8 +145,9 @@ def kill_switch() -> bool:
 
 
 def claim_next(c, budget: Budget, exclude: List[str] = ()) -> Optional[Dict[str, Any]]:
-    """The next job to run. None while the kill switch is set or the day's budget is used."""
-    if kill_switch():
+    """The next job to run. None while the kill switch is set, the day's budget is used, or the desktop app has no
+    signed-in model yet (the jobs wait in the queue and run when it has one)."""
+    if kill_switch() or not onboarding.model_ready():
         return None
     if budget.exhausted():
         if budget.announce():
@@ -467,16 +467,12 @@ _mem = {"t": 0.0, "mb": 1e9}
 
 
 def free_mb() -> float:
-    """Free + inactive + speculative RAM in MB from vm_stat (cached 2 s). Each claude turn holds ~300-400 MB."""
+    """Free RAM in MB (cached 2 s): free + inactive + speculative pages from vm_stat on macOS, available physical
+    memory on Windows. Each claude turn holds ~300-400 MB."""
     if time.time() - _mem["t"] < 2:
         return _mem["mb"]
     try:
-        import subprocess
-        out = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=5).stdout
-        page = int(re.search(r"page size of (\d+)", out).group(1))
-        pages = sum(int(re.search(rf"{k}:\s+(\d+)", out).group(1))
-                    for k in ("Pages free", "Pages inactive", "Pages speculative"))
-        _mem["mb"] = pages * page / 1e6
+        _mem["mb"] = osdep.free_mb() or 1e9
     except Exception:  # noqa: BLE001  (no vm_stat: do not block)
         _mem["mb"] = 1e9
     _mem["t"] = time.time()
@@ -494,15 +490,7 @@ def _alive(pid: Any) -> bool:
         return False
     if pid <= 0:
         return False
-    if pid == os.getpid():
-        return True
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    return pid == os.getpid() or osdep.pid_alive(pid)
 
 
 def orphaned_running(c) -> List[int]:
@@ -624,7 +612,7 @@ class Worker:
         for jid in live:
             self.c.execute("UPDATE jobs SET payload=json_set(payload,'$.pid',?) WHERE id=?", (os.getpid(), jid))
         if self.lock is not None:
-            fcntl.flock(self.lock, fcntl.LOCK_UN)
+            osdep.unlock(self.lock)
         pid = self.spawn()
         log.info("restart.request: handed off to pid %d; finishing %d running turns here (jobs %s)", pid,
                  len(live), live)
@@ -633,10 +621,10 @@ class Worker:
 
     def spawn(self) -> int:
         """Start the next worker (tests replace this)."""
-        with open(log_file(), "a") as out:
-            child = subprocess.Popen([sys.executable, "-u", "-m", "ymir.worker"], cwd=str(Path.home()),
+        with open(log_file(), "a", encoding="utf-8") as out:
+            child = subprocess.Popen(self_cmd(), cwd=str(Path.home()),
                                      env=os.environ.copy(), stdout=out, stderr=subprocess.STDOUT,
-                                     stdin=subprocess.DEVNULL, start_new_session=True)
+                                     stdin=subprocess.DEVNULL, **osdep.DETACHED)
         return child.pid
 
     def drain(self, limit_s: Optional[float] = DRAIN_S) -> int:
@@ -654,15 +642,14 @@ class Worker:
         return len(live)
 
 
+def self_cmd() -> List[str]:
+    """The command that starts a worker with this installation."""
+    return osdep.cli_cmd() + ["worker"]
+
+
 def take_lock() -> Optional[Any]:
     """The worker lock (one active worker per YMIR_HOME), or None when another worker holds it."""
-    lock = open(store.home() / "worker.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        lock.close()
-        return None
-    return lock
+    return osdep.lock_file(store.home() / "worker.lock")
 
 
 def start_thread() -> Optional[Worker]:
@@ -682,14 +669,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(threadName)s %(message)s")
     lock = take_lock()
     if lock is None:
-        lock = open(store.home() / "worker.lock", "w")
-        log.info("standby: another worker holds %s; waiting to take over (pid %d)", lock.name, os.getpid())
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = store.home() / "worker.lock"
+        log.info("standby: another worker holds %s; waiting to take over (pid %d)", path, os.getpid())
+        lock = osdep.lock_file(path, wait=True)
         # The code may have changed while this standby waited: start over as a fresh process with the current code.
         log.info("standby pid %d took the lock; re-exec with current code", os.getpid())
-        fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
-        os.execv(sys.executable, [sys.executable, "-u", "-m", "ymir.worker"])
+        if osdep.WINDOWS:   # no exec there: os.execv starts a new process and does not quote a path with a space
+            subprocess.Popen(self_cmd(), cwd=str(Path.home()), stdin=subprocess.DEVNULL, **osdep.DETACHED)
+            return 0
+        os.execv(self_cmd()[0], self_cmd())
     w = Worker(lock)
 
     def _stop(*_: Any) -> None:

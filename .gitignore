@@ -4,6 +4,8 @@ __pycache__/
 *.egg-info/
 .eggs/
 build/
+packaging/desktop/icon.icns
+packaging/desktop/icon.ico
 dist/
 .venv/
 venv/

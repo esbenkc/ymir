@@ -19,10 +19,10 @@ More flags: `--home DIR` (keep the demo office in a folder), `--port N`, `--host
 
 ```json
 {
-  "title": "Steve builds the phone",
-  "user": "Steve",
-  "about": "Steve, 2005: a small team is told to build a phone ...",
-  "focus_names": {"hate about their phones": "Phone complaints", ...},
+  "title": "Juno Runs a Game Studio",
+  "user": "Juno",
+  "about": "Juno Runs a Game Studio",
+  "focus_names": {"What do players like most about our game": "Player feedback", ...},
   "scenes": [ ... ],
   "turns": [ ... ]
 }
@@ -30,6 +30,8 @@ More flags: `--home DIR` (keep the demo office in a folder), `--port N`, `--host
 
 - `user`: your display name in the demo (`YMIR_USER`).
 - `focus_names`: names for the focus row, matched by a substring of a thread's first message.
+- `unscripted` (optional): what an agent answers when you write a message of your own, or tap a button the story
+  does not tap. Without it you get the mock driver's generic answer.
 - `scenes`: what the user does, in order.
 - `turns`: what the agents answer.
 
@@ -80,9 +82,9 @@ checked every second.
 - `reply`: the JSON object a model would write ([the reply contract](reply-contract.md)).
 
 Each turn answers once; the first unused match wins. An unscripted scheduled run or watch turn stays silent
-(`useful: false`). Any other unscripted call gets the mock driver's generic answer.
+(`useful: false`). Any other unscripted call gets the story's `unscripted` line, or the mock driver's generic answer
+when the story has none.
 
 ## Write your own story
 
-Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`. The history beats of the
-built-in story and their sources are in [demo-story.md](demo-story.md).
+Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`.

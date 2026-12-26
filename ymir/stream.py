@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from . import osdep
+
 THROTTLE_S = 0.6
 MAX_STEPS = 60
 THINK_TAIL = 220
@@ -202,8 +204,22 @@ def partial_reply(text: str) -> str:
 
 # ---------------------------------------------------------------- run
 
+def claude_places() -> List[str]:
+    """Where Claude Code may be, best first: YMIR_CLAUDE_BIN, the places its installers use, then PATH. An app
+    started from the Finder or the Start menu has a short PATH, so PATH alone misses most installs."""
+    home = Path.home()
+    exe = "claude.exe" if osdep.WINDOWS else "claude"
+    places = [os.environ.get("YMIR_CLAUDE_BIN") or "", str(home / ".local" / "bin" / exe)]
+    if osdep.WINDOWS:
+        places.append(str(Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / "npm" / "claude.cmd"))
+    else:
+        places += [str(home / ".claude" / "local" / "claude"), "/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
+    places.append(shutil.which("claude") or "")
+    return list(dict.fromkeys(p for p in places if p))
+
+
 def claude_bin() -> str:
-    b = os.environ.get("YMIR_CLAUDE_BIN") or shutil.which("claude")
+    b = next((p for p in claude_places() if Path(p).is_file()), None)
     if not b:
         raise RuntimeError("the claude driver needs Claude Code: install it and log in (`claude` on PATH), "
                            "or set YMIR_DRIVER=mock")
@@ -220,7 +236,7 @@ def _cmd(model: str, extra_tools, full: bool = False) -> List[str]:
     if full:
         cmd = [claude_bin(), "-p", "--model", model, "--dangerously-skip-permissions"]
     else:
-        allowed = list(READ_TOOLS) + list(extra_tools)
+        allowed = list(READ_TOOLS) + osdep.shell_tools(list(extra_tools))
         cmd = [claude_bin(), "-p", "--model", model, "--permission-mode", "dontAsk", "--allowedTools",
                ",".join(allowed)]
     return cmd + extra_args() + FLAGS
@@ -254,6 +270,22 @@ def user_line(text: str) -> str:
     return json.dumps({"type": "user", "message": {"role": "user", "content": text}}, ensure_ascii=False) + "\n"
 
 
+_running: set = set()   # the claude processes of the turns that run now
+
+
+def kill_running() -> int:
+    """End every running turn's claude process (the desktop app quits). Returns how many it ended."""
+    live = list(_running)
+    for p in live:
+        try:
+            if not osdep.WINDOWS:   # the turn's own children first (a tool that runs); Windows ends them by the job
+                subprocess.run(["pkill", "-KILL", "-P", str(p.pid)], check=False, timeout=5)
+            p.kill()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return len(live)
+
+
 def _once(cmd: List[str], prompt: str, cwd: str, env: Dict[str, str], timeout: int,
           on_live: Optional[Callable[[Dict[str, Any]], None]], trace: Optional[Dict[str, Any]] = None,
           steer: Optional[Callable[[], List[Dict[str, Any]]]] = None) -> tuple:
@@ -263,12 +295,13 @@ def _once(cmd: List[str], prompt: str, cwd: str, env: Dict[str, str], timeout: i
     live = Live()
     tf = _open_trace(trace, prompt, cmd)
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd,
-                         env=env, text=True, bufsize=1)
+                         env=env, text=True, encoding="utf-8", errors="replace", bufsize=1, **osdep.QUIET)
     err: List[str] = []
     t_err = threading.Thread(target=lambda: err.append(p.stderr.read()), daemon=True)
     t_err.start()
     killer = threading.Timer(timeout, p.kill)
     killer.start()
+    _running.add(p)
     lock = threading.Lock()
     st = {"open": True, "sent": 0}
 
@@ -344,6 +377,7 @@ def _once(cmd: List[str], prompt: str, cwd: str, env: Dict[str, str], timeout: i
             except Exception:
                 pass
     finally:
+        _running.discard(p)
         killer.cancel()
         close_stdin()
         if tf is not None:
@@ -370,8 +404,8 @@ def run(prompt: str, *, tag: str, model: str = "opus", extra_tools=(), timeout: 
     wd = str(cwd or Path.home())
     env = os.environ.copy()
     env["YMIR_AGENT"] = str((trace or {}).get("agent") or "")  # the CLI caps what an agent may grant
-    # The `ymir` script that sits next to this Python (venv, pipx, uv tool) comes first on the agent's PATH.
-    env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env.get("PATH", "")])
+    # The `ymir` script of this installation (venv, pipx, uv tool, desktop app) comes first on the agent's PATH.
+    env["PATH"] = os.pathsep.join([str(osdep.cli_dir() or Path(sys.executable).parent), env.get("PATH", "")])
     rc, live, err = _once(cmd, prompt, wd, env, timeout, on_live, trace, steer)
     res = live.result or {}
     text = str(res.get("result") or "")
@@ -384,8 +418,8 @@ def run_bare(prompt: str, *, model: str = "sonnet", timeout: int = 900, cwd: Opt
     """Text only: no built-in tools, no MCP servers, no saved session."""
     cmd = [claude_bin(), "-p", "--model", model, "--tools", "", "--strict-mcp-config", "--no-session-persistence",
            "--output-format", "text"] + extra_args()
-    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout,
-                       cwd=str(cwd or Path.home()))
+    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=timeout, cwd=str(cwd or Path.home()), **osdep.QUIET)
     if r.returncode != 0 or not r.stdout.strip():
         raise RuntimeError(f"claude rc={r.returncode}: {(r.stderr or r.stdout)[-400:]}")
     return r.stdout.strip()

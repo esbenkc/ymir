@@ -18,7 +18,7 @@ class RouteRegex(unittest.TestCase):
 
     def test_no_route(self):
         self.assertIsNone(self.name("remind Sol about the refund queue"))
-        self.assertIsNone(self.name("Ken found a engineer in the thread already"))
+        self.assertIsNone(self.name("Forge found a engineer in the thread already"))
 
 
 class Config(unittest.TestCase):

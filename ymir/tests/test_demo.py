@@ -39,7 +39,7 @@ class StoryFile(unittest.TestCase):
                 where = st.get("in")
                 if isinstance(where, dict) and "thread" in where:
                     self.assertIn(where["thread"], ids, f"thread {where['thread']} is used before it is posted")
-        self.assertEqual([s["n"] for s in story["scenes"]], list(range(1, 8)))
+        self.assertEqual([s["n"] for s in story["scenes"]], list(range(1, len(story["scenes"]) + 1)))
         for t in story["turns"]:
             self.assertTrue(t["match"].get("agent"), t)
             self.assertIn(t["match"].get("kind", "reply"), ("reply", "scheduled", "watch", "action"))
@@ -50,25 +50,38 @@ class StoryFile(unittest.TestCase):
 class Responder(unittest.TestCase):
     def setUp(self):
         self.s = demo.Script({"turns": [
-            {"match": {"agent": "scott", "kind": "watch"}, "prompt": "312 testers", "reply": {"reply": "fix", "useful": True}},
+            {"match": {"agent": "pixel", "kind": "watch"}, "prompt": "312 testers", "reply": {"reply": "fix", "useful": True}},
             {"match": {"agent": "odin", "kind": "reply", "contains": "budget"}, "reply": {"reply": "ok"}},
-        ], "focus_names": {"launch": "Cupertino launch"}})
+        ], "focus_names": {"launch": "Harbour launch"}})
 
     def test_unscripted_watch_is_silent_and_a_turn_answers_once(self):
         watch = "YOUR TASK: a look at #carrier\n"
-        self.assertEqual(json.loads(self.s(watch, "ymir.scott"))["useful"], False)
-        got = self.s(watch + "Tim: 312 testers wait", "ymir.scott")
+        self.assertEqual(json.loads(self.s(watch, "ymir.pixel"))["useful"], False)
+        got = self.s(watch + "Hugo: 312 testers wait", "ymir.pixel")
         self.assertEqual(json.loads(got["reply"])["reply"], "fix")
-        self.assertEqual(json.loads(self.s(watch + "312 testers", "ymir.scott"))["useful"], False)
+        self.assertEqual(json.loads(self.s(watch + "312 testers", "ymir.pixel"))["useful"], False)
+
+    def test_a_story_can_say_what_the_office_answers_to_a_message_of_your_own(self):
+        s = demo.Script({"turns": [{"match": {"agent": "odin", "contains": "budget"}, "reply": {"reply": "ok"}}],
+                         "unscripted": "This office is a script."})
+        self.assertEqual(json.loads(s("Juno: what is the budget?", "ymir.odin")["reply"])["reply"], "ok")
+        own = s("Juno: and what is the weather?", "ymir.odin")
+        self.assertEqual(json.loads(own["reply"]), {"reply": "This office is a script.", "useful": True})
+        self.assertEqual(json.loads(s("YOUR TASK: a look at #players\n", "ymir.pixel"))["useful"], False)   # a watch turn stays silent
+        self.assertIsNone(s("summary of the shared memory", "ymir.compact"))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            s.report()
+        self.assertIn("1 calls had no scripted turn: odin reply", err.getvalue())    # the report still names it
 
     def test_helper_calls_fall_through_and_focus_names_come_from_the_story(self):
         self.assertIsNone(self.s("anything", "ymir.odin.repair"))
         names = json.loads(self.s('Answer with one JSON object only\n\n[{"id": 7, "first": "We launch soon", "later": []}]',
                                   "ymir.focus"))
-        self.assertEqual(names, {"7": "Cupertino launch"})
+        self.assertEqual(names, {"7": "Harbour launch"})
 
     def test_report_names_unscripted_replies_and_turns_that_never_matched(self):
-        self.assertIsNone(self.s("Steve: what about the bugdet?", "ymir.odin"))     # a typo: no turn matches
+        self.assertIsNone(self.s("Juno: what about the bugdet?", "ymir.odin"))     # a typo: no turn matches
         self.assertIsNone(self.s("summary of the shared memory", "ymir.compact"))   # a helper, not a story turn
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
@@ -76,7 +89,7 @@ class Responder(unittest.TestCase):
         lines = err.getvalue().splitlines()
         self.assertEqual(len(lines), 2, lines)
         self.assertIn("1 calls had no scripted turn: odin reply", lines[0])
-        self.assertIn("2 turns never matched: turn 1 (scott", lines[1])
+        self.assertIn("2 turns never matched: turn 1 (pixel", lines[1])
         self.assertIn("turn 2 (odin: 'budget')", lines[1])
 
 
@@ -132,40 +145,67 @@ class SeededOffice(unittest.TestCase):
         self.assertTrue(any(line.startswith("Seeded") for line in self.out), "".join(self.out[-30:]))
         self.assertEqual([x for x in self.out if x.startswith("story:")], [], "every call scripted, every turn used")
 
-    def test_the_office_grew_from_one_ceo_to_nine_agents_and_eight_channels(self):
+    # What the story file says must happen. The tests read names and lines from ymir/demo/story.json, so a new
+    # cast or new words need no change here; a broken mechanic still fails.
+    STORY = demo.load_story()
+    TURNS = STORY["turns"]
+
+    def turn(self, pick):
+        return next(t for t in self.TURNS if pick(t))
+
+    def said(self, t):
+        """True when the turn's line is in the office, written by the turn's agent."""
+        first = t["reply"]["reply"].split("\n")[0]
+        return any(x.startswith(first) for x in self.text_of(t["match"]["agent"]))
+
+    def test_the_office_grew_from_one_ceo_to_every_agent_and_channel_of_the_story(self):
+        made = [t["reply"] for t in self.TURNS if "create_agent" in t["reply"]]
+        self.assertGreaterEqual(len(made), 8)
         agents = {r["handle"] for r in self.db.execute("SELECT handle FROM agents WHERE status='active'")}
-        self.assertEqual(agents, {"odin", "scott", "ken", "phil", "tim", "tony", "greg", "bas", "jony"})
+        self.assertEqual(agents, {"odin"} | {m["create_agent"]["handle"] for m in made})
         chans = {r["name"] for r in self.db.execute("SELECT name FROM channels WHERE status='active'")}
-        self.assertEqual(chans, {"purple", "keyboard", "keynote", "carrier", "glass", "unlock", "scrolling", "design"})
+        self.assertEqual(chans, {m["promote"]["name"] for m in made})
+        shared = next(m["promote"] for m in made if m["promote"].get("members"))
         members = {r["agent"] for r in self.db.execute(
-            "SELECT cm.agent FROM channel_members cm JOIN channels ch ON ch.msg_id=cm.msg_id WHERE ch.name='carrier'")}
-        self.assertTrue({"scott", "phil"} <= members, members)
+            "SELECT cm.agent FROM channel_members cm JOIN channels ch ON ch.msg_id=cm.msg_id WHERE ch.name=?", (shared["name"],))}
+        self.assertTrue(set(shared["members"]) <= members, members)
 
     def test_more_of_the_same_went_to_the_existing_owner(self):
-        self.assertTrue(any("Music-app crashes are now their own line" in t for t in self.text_of("scott")))
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM agents WHERE title='software'").fetchone()[0], 1)
+        first = next(t["reply"]["create_agent"] for t in self.TURNS if "create_agent" in t["reply"])
+        owner_reply = self.turn(lambda t: t["match"] == {**t["match"], "agent": first["handle"], "kind": "reply"})
+        self.assertTrue(self.said(owner_reply))
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM agents WHERE title=?", (first["title"],)).fetchone()[0], 1)
 
     def test_a_member_dropped_in_with_a_correction(self):
+        watch = self.turn(lambda t: t["match"].get("kind") == "watch")
+        shared = next(t["reply"]["promote"]["name"] for t in self.TURNS if t["reply"].get("promote", {}).get("members"))
         row = self.db.execute("SELECT m.meta, ch.name FROM messages m JOIN channels ch ON ch.msg_id=m.root_id "
-                              "WHERE m.author='scott' AND m.text LIKE 'Small correction%'").fetchone()
+                              "WHERE m.author=? AND m.text=?", (watch["match"]["agent"], watch["reply"]["reply"])).fetchone()
         self.assertIsNotNone(row)
-        self.assertEqual(row["name"], "carrier")
+        self.assertEqual(row["name"], shared)
         self.assertTrue(json.loads(row["meta"]).get("watch"))
 
     def test_the_decision_came_back_as_buttons_and_the_tap_was_carried_on(self):
+        ask = self.turn(lambda t: t["reply"].get("actions"))
         chosen = [json.loads(r["meta"]).get("chosen") for r in self.db.execute(
             "SELECT meta FROM messages WHERE author='odin' AND actions!='[]'")]
-        self.assertIn("Sign with Cingular", [c and c.get("label") for c in chosen])
-        self.assertTrue(any("Updated: Cingular signed" in t for t in self.text_of("tim")))
+        self.assertIn(ask["reply"]["actions"][0]["label"], [c and c.get("label") for c in chosen])
+        after = self.TURNS[self.TURNS.index(ask) + 2]            # the agent that carries the decision on
+        self.assertTrue(self.said(self.TURNS[self.TURNS.index(ask) + 1]))
+        self.assertTrue(self.said(after))
 
     def test_the_key_box_wrote_only_inside_the_demo_home(self):
-        key = self.home / "config" / "purple" / "carrier.env"
-        self.assertEqual(key.read_text().strip(), "CARRIER_KEY=sk_test_demo_not_a_real_key_000")
-        self.assertFalse(any("sk_test_demo" in (r[0] or "") for r in self.db.execute("SELECT text FROM messages")))
-        self.assertTrue(any("The key works" in t for t in self.text_of("scott")))
+        ask = self.turn(lambda t: "```secret" in t["reply"]["reply"])
+        box = json.loads(ask["reply"]["reply"].split("```secret\n")[1].split("\n```")[0])
+        value = next(st["secret"] for sc in self.STORY["scenes"] for st in sc["steps"] if "secret" in st)
+        key = self.home / "config" / Path(box["file"]).relative_to("~/.config")
+        self.assertEqual(key.read_text().strip(), f"{box['env']}={value}")
+        self.assertFalse(any(value in (r[0] or "") for r in self.db.execute("SELECT text FROM messages")))
+        self.assertTrue(self.said(self.TURNS[self.TURNS.index(ask) + 1]))
 
     def test_a_reaction_note_changed_the_next_answer(self):
-        self.assertTrue(any(t.startswith("Shorter, as you asked") for t in self.text_of("phil")))
+        note = next(st["note"] for sc in self.STORY["scenes"] for st in sc["steps"] if "react" in st)
+        self.assertTrue(self.said(self.turn(lambda t: t.get("prompt") == note)))
 
 
 if __name__ == "__main__":

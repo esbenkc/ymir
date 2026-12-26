@@ -122,7 +122,8 @@ def _scripted(prompt: str, tag: str) -> Any:
     with _lock:
         mtime = Path(path).stat().st_mtime
         if _script["path"] != path or _script["mtime"] != mtime:
-            _script.update(path=path, mtime=mtime, entries=json.loads(Path(path).read_text()), used=set())
+            _script.update(path=path, mtime=mtime, entries=json.loads(Path(path).read_text(encoding="utf-8")),
+                           used=set())
         agent = tag.split(".")[1] if tag.count(".") >= 1 else ""
         if tag.count(".") >= 2:  # ymir.<agent>.repair and other helper calls are never scripted
             return None
@@ -159,7 +160,7 @@ class MockDriver:
             return out
         path = os.environ.get("YMIR_MOCK_FILE")
         if path:
-            table = json.loads(Path(path).read_text())
+            table = json.loads(Path(path).read_text(encoding="utf-8"))
             return table[tag]  # KeyError on purpose: a test that forgot a tag fails loudly
         return generic_answer(prompt, tag)
 

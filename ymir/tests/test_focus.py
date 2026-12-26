@@ -93,11 +93,11 @@ class FocusCase(unittest.TestCase):
         self.assertNotIn(a, self.ids())          # only "came back": cools after BACK_FRESH_S
 
     def test_channels_are_never_focus(self):
-        a = self.post("cupertino launch plan")
+        a = self.post("harbour launch plan")
         self.c.execute("DELETE FROM jobs")
         self.job(a["id"], 960)
-        store.create_agent(self.c, handle="tim", name="Tim", title="launch", charter="", schedule="daily:08:30", home_msg_id=a["id"])
-        store.promote(self.c, a["id"], "carrier", "tim")
+        store.create_agent(self.c, handle="hugo", name="Hugo", title="launch", charter="", schedule="daily:08:30", home_msg_id=a["id"])
+        store.promote(self.c, a["id"], "carrier", "hugo")
         self.assertEqual(self.ids(), [])
 
     def test_cap_keeps_working_and_newest(self):
@@ -195,7 +195,7 @@ class FocusCase(unittest.TestCase):
 
     def test_same_name_back_keeps_it_and_waits_for_new_messages(self):
         a = self.named()
-        self.post("Add the Cupertino ones as well.", parent=a["id"])
+        self.post("Add the Harbour ones as well.", parent=a["id"])
         later = self.now + focus.RENAME_WAIT_S + 1
         with mock.patch.object(focus, "_ask", return_value='{"%d": "cracked-screen bookings"}' % a["id"]) as ask:
             self.assertEqual(focus.tick(self.c, later), 0)

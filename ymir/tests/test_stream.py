@@ -66,9 +66,9 @@ class LiveFold(unittest.TestCase):
         self.assertIn("scan the support queue", lv.view()["think"])
         lv.feed({"type": "stream_event", "event": {"type": "content_block_stop", "index": 0}})
         self.assertEqual(lv.view()["think"], "")
-        lv.feed(delta(1, "text_delta", text='{"reply": "Ken handles '))
+        lv.feed(delta(1, "text_delta", text='{"reply": "Forge handles '))
         lv.feed(delta(1, "text_delta", text='it."}'))
-        self.assertEqual(lv.view()["reply"], "Ken handles it.")
+        self.assertEqual(lv.view()["reply"], "Forge handles it.")
 
     def test_result_event_is_kept(self):
         lv = stream.Live()
@@ -182,14 +182,14 @@ print(json.dumps({"type": "fake_eof", "rest": rest}), flush=True)
             calls[0] += 1
             if sent:
                 return []
-            return [{"text": "#14 Steve: pause, ship the promo first", "sent": lambda: sent.append(1)}]
+            return [{"text": "#14 Juno: pause, ship the promo first", "sent": lambda: sent.append(1)}]
         with tempfile.TemporaryDirectory() as d:
             rc, live, _ = stream._once([sys.executable, "-c", self.SCRIPT], "the task text", d, None, 30, None, None,
                                        steer)
         self.assertEqual(rc, 0)
         self.assertEqual(sent, [1])
         self.assertEqual(live.steered, 1)
-        self.assertEqual(live.result["result"], "saw: #14 Steve: pause, ship the promo first")
+        self.assertEqual(live.result["result"], "saw: #14 Juno: pause, ship the promo first")
         self.assertTrue(any(s["kind"] == "steer" for s in live.steps))
 
     def test_no_steer_closes_stdin_at_once(self):
@@ -223,6 +223,9 @@ class FakeClaudeTest(HomeCase):
         b = self.d / "claude"
         b.write_text(FAKE_CLAUDE.format(python=sys.executable))
         b.chmod(b.stat().st_mode | stat.S_IXUSR)
+        if os.name == "nt":  # no shebang on Windows: a .cmd shim, like the one npm installs for Claude Code
+            b = self.d / "claude.cmd"
+            b.write_text(f'@"{sys.executable}" "%~dp0claude" %*\r\n')
         self.argv_file = self.d / "argv.json"
         os.environ.update({"YMIR_CLAUDE_BIN": str(b), "FAKE_CLAUDE_ARGV": str(self.argv_file),
                            "YMIR_DRIVER": "claude"})
@@ -238,8 +241,9 @@ class FakeClaudeTest(HomeCase):
         argv = self.seen()["argv"]
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
         self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        twin = ["PowerShell(curl -s *)"] if os.name == "nt" else []     # Claude Code's shell tool on Windows
         self.assertEqual(argv[argv.index("--allowedTools") + 1].split(","),
-                         list(stream.READ_TOOLS) + ["Bash(curl -s *)"])
+                         list(stream.READ_TOOLS) + ["Bash(curl -s *)"] + twin)
         self.assertNotIn("--dangerously-skip-permissions", argv)
         self.assertEqual(Path(self.seen()["cwd"]).resolve(), self.d.resolve())
 
@@ -262,9 +266,20 @@ class FakeClaudeTest(HomeCase):
 
     def test_missing_claude_names_the_mock_driver(self):
         os.environ["YMIR_CLAUDE_BIN"] = ""
-        with mock.patch.object(stream.shutil, "which", return_value=None):
+        with mock.patch.object(stream.shutil, "which", return_value=None), \
+                mock.patch.object(stream, "claude_places", return_value=[]):    # never a real install on this machine
             with self.assertRaisesRegex(RuntimeError, "YMIR_DRIVER=mock"):
                 stream.run("hi", tag="ymir.odin")
+
+    def test_claude_is_found_where_its_installers_put_it_without_path(self):
+        home = self.d / "user"
+        (home / ".local" / "bin").mkdir(parents=True)
+        exe = home / ".local" / "bin" / ("claude.exe" if os.name == "nt" else "claude")
+        exe.write_text("")
+        os.environ["YMIR_CLAUDE_BIN"] = ""
+        with mock.patch.object(stream.shutil, "which", return_value=None), \
+                mock.patch.object(Path, "home", return_value=home):              # a Finder start: PATH has no claude
+            self.assertEqual(stream.claude_bin(), str(exe))
 
 
 class MockDriverTest(HomeCase):

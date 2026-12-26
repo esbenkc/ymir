@@ -27,6 +27,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List
 
+from . import osdep
+
 log = logging.getLogger("ymir.voice")
 MAX_AUDIO = 25 * 1024 * 1024
 SILENT_PEAK = 60                                       # of 32768; a quiet room with a live mic is in the hundreds
@@ -61,7 +63,8 @@ def enabled() -> bool:
 
 
 def _run(cmd: List[str], timeout: int) -> str:
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                       **osdep.QUIET)
     if r.returncode != 0:
         raise RuntimeError(f"{Path(cmd[0]).name} exit {r.returncode}: {r.stderr[-300:]}")
     return r.stdout

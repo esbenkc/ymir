@@ -48,7 +48,8 @@ console.log(JSON.stringify(out));
 class LibTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        r = subprocess.run([NODE, "-e", HARNESS, str(LIB)], capture_output=True, text=True, timeout=30)
+        r = subprocess.run([NODE, "-e", HARNESS, str(LIB)], capture_output=True, text=True, encoding="utf-8",
+                           timeout=30)
         if r.returncode:
             raise AssertionError(r.stderr)
         cls.o = json.loads(r.stdout)

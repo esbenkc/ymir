@@ -35,7 +35,7 @@ from urllib.parse import quote, unquote
 
 from aiohttp import web
 
-from ymir import cards, focus, hooks, recent, store
+from ymir import cards, focus, hooks, onboarding, recent, store, update
 
 log = logging.getLogger("ymir.server")
 
@@ -96,11 +96,24 @@ def is_loopback(req: web.Request) -> bool:
     return req.remote in LOOPBACK and not req.headers.get("X-Forwarded-For")
 
 
+def is_local_page(req: web.Request) -> bool:
+    """The request names this server by a loopback name and, when a page sent it, that page came from this server.
+    A page on another site that posts to 127.0.0.1 carries its own Origin; a DNS name rebound to 127.0.0.1 carries
+    its own Host. Neither gets in."""
+    host = req.headers.get("Host", "")
+    name = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+    if name.strip("[]").lower() not in LOOPBACK + ("localhost",):
+        return False
+    origin = req.headers.get("Origin")
+    return origin is None or origin.lower() in (f"http://{host.lower()}", f"https://{host.lower()}")
+
+
 def auth_ok(req: web.Request) -> bool:
-    """No YMIR_TOKEN: loopback only. With it: a Bearer token or the cookie, from anywhere."""
+    """No YMIR_TOKEN: this machine only (loopback, and not a page of another site). With it: a Bearer token or
+    the cookie, from anywhere."""
     tok = token()
     if not tok:
-        return is_loopback(req)
+        return is_loopback(req) and is_local_page(req)
     auth = req.headers.get("Authorization", "")
     if auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip().encode(), tok.encode()):
         return True
@@ -427,7 +440,7 @@ def text_file(req: web.Request, path: Path) -> Optional[web.Response]:
 
 
 async def h_index(req: web.Request) -> web.StreamResponse:
-    p = static_dir() / "index.html"
+    p = static_dir() / ("welcome.html" if req.path.endswith("/welcome") else "index.html")
     if p.is_file():
         resp: web.StreamResponse = text_file(req, p) or web.FileResponse(p)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
@@ -902,6 +915,42 @@ async def h_retire(req: web.Request) -> web.Response:
     return jresp({"ok": True, "agent": await db(store.retire, req.match_info["handle"].lower())})
 
 
+async def h_onboarding(req: web.Request) -> web.Response:
+    return jresp(await db(onboarding.view))
+
+
+async def h_update(req: web.Request) -> web.Response:
+    """Is there a newer version (ymir/update.py)? Never waits for the network."""
+    return jresp(update.view())
+
+
+async def h_onboarding_do(req: web.Request) -> web.Response:
+    """The buttons of the first-run screen (ymir/onboarding.py): step, probe, login, profile, demo."""
+    what, b = req.match_info["what"], await jbody(req)
+    run = asyncio.get_running_loop().run_in_executor
+    if what == "step":
+        return jresp(await db(onboarding.step, str(b.get("step")), str(b.get("action"))))
+    if what == "probe":
+        await run(None, onboarding.probe)
+    elif what == "login":
+        await run(None, onboarding.login, "terminal" if b.get("action") == "terminal" else "browser")
+    elif what == "profile":
+        await run(None, onboarding.profile, b.get("name"), b.get("about"))
+        await db(onboarding.step, "you", "done")
+    elif what == "demo":
+        if b.get("action") == "stop":
+            await run(None, onboarding.demo_stop)
+        else:
+            try:
+                await run(None, onboarding.demo_start)
+            except OSError as e:
+                raise ApiError(str(e), 500)
+            await db(onboarding.step, "demo", "done")
+    else:
+        raise ApiError("unknown onboarding call", 404)
+    return jresp(await db(onboarding.view))
+
+
 @web.middleware
 async def guard(req: web.Request, handler: Callable) -> web.StreamResponse:
     """Public internet traffic through Tailscale Funnel gets nothing. Store errors become JSON."""
@@ -935,7 +984,8 @@ async def guard(req: web.Request, handler: Callable) -> web.StreamResponse:
 
 GETS = [
     ("/api/cards/{plugin}/{id}", h_card, True), ("/api/cards/{plugin}/{id}/{part}", h_card, True),
-    ("/", h_index, False), ("/login", h_login, False), ("/static/{path:.+}", h_static, False),
+    ("/", h_index, False), ("/welcome", h_index, False), ("/login", h_login, False),
+    ("/static/{path:.+}", h_static, False), ("/api/onboarding", h_onboarding, True), ("/api/update", h_update, True),
     ("/media/{name}", h_media, True), ("/avatar/{handle}", h_avatar, True),
     ("/api/state", h_state, True), ("/api/children", h_children, True), ("/api/wait", h_wait, True),
     ("/api/search", h_search, True), ("/api/threads", h_threads, True),
@@ -945,6 +995,7 @@ GETS = [
     ("/api/voice", h_voice_status, True),
 ]
 POSTS = [
+    ("/api/onboarding/{what}", h_onboarding_do),
     ("/api/messages", h_post), ("/api/messages/{id}/click", h_click), ("/api/messages/{id}/react", h_react),
     ("/api/messages/{id}/secret", h_secret), ("/api/upload", h_upload), ("/api/voice", h_voice),
     ("/api/voice/clean", h_voice_clean), ("/api/avatar", h_set_avatar),
@@ -981,6 +1032,19 @@ def make_app() -> web.Application:
     return app
 
 
+def bind(host: str, port: int) -> socket.socket:
+    """A bound socket on host:port; OSError when another program has the port."""
+    sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
+    # On Windows SO_REUSEADDR lets a second program bind the same port; SO_EXCLUSIVEADDRUSE is the "one owner" option.
+    sock.setsockopt(socket.SOL_SOCKET, getattr(socket, "SO_EXCLUSIVEADDRUSE", socket.SO_REUSEADDR), 1)
+    try:
+        sock.bind((host, port))
+    except OSError:
+        sock.close()
+        raise
+    return sock
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="ymir serve", description="Ymir web server")
     ap.add_argument("--host", default=os.environ.get("YMIR_HOST") or DEFAULT_HOST)
@@ -989,12 +1053,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # Bind first: a busy port is a one-line error, before the worker starts or a URL is printed.
-    sock = socket.socket(socket.AF_INET6 if ":" in args.host else socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        sock.bind((args.host, args.port))
+        sock = bind(args.host, args.port)
     except OSError as e:
-        sock.close()
         print(f"ymir: cannot listen on {args.host}:{args.port} ({e.strerror or e}). Another Ymir or another "
               f"program uses it; pick a free port with --port N.", file=sys.stderr)
         return 2

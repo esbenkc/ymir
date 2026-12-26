@@ -23,7 +23,7 @@ import subprocess
 import time
 from typing import Any, List
 
-from .. import store
+from .. import osdep, store
 
 log = logging.getLogger("ymir")
 
@@ -39,8 +39,8 @@ def notify(text: str) -> None:
         f.write(json.dumps({"ts": time.time(), "text": text}, ensure_ascii=False) + "\n")
     cmd = os.environ.get("YMIR_NOTIFY_CMD")
     if cmd:
-        subprocess.run(cmd, shell=True, input=text, text=True, timeout=NOTIFY_TIMEOUT_S, check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(cmd, shell=True, input=text, text=True, encoding="utf-8", timeout=NOTIFY_TIMEOUT_S,
+                       check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **osdep.QUIET)
 
 
 def configured() -> List[str]:
@@ -53,7 +53,7 @@ def _state_file():
 
 def _last_id() -> int:
     try:
-        return int(json.loads(_state_file().read_text()).get("last_id", 0))
+        return int(json.loads(_state_file().read_text(encoding="utf-8")).get("last_id", 0))
     except (OSError, ValueError, AttributeError):
         return -1
 
@@ -62,7 +62,7 @@ def _save_last_id(i: int) -> None:
     p = _state_file()
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps({"last_id": i}))
-    os.replace(tmp, p)
+    osdep.replace(tmp, p)
 
 
 def tick(c: Any) -> None:

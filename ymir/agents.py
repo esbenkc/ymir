@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import context, llm, store
+from . import context, llm, osdep, store
 
 log = logging.getLogger("ymir")
 
@@ -63,11 +63,13 @@ def cli() -> str:
     """How an agent runs the Ymir CLI from its shell. The claude driver puts the folder of the worker's Python first
     on the agent's PATH, so the `ymir` script installed next to it (venv, pipx, uv tool) is the one that runs.
     A source checkout without that script falls back to `<python> -m ymir`."""
-    return "ymir" if (Path(sys.executable).parent / "ymir").exists() else f"{shlex.quote(sys.executable)} -m ymir"
+    return "ymir" if osdep.cli_dir() else f"{shlex.quote(sys.executable)} -m ymir"
 
 
 def cli_prefixes() -> List[str]:
     """Every spelling of the CLI an agent may use; permission rules match the command text literally."""
+    if getattr(sys, "frozen", False):                       # the desktop app: the bundled `ymir` is the only CLI
+        return ["ymir"]
     py = {sys.executable, os.path.realpath(sys.executable)}
     out = [cli()] + [f"{shlex.quote(p)} -m ymir" for p in sorted(py)] + ["python3 -m ymir", "python -m ymir"]
     return list(dict.fromkeys(out))
@@ -104,11 +106,11 @@ def remember(handle: str, lesson: str, now: Optional[float] = None) -> None:
     if not lesson:
         return
     f = memory_file(handle)
-    lines = f.read_text().splitlines() if f.exists() else []
+    lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
     lines.append(f"- {datetime.fromtimestamp(now or time.time()).strftime('%Y-%m-%d')}: {lesson}")
     while len(lines) > 1 and sum(len(x.split()) for x in lines) > MEMORY_WORDS:
         lines.pop(0)
-    f.write_text("\n".join(lines) + "\n")
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 # ---------------------------------------------------------------- conversation
@@ -129,6 +131,9 @@ def media_path(url: str) -> str:
     return url or ""
 
 
+_full_text = threading.Lock()   # turns run as threads, and several may want the same message's file at once
+
+
 def full_text_path(m: Dict[str, Any]) -> Path:
     """The whole text of a long message as a file an agent can Read (rewritten when the message was edited)."""
     d = store.home() / "msgtext"
@@ -136,10 +141,11 @@ def full_text_path(m: Dict[str, Any]) -> Path:
     p = d / f"{m['id']}.txt"
     text = m["text"] or ""
     try:
-        if not p.is_file() or p.read_text(encoding="utf-8") != text:
-            tmp = p.with_name(f".{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")   # per thread: turns run as threads
-            tmp.write_text(text, encoding="utf-8")
-            os.replace(tmp, p)
+        with _full_text:
+            if not p.is_file() or p.read_text(encoding="utf-8") != text:
+                tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+                tmp.write_text(text, encoding="utf-8")
+                osdep.replace(tmp, p)
     except OSError:
         log.exception("full text of #%s not written", m["id"])
     return p
@@ -433,7 +439,7 @@ def access(handle: str) -> Dict[str, Any]:
         return {"level": ceo_level(), "tools": [f"Bash({pre} {sub}:*)" for pre in cli_prefixes() for sub in CEO_CLI],
                 "can": [], "ask_first": []}
     try:
-        d = json.loads(access_file(handle).read_text())
+        d = json.loads(access_file(handle).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         d = {}
     lvl = d.get("level") if d.get("level") in ACCESS_LEVELS else "read"
@@ -481,9 +487,9 @@ def set_access(handle: str, spec: Dict[str, Any], *, by: Optional[str] = None) -
                             "because it is more than its own access; the user must approve it")
     f = access_file(handle)
     if f.exists():
-        f.with_name(f"{f.name}.bak-{datetime.now().strftime('%Y-%m-%d-%H%M%S')}").write_text(f.read_text())
+        f.with_name(f"{f.name}.bak-{datetime.now().strftime('%Y-%m-%d-%H%M%S')}").write_bytes(f.read_bytes())
     keep = {k: spec[k] for k in ("level", "tools", "can", "ask_first") if k in spec}
-    f.write_text(json.dumps(keep, ensure_ascii=False, indent=2) + "\n")
+    f.write_text(json.dumps(keep, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return access(handle)
 
 
@@ -619,7 +625,7 @@ def build_prompt(c, agent: Dict[str, Any], job: Dict[str, Any], trigger: Optiona
              f"{user}'s agent office. Kind: {agent['kind']}. Your schedule: "
              f"{agent['schedule'] or 'none'}. Now: {now.strftime('%A %Y-%m-%d %H:%M %Z')}.",
              f"YOUR CHARTER\n{agent['charter'].strip() or '(none)'}",
-             f"YOUR MEMORY ({mem})\n{mem.read_text().strip() if mem.exists() else '(empty)'}"]
+             f"YOUR MEMORY ({mem})\n{mem.read_text(encoding='utf-8').strip() if mem.exists() else '(empty)'}"]
     text, loaded = user_context()
     if text:
         if odin:
