@@ -785,12 +785,16 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         p = c.top_mid()
         click(p[0], p[1])
         time.sleep(1.0)
+        key(K["x"])                                                  # the notch has the keyboard now: the key lands in its line
+        time.sleep(0.5)
+        in_line = str(c.njs("document.querySelector('#main-compose textarea').value") or "")
         stayed, opened2, n2 = front_app(), c.mode() in ("strip", "full"), len(got("click"))
+        c.njs("(function(){var t=document.querySelector('#main-compose textarea');t.value='';t.dispatchEvent(new Event('input',{bubbles:true}));return 1})()")
         c.fold()
         r.check("a click beside the shape, on another app's window under the panel's frame, reaches that app: clicks it counted", 1, n1 - n0,
                 how="real", carries=True, control={"what": "clicks that app counted for the click ON the shape", "want": 1, "got": n2 - n1})
-        r.check("a click ON the shape opens the notch and leaves the app in front as it was (the notch never takes the front)",
-                [OTHER, True], [stayed, opened2], how="real")
+        r.check("a click ON the shape opens the notch, a key lands in its line, and the other app is still the front app "
+                "(the notch takes the keyboard, never the front)", [OTHER, True, "x"], [stayed, opened2, in_line.lower()], how="real")
         r.log(f"other app ready={ready} window at ({wx}, {wy}) 110x110, click at ({ox}, {oy}), panel frame={f}; before the click the panel let "
               f"clicks fall through: {s0.get('ignores_mouse')}, mode {s0.get('mode')}; windows at that point, front first: {under[:6]}; "
               f"what the other app wrote: {(got('click') + got('active'))[:6]}")
@@ -1340,7 +1344,8 @@ def still(c: Ctx, r: NRow, state: str, tag: str = "") -> None:
     z = float(s.get("zoom") or 1)
     x, _y, w, h = s["shape"]
     STILLS.append({"state": state, "file": name, "box": [round(x), 0, round(w), round(h - 2)], "w": round(w / z), "h": round((h - 2) / z),
-                   "zoom": z, "notch": c.notch, "row": r.name, "screen": screen_now(), "notch_h": (s.get("screen") or {}).get("top") or (s.get("screen") or {}).get("bar")})
+                   "zoom": z, "notch": c.notch, "row": r.name, "screen": screen_now(), "shoulder": s.get("shoulder"), "radius": s.get("radius"),
+                   "notch_h": (s.get("screen") or {}).get("top") or (s.get("screen") or {}).get("bar")})
     (c.s.out / "notch-stills.json").write_text(json.dumps(STILLS, indent=1), encoding="utf-8")
 
 
@@ -1375,7 +1380,8 @@ def tab_still(smoke: Any, module: Any, template: Optional[Path]) -> None:
         name = smoke.shot("tab-2x")
         x, _y, w, h = s["shape"]
         STILLS.append({"state": "tab", "file": name, "box": [round(x), 0, round(w), round(h - 2)], "w": round(w / 2), "h": round((h - 2) / 2),
-                       "zoom": 2.0, "notch": "none", "row": "P1", "screen": screen_now(), "notch_h": (s.get("screen") or {}).get("bar")})
+                       "zoom": 2.0, "notch": "none", "row": "P1", "screen": screen_now(), "shoulder": s.get("shoulder"), "radius": s.get("radius"),
+                       "notch_h": (s.get("screen") or {}).get("bar")})
         (smoke.out / "notch-stills.json").write_text(json.dumps(STILLS, indent=1), encoding="utf-8")
     except Exception as e:  # noqa: BLE001  (a picture for the page; no row depends on it)
         print(f"tab still: {type(e).__name__}: {e}", flush=True)
@@ -1506,6 +1512,19 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
                 control={"what": "the mode with the pointer away", "want": "strip", "got": "pill"})
         r.check("540 pt wide", 540.0, pt(s)[0], how="self")
         r.check("a recent thread from the big window is on the row", 1, c.njs("document.querySelectorAll('#notch-recent .fx').length"), how="self")
+        cross = "document.querySelector('.barrow .focus .fx .fx-x').getBoundingClientRect().width"
+        sp = c.spot(".barrow .focus .fx .fx-b")                     # the pointer on a thread of the row: its small cross shows
+        if sp:
+            mouse_to(sp[0], sp[1])
+            time.sleep(0.6)
+        by_hover = (c.njs(cross) or 0) >= 10
+        if not by_hover:                                             # a page in a window without the keyboard may not see the pointer
+            c.nclick("#main-compose textarea")
+            time.sleep(0.4)
+            mouse_to(sp[0], sp[1] + 1) if sp else None
+            time.sleep(0.6)
+        r.check("with the pointer on a thread, its cross shows", True, (c.njs(cross) or 0) >= 10, how="real")
+        r.log(f"the cross showed while the notch was open by the pointer only (no keyboard): {by_hover}")
         still(c, r, "line")
     row(c, "N5", n5, also=["N15"])
 

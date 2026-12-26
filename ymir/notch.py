@@ -1357,6 +1357,7 @@ class Notch:
                 "behavior": int(self.panel.collectionBehavior()), "can_hide": bool(self.panel.canHide()),
                 "front_app": str(front.bundleIdentifier() or front.localizedName() or "") if front is not None else "",
                 "picking": self.picking, "web_class": type(self.web).__name__, "zoom": self.z,
+                "shoulder": self.s / self.z, "radius": self.r / self.z,
                 "screen": self.screen.__dict__ if self.screen else None, "visible": bool(self.panel.isVisible()),
                 "key": bool(self.panel.isKeyWindow()), "ignores_mouse": bool(self.panel.ignoresMouseEvents()),
                 "level": int(self.panel.level()), "window": int(self.panel.windowNumber()),
