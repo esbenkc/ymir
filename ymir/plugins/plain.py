@@ -498,6 +498,22 @@ def facts(c, root_id: int) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
             "asks": asks, "failed": failed, "working": working, "tasks": tasks}, msgs
 
 
+def linked_texts(c, root_id: int) -> List[Dict[str, Any]]:
+    """The messages of a thread that live in another store (a task room that is linked to it). Another plugin
+    gives them through the hook summary_texts(c, root_id) -> [{"id", "who", "kind", "text", "ts"}]."""
+    out = []
+    for rows in call("summary_texts", c, root_id):
+        for r in rows if isinstance(rows, list) else []:
+            if isinstance(r, dict) and str(r.get("text") or "").strip():
+                try:
+                    ts = float(r.get("ts") or 0)
+                except (TypeError, ValueError):
+                    ts = 0.0
+                out.append({"id": str(r.get("id") or "")[:80], "who": str(r.get("who") or "")[:80],
+                            "kind": str(r.get("kind") or "other")[:20], "text": str(r["text"]), "ts": ts})
+    return out
+
+
 def _lead(f: Dict[str, Any]) -> List[str]:
     """The first lines of a summary: every rejected and every open row, by id. Written by code."""
     return [f"{t['kind']}: {t['id']}" + (f" {t['title']}" if t["title"] else "") + (f" ({t['who']})" if t["who"] else "")
@@ -510,10 +526,15 @@ def summary(c, mid: int) -> Dict[str, Any]:
     root = store.get(c, mid)
     root_id = root["root_id"] or root["id"]
     f, msgs = facts(c, root_id)
+    items = [(float(m["created"] or 0), f"#{m['id']} {m['author_name'] or m['author']} ({m['author_kind']}): "
+                                        f"{m['text'][:MSG_CHARS]}") for m in msgs]
+    linked = linked_texts(c, root_id)
+    items += [(t["ts"], f"{t['id']} {t['who']} ({t['kind']}): {t['text'][:MSG_CHARS]}") for t in linked]
+    items.sort(key=lambda x: x[0])
+    f["linked"] = len(linked)            # messages of the thread that live in another store (a task room)
     lines: List[str] = []
     size = 0
-    for m in reversed(msgs):
-        line = f"#{m['id']} {m['author_name'] or m['author']} ({m['author_kind']}): {m['text'][:MSG_CHARS]}"
+    for _, line in reversed(items):
         if len(lines) >= THREAD_MSGS or size + len(line) > THREAD_CHARS:
             break
         lines.append(line)
@@ -547,7 +568,9 @@ def marks(c, args: Dict[str, Any]) -> Dict[str, Any]:
         if r:
             n = c.execute("SELECT COUNT(DISTINCT author) FROM messages WHERE root_id=? AND deleted=0 AND "
                           "author_kind='agent'", (r[0],)).fetchone()[0]
-            out["thread"] = {"root": r[0], "agents": n}
+            # a thread with a linked task room has its agents there: the hook says that there is one
+            linked = any(rows for rows in call("summary_facts", c, r[0]) if isinstance(rows, list))
+            out["thread"] = {"root": r[0], "agents": n, "linked": linked}
     return out
 
 

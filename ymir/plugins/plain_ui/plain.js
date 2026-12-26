@@ -202,7 +202,7 @@
     const id = Number(first.dataset.id), sig = feed.querySelectorAll(".msg[data-id]").length;
     let th = threads.get(id);
     if (!th || th.sig !== sig) {
-      th = { root: th ? th.root : 0, agents: th ? th.agents : 0, sig };
+      th = { root: th ? th.root : 0, agents: th ? th.agents : 0, linked: !!(th && th.linked), sig };
       threads.set(id, th);
       try { const r = await get(`marks?thread=${id}`); if (r.thread) Object.assign(th, r.thread); } catch (e) { /* later */ }
     }
@@ -225,7 +225,8 @@
       if (menu) menu.before(btn); else head.append(btn);
     }
     btn.dataset.root = String(th.root);
-    if (btn.hidden !== !(th.agents >= 2)) btn.hidden = !(th.agents >= 2);
+    const show = th.agents >= 2 || th.linked;               // several agents here, or a task room behind the thread
+    if (btn.hidden !== !show) btn.hidden = !show;
   }
 
   // ---------------------------------------------------------------- glossary

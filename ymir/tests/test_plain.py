@@ -369,6 +369,26 @@ class SummaryTest(PlainCase):
         self.assertLess(prompt.index("FACTS:"), prompt.index("=====DATA====="))
         self.assertIn("I rejected the report", prompt.split("=====DATA=====")[1])
 
+    def test_3_A3d_the_messages_of_a_linked_task_room_are_read_and_the_button_shows(self):
+        """A host with task rooms keeps a swarm's messages in another store. The summary reads them through the
+        hook summary_texts, and the page shows the button on a thread that has such a room, with one agent in it."""
+        self.probe([{"kind": "open", "id": "T-7", "title": "the ice level", "who": "Raven"}])
+        sys.modules[PROBE].summary_texts = lambda c, root_id: [
+            {"id": "room#4", "who": "Raven", "kind": "agent", "text": "REJECT: the frame rate is 41, not 58.",
+             "ts": 9e9},
+            {"id": "room#5", "who": "", "kind": "agent", "text": "   "}, "odd", {"id": "room#6", "text": "ok", "ts": "x"}]
+        self.agent("sol", "The ice level is ready.")
+        prompts = []
+        llm.set_responder(lambda prompt, tag: prompts.append(prompt) or "Raven rejected the frame rate.")
+        s = plain.summary(self.c, self.root["id"])
+        self.assertEqual((s["facts"]["linked"], s["facts"]["read"]), (2, s["facts"]["messages"] + 2))
+        self.assertIn("room#4 Raven (agent): REJECT: the frame rate is 41, not 58.", prompts[0])
+        self.assertLess(prompts[0].index("The ice level is ready."), prompts[0].index("room#4 Raven"))   # by time
+        k = plain.marks(self.c, {"thread": str(self.root["id"])})["thread"]
+        self.assertEqual((k["agents"], k["linked"]), (1, True))
+        sys.modules[PROBE].summary_facts = lambda c, root_id: []
+        self.assertIs(plain.marks(self.c, {"thread": str(self.root["id"])})["thread"]["linked"], False)
+
     def test_3_A3b_only_done_rows_and_nothing_open_is_the_one_case_of_done(self):
         self.probe([{"kind": "done", "id": "T-11", "title": "Load test", "who": "Sol"}])
         self.agent("sol", "T-11 is done.")
@@ -471,7 +491,7 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
         s = await self.call("POST", f"/api/x/plain/thread/{ms[1]['id']}/summary")
         self.assertEqual((s["root"], s["facts"]["agents"], s["facts"]["state"]), (root["id"], 2, "none"))
         k = await self.call("GET", f"/api/x/plain/marks?ids={root['id']},{ms[0]['id']},{ms[1]['id']}&thread={ms[1]['id']}")
-        self.assertEqual(k, {"agent": [m["id"] for m in ms], "pending": [], "thread": {"root": root["id"], "agents": 2}})
+        self.assertEqual(k, {"agent": [m["id"] for m in ms], "pending": [], "thread": {"root": root["id"], "agents": 2, "linked": False}})
         page = await (await self.client.get("/")).text()
         self.assertLess(page.index("static/app.js"), page.index("static/plugins/plain/plain.js"))
         slots = json.loads(await (await self.client.get("/static/plugins/plain/strings.json")).text())
