@@ -48,6 +48,7 @@ class App:
         self.env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "YMIR_HOME": str(home),
                     "YMIR_DESKTOP_TEST": "1", **extra}
         self.proc: Optional[subprocess.Popen] = None
+        self.steps: Dict[str, str] = {}              # the rows of the first-run screen after office() closed them
 
     def start(self) -> bool:
         cmd = ["env", "-i"] + [f"{k}={v}" for k, v in self.env.items()] + [str(self.bin)]
@@ -86,12 +87,25 @@ class App:
 
     def office(self) -> None:
         """Past the first-run screen (the notice is a line of the office), by its own Skip buttons."""
-        if str(self.js("location.pathname")).endswith("/welcome"):
-            for step in ("demo", "model", "you", "first"):
-                self.js(f"(function(){{var b=document.querySelector('[data-skip=\"{step}\"]');if(b)b.click();return 1}})()")
-                time.sleep(0.4)
-            self.js("location.href = './'")
-            wait(lambda: self.js("document.readyState + location.pathname") == "complete/", 20, 0.5)
+        if not str(self.js("location.pathname")).endswith("/welcome"):
+            return
+
+        def state(step: str) -> str:
+            try:
+                return str(self.api("/api/onboarding")["steps"][step]["state"])
+            except (OSError, KeyError, ValueError, TypeError):
+                return "?"
+        # The Skip button of a row is there only when the page has drawn it (the model row waits for its probe), and
+        # the office opens only when no row is open: click each Skip until the app itself says the row is closed.
+        for step in ("demo", "model", "you", "first"):
+            for _ in range(30):
+                if state(step) != "todo":
+                    break
+                self.js(f"(function(){{var b=document.querySelector('[data-skip=\"{step}\"]');if(b&&!b.disabled)b.click();return 1}})()")
+                time.sleep(1.0)
+        self.steps = {step: state(step) for step in ("demo", "model", "you", "first")}
+        self.js("location.href = './'")
+        wait(lambda: self.js("document.readyState + location.pathname") == "complete/", 20, 0.5)
 
     def quit(self) -> None:
         i = self.info()
@@ -125,7 +139,8 @@ def one_start(app: App, out: Path, name: str, expect: str) -> Dict[str, Any]:
     time.sleep(1.0)
     shot = out / f"{name}.png"
     subprocess.run(["screencapture", "-x", str(shot)], timeout=60)
-    seen = {"loaded": loaded, "bar": str(bar or ""), "link": app.js("(document.querySelector('#update-bar a')||{}).href||''"),
+    seen = {"loaded": loaded, "page": app.js("location.pathname"), "first_run_rows": app.steps,
+            "bar": str(bar or ""), "link": app.js("(document.querySelector('#update-bar a')||{}).href||''"),
             "api": app.api("/api/update") if loaded else {}, "shot": shot.name if shot.exists() else "none",
             "version": (app.log().split("Ymir ", 1)[-1].split(" ", 1)[0] if "Ymir " in app.log() else ""),
             "log": [ln for ln in app.log().splitlines() if "update" in ln.lower()][-4:]}
