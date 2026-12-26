@@ -1,0 +1,20 @@
+/* The mark itself has one look for all plugins (mk.css). Here: only where the proof plugin puts it. */
+.xp-inline{margin:0 2px 0 5px}
+.xp-row{display:flex;flex-wrap:wrap;gap:6px 12px;margin:5px 0 0}
+.xp-row:empty{display:none}
+.xp-panel{margin:8px 0 2px;border:1px solid var(--line);border-left:3px solid var(--sage);border-radius:9px;padding:8px 10px;background:var(--surface);font-size:12.5px;max-width:720px}
+.xp-panel[data-state=contradicted],.xp-panel[data-state=not_in_trace]{border-left-color:var(--cs-bad)}
+.xp-panel[data-state=covered],.xp-panel[data-state=covered_earlier]{border-left-color:var(--cs-accent)}
+.xp-panel[data-state=cannot_tell]{border-left-color:var(--cs-warn)}
+.xp-h{display:flex;gap:8px;align-items:flex-start}
+.xp-q{flex:1;font-style:italic;color:var(--ink)}
+.xp-s{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0;color:var(--moss)}
+.xp-s b{font-variant-numeric:tabular-nums;color:var(--ink)}
+.xp-n{color:var(--sage)}
+.xp-calls{margin:4px 0 6px;padding-left:34px;max-height:220px;overflow:auto}
+.xp-calls li{padding:1px 0}
+.xp-calls li[data-failed="1"] code{color:var(--cs-bad)}
+.xp-calls code{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+.xp-does{color:var(--sage)}
+.xp-f{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.xp-why{color:var(--moss)}
