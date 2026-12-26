@@ -53,10 +53,12 @@ class PluginCase(unittest.TestCase):
         plugins.reset()
         self.probe = make_probe()
         llm.reset_script()
+        plugins.forget()
         self.c = store.connect()
         self.budget = worker.Budget()
 
     def tearDown(self) -> None:
+        plugins.forget()
         llm.set_responder(None)
         self.c.close()
         sys.modules.pop(PROBE, None)
@@ -261,6 +263,37 @@ class SwitchTest(PluginCase):
             self.assertEqual(plugins.text("plugins.off", name="ledger", how="env"), "ledger stopped (env).")
         self.assertEqual(plugins.watch(self.c), [])      # said once
         self.assertEqual(plugins.events(self.c)[0]["how"], "unknown")
+
+    def test_0_A19e_both_meta_keys_set_by_sqlite_is_said(self):
+        """One UPDATE of the list AND of the row that says what ran last: a running worker still knows what ran,
+        from its own memory."""
+        plugins.switch(self.c, "checklist", True)
+        self.assertEqual(plugins.watch(self.c), [])
+        self.c.execute("UPDATE meta SET v='[]' WHERE k IN (?,?)", (plugins.META_KEY, plugins.SEEN_KEY))
+        plugins.reset()
+        self.assertEqual(plugins.configured(), [])
+        self.assertEqual(plugins.watch(self.c), [{"plugin": "checklist", "op": "off", "how": "unknown"}])
+        (m,) = store.children(self.c, None)
+        self.assertEqual((m["meta"]["plugin_off"], m["meta"]["how"]), ("checklist", "unknown"))
+        self.assertEqual([(e["op"], e["how"]) for e in plugins.events(self.c)], [("off", "unknown"), ("on", "app")])
+
+    def test_a_switch_by_the_window_in_another_process_is_not_said(self):
+        plugins.switch(self.c, "checklist", True)
+        self.assertEqual(plugins.watch(self.c), [])                     # the worker's look
+        plugins._mine.clear()
+        plugins.switch(self.c, "checklist", False)                       # the server, as another process
+        plugins._mine.clear()
+        plugins._listed["at"] = 0.0
+        self.assertEqual(plugins.watch(self.c), [])
+        self.assertEqual(store.children(self.c, None), [])
+
+    def test_the_first_look_of_a_new_worker_starts_from_the_database_row(self):
+        plugins.switch(self.c, "checklist", True)
+        plugins.watch(self.c)
+        plugins.forget()                                                 # the worker stops
+        self.c.execute("UPDATE meta SET v='[]' WHERE k=?", (plugins.META_KEY,))
+        plugins.reset()
+        self.assertEqual(plugins.watch(self.c), [{"plugin": "checklist", "op": "off", "how": "unknown"}])
 
     def test_0_A19_a_plugin_switched_off_by_the_environment_is_said_in_general(self):
         plugins.switch(self.c, "checklist", True)

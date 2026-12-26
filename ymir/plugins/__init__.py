@@ -75,6 +75,9 @@ _lock = threading.Lock()
 _loaded: Dict[Tuple[str, ...], List[ModuleType]] = {}
 _schemas: set = set()
 _listed: Dict[str, Any] = {"at": 0.0, "home": "", "names": []}
+# What this process itself saw and did, per office folder. A shell can edit the database; it cannot edit this.
+_ran: Dict[str, Dict[str, Any]] = {}     # home -> {"names": what ran at this process's last look, "at": when}
+_mine: Dict[str, set] = {}               # home -> {(name, op)} that the window switched through this process since
 _warned: set = set()
 
 
@@ -272,6 +275,7 @@ def switch(c: Any, name: str, on: bool) -> Dict[str, Any]:
         c.execute("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
                   (META_KEY, json.dumps(names)))
         _event(c, name, "on" if on else "off", "app")
+        _mine.setdefault(str(_store().home()), set()).add((name, "on" if on else "off"))
         _listed["at"] = 0.0
         if os.environ.get("YMIR_PLUGINS") is None:        # what runs changed, and the window did it
             c.execute("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
@@ -286,24 +290,38 @@ def short_name(mod: str) -> str:
 def watch(c: Any) -> List[Dict[str, Any]]:
     """Compare what runs now with what ran at the last look. A change that no window made is an event with how =
     env (YMIR_PLUGINS is set) or unknown, and a plugin that went off that way is said in #general. The worker
-    calls this at start and on its ticker."""
+    calls this at start and on its ticker.
+
+    "The last look" is this process's own memory. The row in the database (SEEN_KEY) is used only for the first
+    look of a process: a program that sets both the list and that row cannot make a running worker forget what
+    ran. A switch by the window is known from this process's memory, or (when the server is another process) from
+    an 'app' event that is newer than the last look."""
     ensure(c, SCHEMA)
+    home = str(_store().home())
     now_on = sorted(short_name(n) for n in configured())
-    r = c.execute("SELECT v FROM meta WHERE k=?", (SEEN_KEY,)).fetchone()
-    try:
-        before = sorted(json.loads(r[0])) if r else None
-    except ValueError:
-        before = None
-    if before == now_on:
-        return []
+    mem = _ran.get(home)
+    if mem is None:
+        r = c.execute("SELECT v FROM meta WHERE k=?", (SEEN_KEY,)).fetchone()
+        try:
+            before, since = (sorted(json.loads(r[0])) if r else None), 0.0
+        except ValueError:
+            before, since = None, 0.0
+    else:
+        before, since = mem["names"], mem["at"]
+    mine = _mine.pop(home, set())
+    _ran[home] = {"names": now_on, "at": time.time()}
     c.execute("INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
               (SEEN_KEY, json.dumps(now_on)))
-    if before is None:
-        before = []
+    if before is None or before == now_on:
+        return []
     how = "env" if os.environ.get("YMIR_PLUGINS") is not None else "unknown"
     out = []
     for name in sorted(set(before) ^ set(now_on)):
         op = "on" if name in now_on else "off"
+        if (name, op) in mine or (mem is not None and c.execute(
+                "SELECT 1 FROM plugin_events WHERE plugin=? AND op=? AND how='app' AND ts>=?",
+                (name, op, since)).fetchone()):
+            continue                              # the window did it
         _event(c, name, op, how)
         if op == "off":
             _say(c, name, how)
@@ -437,3 +455,9 @@ def reset() -> None:
         _schemas.clear()
         _warned.clear()
         _listed.update(at=0.0, home="", names=[])
+
+
+def forget() -> None:
+    """Forget what this process saw run (tests that play a new process)."""
+    _ran.clear()
+    _mine.clear()
