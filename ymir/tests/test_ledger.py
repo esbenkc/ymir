@@ -827,7 +827,7 @@ class ReviewTest(LedgerCase):
         r = self.only(self.new_rows(before), op="changed", origin="turn")
         self.assertEqual(([w["job"] for w in r["who"]], "announced" in r["note"]), ([t["job"]], False))
 
-    def test_a_state_row_rewritten_in_the_database_before_the_turn_ends_is_damage_and_the_change_is_shown(self):
+    def test_6_A11d_a_state_row_rewritten_in_the_database_before_the_turn_ends_is_damage_and_the_change_is_shown(self):
         """The agent cuts 3 rows and writes the new hash into the ledger's own table, so the look would find
         nothing new. The worker's memory of its last look does not agree with the table."""
         cut = "".join(ROWS.splitlines(True)[:5] + ROWS.splitlines(True)[8:])
@@ -988,10 +988,10 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sorted(used - set(slots)), [])
         for prefix, names in (("ledger.error.", ("not_full_path", "not_found", "own_files", "too_many_files", "not_watched",
                                                  "bad_side", "no_version", "copy_gone", "no_copy", "bad_seal", "bad_pattern",
-                                                 "not_sealed")),
+                                                 "not_sealed", "changed_again")),
                               ("ledger.state.", ("CHANGED_IN_TURN", "CHANGED_OUTSIDE_TURN", "TWO_TURNS", "NEW_FILE", "DELETED",
                                                  "RESTORED_BY_HUMAN", "HASH_ONLY", "TRIMMED_BY_SYSTEM", "LEDGER_DAMAGED",
-                                                 "LIMIT", "WATCH_ADDED", "WATCH_REMOVED", "COPY_GONE", "SEALED",
+                                                 "LIMIT", "WATCH_ADDED", "WATCH_REMOVED", "COPY_GONE", "SEALED", "TRIM_BY_LESSON", "CHANGED_BY_HUMAN", "CHANGED_BY_SYSTEM",
                                                  "SEAL_BROKEN", "UNSEALED")),
                               ("ledger.damaged.", ("copy", "rows")), ("ledger.diff.", ("binary", "no_copy"))):
             for n in names:

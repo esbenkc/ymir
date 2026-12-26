@@ -54,8 +54,11 @@
     if (r.op === "sealed") return ["SEALED", "ok"];
     if (r.op === "unsealed") return ["UNSEALED", "warn"];
     if (r.note.sealed) return ["SEAL_BROKEN", "bad"];          // changed after its seal: louder than a plain change
+    if (r.note.trim_loss) return ["TRIM_BY_LESSON", "bad"];    // one long lesson pushed the old memory lines out
+    if (r.note.announced) return [r.origin === "human" ? "CHANGED_BY_HUMAN" : "CHANGED_BY_SYSTEM", "ok"];
     // a loss = a file deleted, or lines removed that the system did not trim itself; not counted = it may be one
-    const loss = r.op === "deleted" || (r.removed || 0) - (r.note.trimmed || []).length > 0;
+    const trimmed = r.note.trim_loss ? 0 : (r.note.trimmed || []).length;
+    const loss = r.op === "deleted" || (r.removed || 0) - trimmed > 0;
     const unknown = r.op === "changed" && r.removed == null;
     if (r.origin === "outside") return ["CHANGED_OUTSIDE_TURN", loss ? "bad" : "warn"];
     if (r.who.length > 1) return ["TWO_TURNS", loss ? "bad" : "warn"];
@@ -76,9 +79,11 @@
     const gap = r.since && r.ts - r.since > 90;                 // no look for a while: say between when and when
     const box = el("div", { class: "xl-diff", hidden: true });
     const canDiff = ["new", "changed", "deleted", "restored"].includes(r.op);
+    const gone = r.op === "deleted" || r.op === "damaged";
+    const kept = gone ? 0 : r.old.lines && r.removed != null ? Math.max(0, 1 - r.removed / r.old.lines) : 1;
     const out = el("div", { class: "xl-row", "data-state": state, "data-tone": tone, "data-id": r.id },
       el("div", { class: "xl-l1" },
-        el("span", { class: "cs-badge", "data-tone": tone, text: t("ledger.state." + state) }),
+        mk(tone === "good" ? "add" : tone, gone ? "0" : kept.toFixed(2), t("ledger.state." + state), state),
         el("span", { class: "xl-name", title: r.path, text: r.name }),
         counted ? el("span", { class: "xl-n" },
           r.added ? el("span", { class: "xl-add", text: `+${r.added}` }) : null,
@@ -86,8 +91,10 @@
         second ? el("span", { class: "cs-badge", "data-state": second, text: t("ledger.state." + second) }) : null,
         noCopy && !r.old.gone ? el("span", { class: "cs-badge", "data-tone": "warn", "data-state": "HASH_ONLY", text: t("ledger.state.HASH_ONLY") }) : null,
         noCopy && r.old.gone ? el("span", { class: "cs-badge", "data-tone": "bad", "data-state": "COPY_GONE", text: t("ledger.state.COPY_GONE") }) : null,
-        (r.note.trimmed || []).length ? el("span", { class: "cs-badge", "data-state": "TRIMMED_BY_SYSTEM",
+        (r.note.trimmed || []).length && !r.note.trim_loss ? el("span", { class: "cs-badge", "data-state": "TRIMMED_BY_SYSTEM",
           text: t("ledger.state.TRIMMED_BY_SYSTEM", { n: r.note.trimmed.length }) }) : null,
+        r.note.trim_loss ? el("span", { class: "cs-badge", "data-tone": "bad", "data-state": "TRIM_WORDS",
+          text: t("ledger.row.trim_loss", { words: r.note.trim_words, lines: r.note.trimmed.length }) }) : null,
         el("time", { class: "xl-t", text: when(r.ts) })),
       el("div", { class: "xl-l2" },
         who.length ? el("span", { class: "xl-by" }, t("ledger.row.ran"), " ", ...who.flatMap((w, i) => i ? [", ", w] : [w])) : null,
@@ -122,6 +129,12 @@
     return b;
   }
 
+  // The shared mark element (the look is in mk.css, one file for all plugins). f = a fraction from 0 to 1.
+  function mk(tone, f, label, state, extra) {
+    return el("span", Object.assign({ class: "mk k-chg", role: "img", "aria-label": label, "data-t": tone, "data-state": state, style: `--f:${f}` }, extra || {}),
+      el("i", { class: "g" }), el("b", { class: "l", text: label }));
+  }
+
   function restoreBtn(r, side) {
     const b = el("button", { type: "button", class: "cs-btn sm outline xl-restore", text: t("ledger.row.restore") });
     let armed = false;
@@ -129,6 +142,7 @@
       if (!armed) { armed = true; b.textContent = t("ledger.row.restore_sure"); b.classList.add("danger"); return; }
       b.disabled = true;
       const res = await post("restore", { id: r.id, side });
+      if (res.status === 200 && res.data.ok === false) { await open({ path: r.path }); say(t("ledger.error." + res.data.error)); return; }
       if (res.status === 200) return open({ path: r.path });     // the file's whole history, with the new row on top
       b.textContent = res.status === 403 ? t("ledger.window_only") : (res.data.error ? t("ledger.error." + res.data.error) : t("ledger.failed"));
     });
@@ -163,10 +177,11 @@
         onclick: async () => { await post("check"); load(); } }),
       el("button", { type: "button", class: "cs-btn icon", "aria-label": t("ledger.close"), title: t("ledger.close"), text: "\u00d7", onclick: close }));
     const filt = el("div", { class: "xl-filter", id: "xl-filter", hidden: true });
+    const alert = el("div", { class: "xl-alert", id: "xl-alert", role: "alert", hidden: true });
     const watch = el("details", { class: "xl-watch", id: "xl-watch" }, el("summary", { text: t("ledger.watch.title") }), el("div", { id: "xl-watch-b" }));
     watch.addEventListener("toggle", () => { if (watch.open) loadWatch(); });
     panel = el("div", { class: "modal xl", id: "xl-panel", hidden: true },
-      el("div", { class: "modal-p xl-p", role: "dialog", "aria-modal": "true", "aria-label": t("ledger.title") }, head, filt, watch, list,
+      el("div", { class: "modal-p xl-p", role: "dialog", "aria-modal": "true", "aria-label": t("ledger.title") }, head, alert, filt, watch, list,
         el("button", { type: "button", class: "cs-btn sm ghost", id: "xl-more", hidden: true, text: t("ledger.more"), onclick: () => load(true) })));
     panel.addEventListener("click", (e) => { if (e.target === panel) close(); });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) close(); });
@@ -174,11 +189,13 @@
     return panel;
   }
   function close() { panel.hidden = true; }
-  function open(f) { filter = f || {}; build().hidden = false; load(); }
+  function open(f) { filter = f || {}; build().hidden = false; return load(); }
+  function say(text) { const s = document.getElementById("xl-alert"); s.textContent = text; s.hidden = !text; }
 
   let oldest = 0;
   async function load(more) {
     const list = document.getElementById("xl-list");
+    say("");
     const params = Object.assign({ limit: 50 }, filter, more && oldest ? { before: oldest } : {});
     let d;
     try { d = await get("rows", params); } catch (e) { list.replaceChildren(el("div", { class: "xl-none", text: t("ledger.failed") })); return; }
@@ -213,7 +230,8 @@
       if (res.status === 200) load();
     };
     put(box,
-      el("div", { class: "xl-facts", text: t("ledger.watch.caps", { file: d.file_cap_mb, store: d.store_cap_mb, max: d.max_files, every: d.look_every_s }) }),
+      el("div", { class: "xl-facts", text: t("ledger.watch.caps", { file: d.file_cap_mb, store: d.store_cap_mb, max: d.max_files, every: d.look_every_s,
+        skipped: d.skipped_folders.join(", "), trim: d.trim_words }) }),
       ...d.paths.map((p) => el("div", { class: "xl-w", "data-always": p.always ? "1" : "0" },
         el("span", { class: "xl-name", title: p.path, text: p.name }),
         el("span", { class: "xl-sz", text: p.files ? `${p.files} \u00b7 ${size(p.bytes)}` : "" }),
@@ -270,16 +288,13 @@
       for (const msg of document.querySelectorAll(`.msg[data-id="${id}"] .m-c`)) {
         if (msg.querySelector(":scope > .xl-mark")) continue;
         const loss = m.removed > 0 || m.deleted > 0;
-        // --f: the part that was kept (1 = nothing removed), for a look that draws a fraction
+        // --f: the part that was kept (1 = nothing removed); a deleted file is the full disc (--f:0)
         const total = (m.removed || 0) + (m.added || 0);
-        const chip = el("span", { class: "mk k-chg xl-mark", role: "button", tabindex: "0", "data-t": loss ? "bad" : m.added ? "add" : "warn",
-          "data-shared": m.shared ? "1" : "0", "data-sealed": m.sealed ? "1" : "0", style: `--f:${total ? (1 - (m.removed || 0) / total).toFixed(2) : 1}`,
-          title: t("ledger.mark.title"), onclick: (e) => { e.stopPropagation(); open({ msg: id }); } },
-          el("i", { class: "g", "data-s": "\u0394" }),
-          el("b", { class: "l" }, t("ledger.mark", { n: m.rows }),
-            m.added ? el("span", { class: "xl-add", text: ` +${m.added}` }) : null,
-            m.removed ? el("span", { class: "xl-rem", text: ` \u2212${m.removed}` }) : null,
-            m.sealed ? el("span", { class: "xl-rem", text: " " + t("ledger.mark.sealed") }) : null));
+        const label = t("ledger.mark", { n: m.rows }) + (m.added ? ` +${m.added}` : "") + (m.removed ? ` \u2212${m.removed}` : "")
+          + (m.sealed ? " " + t("ledger.mark.sealed") : "");
+        const chip = mk(loss ? "bad" : m.added ? "add" : "warn", m.deleted ? "0" : total ? (1 - (m.removed || 0) / total).toFixed(2) : "1", label, "MARK",
+          { class: "mk k-chg xl-mark", role: "button", tabindex: "0", "data-shared": m.shared ? "1" : "0", "data-sealed": m.sealed ? "1" : "0",
+            title: t("ledger.mark.title"), onclick: (e) => { e.stopPropagation(); open({ msg: id }); } });
         const body = msg.querySelector(":scope > .m-b");
         if (body) body.after(chip); else msg.append(chip);
       }
