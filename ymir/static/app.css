@@ -825,7 +825,8 @@ html.notch .barrow .fx.gen{display:inline-flex;flex:none;margin-right:6px}
 html.notch .fx{border:0;background:none;max-width:150px;font-size:12px;color:#8e8e93}
 html.notch .fx:hover,html.notch .fx.on,html.notch .fx.n .fx-n,html.notch .fx.w{color:#fff;background:none}
 html.notch .fx.on .fx-n{text-decoration:underline;text-decoration-color:var(--cs-accent);text-underline-offset:3px}
-html.notch .fx-b{padding:5px 9px 5px 6px;gap:5px;border-radius:6px}
+html.notch .fx-b{padding:1px 9px 1px 6px;gap:5px;border-radius:6px}
+html.notch .fx-n{line-height:1.4;padding:2px 0 4px}   /* room for g and y and for the line under the open thread */
 html.notch .barrow .fx:not([hidden]){counter-increment:nk}
 html.notch .barrow .fx-b::before{content:"⌘" counter(nk);font:500 9.5px/1 ui-monospace,"SF Mono",Menlo,monospace;color:#636366;margin-right:1px}
 html.notch .fx-x{display:inline-block;width:0;padding:0;overflow:hidden;opacity:0;color:#8a8a8a;font-size:13px;transition:width .12s,opacity .12s}
