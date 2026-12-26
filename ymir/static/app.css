@@ -900,7 +900,9 @@ html.notch .cbox.sent textarea::placeholder{color:transparent;-webkit-text-fill-
 html.notch .fx.rc .fx-d{background:none;box-shadow:inset 0 0 0 1px #636366}
 html.notch .fx.rc.w .fx-d{background:var(--cs-accent);box-shadow:none}
 .notchpill img.pk-av{border-radius:7px}
-.notchpill .pk-t.two .pk-s{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.notchpill .nb{white-space:nowrap}
+html.notch #no-model .cs-btn{display:none}
+.notchpill .pk-t.two .pk-s{white-space:normal;text-wrap:balance;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 html.notch[data-notch=peek] .notchpill .pk:has(.two){height:54px;align-items:flex-start}
 
 /* ---- Settings (the Mac app, Cmd-comma): in the place of the thread pane. One grouped list of rows; a switch acts

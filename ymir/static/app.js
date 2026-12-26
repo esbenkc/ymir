@@ -377,7 +377,7 @@
       else if ((m = /^c(\d+)$/.exec(hs))) { setView({ kind: "channel", id: Number(m[1]) }); setPane(null); }
       else if ((m = /^t(\d+)$/.exec(hs))) await openNode(Number(m[1]), null, seq);
       else if ((m = /^m(\d+)$/.exec(hs))) await locate(Number(m[1]), seq);
-      else if (hs === "settings") { setPane(null); await openSettings(seq); }
+      else if (hs === "settings") { setView(S.view); setPane(null); await openSettings(seq); }
       else if ((m = /^s=(.*)$/.exec(hs))) {
         S.search.q = m[1];
         $("#q").value = m[1];
@@ -2086,7 +2086,8 @@
     notchPill().querySelector(".pk").replaceChildren(face, h("span", { class: `pk-t${two ? " two" : ""}` },
       h("span", { class: "pk-h" }, h("b", { text: name }), place ? h("span", { text: ` · ${place}` }) : null,
         notchKey && !two ? h("kbd", { text: "⌥Space" }) : null),
-      h("span", { class: "pk-s", text: line })));
+      // A word with a hyphen (a key name such as Cmd-comma) stays on one line.
+      h("span", { class: "pk-s" }, two ? line.split(" ").flatMap((w, i) => [i ? " " : null, w.includes("-") ? h("span", { class: "nb", text: w }) : w]) : line)));
   }
 
   function notchPeek() {
@@ -2868,6 +2869,7 @@
   };
   document.addEventListener("keydown", (e) => {
     if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === "KeyM") {
+      if (NOTCH) return;                                               // no dictation in the notch: it never asks for the microphone
       e.preventDefault();
       const c = VOICE.rec ? VOICE.comp : (S.pane && S.pane.id != null ? PANE : MAIN);
       VOICE.toggle(c);

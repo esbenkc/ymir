@@ -308,6 +308,18 @@ def _cocoa() -> Dict[str, Any]:
         def accessibilitySubrole(self) -> Any:
             return AppKit.NSAccessibilitySystemFloatingWindowSubrole      # window tilers leave it alone
 
+        def performKeyEquivalent_(self, event: Any) -> bool:
+            # While you type in the island, the menu bar shows the name of the app you came from, but a key would
+            # go to Ymir's own menu. So Cmd-Q, Cmd-H and Cmd-W fold the island here: they never quit, hide or close
+            # the office from under another app.
+            owner = getattr(self, "owner", None)
+            flags = event.modifierFlags() & AppKit.NSEventModifierFlagDeviceIndependentFlagsMask
+            if owner is not None and flags == AppKit.NSEventModifierFlagCommand \
+                    and str(event.charactersIgnoringModifiers() or "").lower() in ("q", "h", "w"):
+                owner.guard(owner.collapse)
+                return True
+            return objc.super(YmirNotchPanel, self).performKeyEquivalent_(event)
+
         def sendEvent_(self, event: Any) -> None:
             # A click on the island always gives it the keyboard, so Esc and Cmd-J work after any click.
             owner = getattr(self, "owner", None)
@@ -1343,6 +1355,7 @@ class Controller:
         self.notch: Optional[Notch] = None
         self.seen_notch = False
         self.menu_target: Any = None
+        self.watch: Any = None
 
     def notch_here(self) -> bool:
         """This Mac has a notch right now (or the smoke test says so with a size)."""
@@ -1392,6 +1405,14 @@ class Controller:
     def _apply(self) -> None:
         try:
             self.menu()
+            if self.watch is None:
+                # The screens changed (the lid opened, a screen was plugged in): work the default out again, so a
+                # MacBook that started with its lid closed gets its notch without a restart.
+                import AppKit
+                import Foundation
+                self.watch = Foundation.NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
+                    AppKit.NSApplicationDidChangeScreenParametersNotification, None,
+                    Foundation.NSOperationQueue.mainQueue(), lambda n: self._apply())
         except Exception as e:  # noqa: BLE001
             log.error("no Settings item in the app menu: %r", e)
         n: Optional[Notch] = None
