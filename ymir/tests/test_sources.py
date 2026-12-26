@@ -219,7 +219,7 @@ class WhoSaidItTest(SourcesCase):
         self.assertEqual(seen["file"], before.replace(mine[0], b""))            # out before the model ran;
         self.assertEqual(f.read_bytes(), before.replace(mine[0], b""))          # the other lines: the same bytes
         d = self.rule("sol", lesson)
-        self.assertEqual((d["line"], d["gone_at"], d["gone_why"]), (mine[0].decode().rstrip("\n"), None, ""))
+        self.assertEqual((d["line"], d["gone_at"], d["gone_why"]), (mine[0].decode().rstrip("\r\n"), None, ""))
         self.assertEqual((d["pending"], d["came_back"]), (None, 0))             # done, and not "removed by hand"
         self.assertIsNotNone(d["out_at"])
         with f.open("a") as out:                                                # the agent writes it back by hand
@@ -820,8 +820,8 @@ class NoLostLessonTest(SourcesCase):
         self.start("sol")                                                       # Sol's own turn makes its file match
         self.assertEqual(self.file("sol").splitlines(), [x for x in files[str(agents.memory_file("sol"))].decode()
                                                          .splitlines() if "Crash" not in x and "changelog" not in x])
-        self.assertEqual({k: v for k, v in self.all_files().items() if "/sol/" not in k},
-                         {k: v for k, v in files.items() if "/sol/" not in k})  # and no other agent's file
+        others = lambda d: {k: v for k, v in d.items() if Path(k).parent.name != "sol"}     # noqa: E731
+        self.assertEqual(others(self.all_files()), others(files))               # and no other agent's file
         self.assertEqual([r["pending"] for r in self.rules("sol")], [None] * len(self.rules("sol")))
 
     def test_1_A19_a_route_that_tries_to_write_is_refused(self):
