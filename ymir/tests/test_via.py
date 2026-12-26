@@ -208,19 +208,27 @@ class KeyTests(ViaCase):
         r = await self.client.get(f"/window?code={got['code']}", allow_redirects=False)
         self.assertEqual(r.status, 403)
 
-    def test_the_link_is_printed_on_a_terminal_only(self):
-        for tty, shown in ((True, True), (False, False)):
+    def test_0_A18_the_link_is_printed_on_a_plain_terminal_only(self):
+        """Not into a file, and not inside tmux or screen, where another program of the same user reads the pane
+        (tmux capture-pane) and sends it Enter (tmux send-keys)."""
+        cases = [({}, True, True), ({}, False, False), ({"TMUX": "/tmp/tmux-501/default,9,0"}, True, False),
+                 ({"TMUX_PANE": "%3"}, True, False), ({"STY": "4242.pts-0.host"}, True, False)]
+        for env, tty, shown in cases:
             out = io.StringIO()
             out.isatty = lambda tty=tty: tty                                          # type: ignore[method-assign]
             server.window_reset()
             with mock.patch.object(server.web, "run_app"), mock.patch.object(server, "bind"), \
                     mock.patch.object(server.logging, "basicConfig"), redirect_stdout(out), \
-                    mock.patch.object(server.sys, "stdin", io.StringIO("")) as stdin:
+                    mock.patch.object(server.sys, "stdin", io.StringIO("\n\n")) as stdin, \
+                    mock.patch.object(server.threading, "Thread") as thread, mock.patch.dict(os.environ, env):
+                for k in {"TMUX", "TMUX_PANE", "STY"} - set(env):
+                    os.environ.pop(k, None)
                 stdin.isatty = lambda tty=tty: tty                                    # type: ignore[method-assign]
                 self.assertEqual(server.main(["--no-worker"]), 0)
-            self.assertEqual("/window?code=" in out.getvalue(), shown)
-            self.assertEqual(len(server._window["codes"]), 1 if shown else 0)         # no terminal: no code is made
+            self.assertEqual("/window?code=" in out.getvalue(), shown, (env, tty))
+            self.assertEqual(len(server._window["codes"]), 1 if shown else 0)         # not shown: no code is made
             self.assertEqual(server.window_armed(), shown)
+            self.assertEqual(thread.called, shown, (env, tty))                        # nothing reads Enter either
 
     def test_an_agents_shell_does_not_get_the_token(self):
         seen = {}

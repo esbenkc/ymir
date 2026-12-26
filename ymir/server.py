@@ -209,6 +209,14 @@ def window_page(key: str, to: str = "./") -> web.Response:
                         content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
 
 
+def window_terminal() -> bool:
+    """`ymir serve` may print a window link here and read Enter for a new one: only on a real terminal of the user.
+    Not when the output goes to a file (an agent can read a file), and not inside tmux or screen: there another
+    program of the same user can read the pane and send it keys (tmux capture-pane, tmux send-keys)."""
+    return (sys.stdout.isatty() and sys.stdin.isatty()
+            and not any(os.environ.get(k) for k in ("TMUX", "TMUX_PANE", "STY")))
+
+
 async def h_window_code(req: web.Request) -> web.Response:
     """POST /api/window/code, from the app window only: a new one-time code, so the user can make another tab or
     device the window (open /window?code=C there)."""
@@ -1225,7 +1233,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if token():
         line += f"\nLogin link: {url}login?token={quote(token(), safe='')}"
     print(line, flush=True)
-    if sys.stdout.isatty() and sys.stdin.isatty():
+    if window_terminal():
         # Never into a log file: an agent can read a file, and the code is the human's. A code dies after CODE_LIFE,
         # so Enter in this terminal prints a new link.
         def link() -> None:
