@@ -1,0 +1,45 @@
+/* The ledger's look: a plain first version on the app's own colours. The marks' final look is a later step. */
+.xl .xl-p{width:min(920px,96vw);max-height:88vh;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.xl-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.xl-head h2{margin:0;font-size:17px;flex:0 0 auto}
+.xl-status{flex:1 1 200px;color:var(--moss);font-size:12.5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
+.xl-filter{display:flex;align-items:center;gap:8px;color:var(--moss);font-size:13px}
+.xl-list{overflow:auto;display:flex;flex-direction:column;gap:6px;min-height:120px;padding-right:2px}
+.xl-row{border:1px solid var(--line);border-left-width:3px;border-radius:9px;padding:8px 10px;background:var(--surface)}
+.xl-row[data-tone=bad]{border-left-color:var(--cs-bad)}
+.xl-row[data-tone=good]{border-left-color:var(--cs-good)}
+.xl-row[data-tone=warn]{border-left-color:var(--cs-warn)}
+.xl-row[data-tone=ok]{border-left-color:var(--cs-ok)}
+.xl-l1,.xl-l2{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.xl-l2{margin-top:4px;color:var(--moss);font-size:12.5px}
+.xl-name{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46ch;color:var(--ink)}
+.xl-n{display:inline-flex;gap:6px;font-variant-numeric:tabular-nums;font-weight:600;font-size:13px}
+.xl-add{color:var(--cs-good)}
+.xl-rem{color:var(--cs-bad)}
+.xl-t{margin-left:auto;color:var(--sage);font-size:12px;font-variant-numeric:tabular-nums}
+.xl-who{color:var(--cs-accent);text-decoration:none;font-weight:600}
+.xl-sz{color:var(--sage);font-variant-numeric:tabular-nums}
+.xl-open{margin-left:auto}
+.xl-restore.danger{color:var(--cs-bad)}
+.xl-diff{margin-top:8px}
+.xl-pre{margin:0;max-height:320px;overflow:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--cs-faint);border-radius:8px;padding:6px 0}
+.xl-ln{display:flex;gap:6px;padding:0 10px;white-space:pre}
+.xl-tag{flex:0 0 1ch;color:var(--sage)}
+.xl-ln[data-t="-"]{background:color-mix(in srgb,var(--cs-bad) 14%,transparent)}
+.xl-ln[data-t="+"]{background:color-mix(in srgb,var(--cs-good) 14%,transparent)}
+.xl-ln[data-t="t"]{background:color-mix(in srgb,var(--sage) 18%,transparent)}
+.xl-ln[data-t="@"]{color:var(--sage)}
+.xl-trim{margin-left:8px}
+.xl-none,.xl-facts,.xl-say{color:var(--moss);font-size:12.5px;padding:4px 0}
+.xl-say:not(:empty){color:var(--cs-bad)}
+.xl-watch summary{cursor:pointer;color:var(--moss);font-size:13px}
+.xl-w{display:flex;align-items:center;gap:8px;padding:3px 0}
+.xl-w .xl-name{flex:1;max-width:none}
+.xl-add-f{display:flex;gap:8px;margin-top:6px}
+.xl-add-f .cs-in{flex:1}
+.xl-nav[data-damaged="1"] .nav-b{background:var(--cs-bad);color:#fff}
+.xl-mark{display:inline-flex;align-items:center;gap:5px;margin:4px 0 0;align-self:flex-start;width:fit-content;padding:1px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface);
+  color:var(--moss);font:inherit;font-size:12px;cursor:pointer;font-variant-numeric:tabular-nums}
+.xl-mark:hover{background:var(--hover)}
+.xl-mark[data-tone=bad]{border-color:color-mix(in srgb,var(--cs-bad) 45%,transparent)}
+.xl-mark-d{font-weight:700}

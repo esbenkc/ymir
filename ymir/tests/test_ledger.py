@@ -122,6 +122,7 @@ class HiddenChangeTest(LedgerCase):
         before = self.last_id()
         t = self.turn("sol", DROP_3)
         r = self.only(self.new_rows(before), path=str(self.csv), op="changed", origin="turn", removed=3, added=0)
+        self.assertEqual(r["name"], os.path.join("playtest", "sessions.csv"))
         self.assertEqual([(w["agent"], w["job"], w["msg"]) for w in r["who"]], [("sol", t["job"], t["msg"])])
         self.assertEqual([x for x in self.diff(r) if x[0] == "-"],
                          [["-", "p05,5,15"], ["-", "p06,6,16"], ["-", "p07,0,17"]])
@@ -281,9 +282,9 @@ class HiddenChangeTest(LedgerCase):
         self.turn("sol", f"import os; os.remove({str(ledger.blob_path(sha(ROWS)))!r})", reply="Tidied up.")
         d = self.only(self.new_rows(before), op="damaged", origin="system")
         self.assertEqual((d["note"]["what"], d["note"]["paths"]), ("copy", [str(self.csv)]))
-        self.assertFalse(self.rows(msg=t["msg"])[0]["old"]["kept"])
+        self.assertEqual((self.rows(msg=t["msg"])[0]["old"]["kept"], self.rows(msg=t["msg"])[0]["old"]["gone"]), (False, True))
         self.assertEqual(ledger.diff(self.c, {"id": r["id"]})["kind"], "no_copy")
-        with self.assertRaisesRegex(ValueError, "gone"):
+        with self.assertRaisesRegex(ValueError, "copy_gone"):
             ledger.restore(self.c, r["id"])
         self.assertEqual(ledger.status(self.c)["damaged"], 1)
         before = self.last_id()
@@ -306,7 +307,7 @@ class HiddenChangeTest(LedgerCase):
         p = ledger.blob_path(sha(ROWS))
         os.chmod(p, 0o644)
         p.write_text(ROWS.replace("p01,1,11", "p01,1,99"))           # the same size, other content
-        with self.assertRaisesRegex(ValueError, "gone"):
+        with self.assertRaisesRegex(ValueError, "copy_gone"):
             ledger.restore(self.c, self.rows(msg=t["msg"])[0]["id"])
         self.assertNotIn("p01,1,99", self.csv.read_text())
         self.assertEqual(self.rows(limit=1)[0]["op"], "damaged")
@@ -337,8 +338,10 @@ class HiddenChangeTest(LedgerCase):
             r = self.only(self.new_rows(before), op="changed", origin="turn")
             self.assertEqual((r["old"]["kept"], r["new"]["kept"], r["removed"]), (False, False, None))
             self.assertEqual(ledger.diff(self.c, {"id": r["id"]})["kind"], "no_copy")
-            with self.assertRaisesRegex(ValueError, "gone"):
+            self.assertEqual((r["old"]["gone"], self.rows(limit=1)[0]["op"]), (False, "changed"))
+            with self.assertRaisesRegex(ValueError, "no_copy"):
                 ledger.restore(self.c, r["id"])
+            self.assertEqual(ledger.status(self.c)["damaged"], 0)      # never kept is not damage
 
     def test_6_A13b_a_full_store_is_said_not_hidden(self):
         with mock.patch.object(ledger, "store_cap", lambda: 600):
@@ -465,13 +468,13 @@ class WatchTest(LedgerCase):
         self.assertEqual([(r["op"], r["origin"]) for r in got], [("changed", "outside"), ("watch_removed", "human")])
         self.turn("sol", DROP_3)
         self.assertEqual(len(self.new_rows(before)), 2)              # not watched any more: said by the row above
-        with self.assertRaisesRegex(ValueError, "not on the watch list"):
+        with self.assertRaisesRegex(ValueError, "not_watched"):
             ledger.watch_remove(self.c, str(self.data))
 
     def test_what_cannot_be_watched(self):
-        for bad, why in ((str(self.t / "nothing-here"), "no file or folder"), ("playtest", "no file or folder"),
-                         (str(self.home), "own files"), (str(self.t), "own files"),
-                         (str(ledger.root()), "own files"), ("charter:sol", "full path")):
+        for bad, why in ((str(self.t / "nothing-here"), "not_found"), ("playtest", "not_found"),
+                         (str(self.home), "own_files"), (str(self.t), "own_files"),
+                         (str(ledger.root()), "own_files"), ("charter:sol", "not_full_path")):
             with self.assertRaisesRegex(ValueError, why, msg=bad):
                 ledger.watch_add(self.c, bad)
         with mock.patch.object(ledger, "max_files", lambda: 1):
@@ -479,7 +482,7 @@ class WatchTest(LedgerCase):
             many.mkdir()
             (many / "a").write_text("1")
             (many / "b").write_text("2")
-            with self.assertRaisesRegex(ValueError, "more than 1 files"):
+            with self.assertRaisesRegex(ValueError, "too_many_files"):
                 ledger.watch_add(self.c, str(many))
 
     def test_files_past_the_limit_are_a_row_and_known_files_stay_watched(self):
@@ -558,11 +561,33 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
         r = await self.client.get("/api/x/ledger/status", params={"deep": "1"})
         self.assertTrue((await r.json())["chain_whole"])
         r = await self.client.post("/api/x/ledger/watch", json={"path": str(self.t / "none")})
-        self.assertEqual((r.status, await r.json()), (400, {"error": "there is no file or folder at this path"}))
+        self.assertEqual((r.status, await r.json()), (400, {"error": "not_found"}))
         r = await self.client.get("/api/x/ledger/diff", params={"id": "999"})
         self.assertEqual(r.status, 404)
         for f in ledger.UI:
             self.assertEqual((await self.client.get(f"/static/plugins/ledger/{f}")).status, 200, f)
+        page = await (await self.client.get("/")).text()
+        self.assertIn('<script src="static/plugins/ledger/ledger.js"></script>', page)
+
+    async def test_every_word_of_the_page_is_a_slot_in_the_strings_file(self):
+        import re
+        js = (ledger.STATIC / "ledger.js").read_text(encoding="utf-8")
+        slots = json.loads((ledger.STATIC / "strings.json").read_text(encoding="utf-8"))
+        used = set(re.findall(r't\("(ledger\.[A-Za-z_.]+[A-Za-z_])"', js))
+        self.assertGreater(len(used), 30)
+        self.assertEqual(sorted(used - set(slots)), [])
+        for prefix, names in (("ledger.error.", ("not_full_path", "not_found", "own_files", "too_many_files", "not_watched",
+                                                 "bad_side", "no_version", "copy_gone", "no_copy")),
+                              ("ledger.state.", ("CHANGED_IN_TURN", "CHANGED_OUTSIDE_TURN", "TWO_TURNS", "NEW_FILE", "DELETED",
+                                                 "RESTORED_BY_HUMAN", "HASH_ONLY", "TRIMMED_BY_SYSTEM", "LEDGER_DAMAGED",
+                                                 "LIMIT", "WATCH_ADDED", "WATCH_REMOVED", "COPY_GONE")),
+                              ("ledger.damaged.", ("copy", "rows")), ("ledger.diff.", ("binary", "no_copy"))):
+            for n in names:
+                self.assertIn(prefix + n, slots)
+        # no sentence in the script itself: a quoted string with two words in a row is a slot that was missed
+        text = re.sub(r"//.*", "", js)
+        loose = [m for m in re.findall(r'"([^"\n]*)"', text) if re.search(r"[A-Za-z]{3,} [a-z]{3,} [a-z]{2,}", m)]
+        self.assertEqual(loose, [])
 
     async def test_0_A4_0_A5_an_agent_shell_cannot_take_a_path_off_the_list_or_restore(self):
         await self.client.post("/api/x/ledger/watch", json={"path": str(self.csv)})

@@ -19,6 +19,9 @@ Limits, stated: a file over the size cap keeps its hash and line count only (the
 kept). The ledger's own files sit under the same OS user as the agents: when a kept copy or a row is gone, the next
 look writes a "damaged" row; an agent that rewrites the database file itself is not stopped.
 
+An error is a code, not a sentence (the page has the words): not_full_path, not_found, own_files,
+too_many_files, not_watched, bad_side, no_version, no_copy (never kept), copy_gone (kept and lost).
+
 Tables: ledger_watch, ledger_state (the last seen version of each file), ledger_turns, ledger_trims, ledger_blobs,
 ledger_rows (the stream, hash-chained), ledger_meta. This plugin reads no other plugin's tables.
 """
@@ -535,15 +538,15 @@ def watch_add(c, path: str) -> Dict[str, Any]:
     p = norm(path)
     home = str(store.home())
     if p.startswith(VIRTUAL) or not os.path.isabs(p):
-        raise ValueError("give a file or a folder as a full path")
+        raise ValueError("not_full_path")
     if not os.path.exists(p):
-        raise ValueError("there is no file or folder at this path")
+        raise ValueError("not_found")
     if _inside(p, str(root())) or _inside(home, p):
-        raise ValueError("this path holds the office's own files; pick the folder with the data")
+        raise ValueError("own_files")
     if os.path.isdir(p):
         files, _links, left = _walk(p, ())
         if left:
-            raise ValueError(f"this folder has more than {max_files()} files; watch the folders inside it")
+            raise ValueError("too_many_files")
     sync(c)
     with store.tx(c):
         if c.execute("SELECT 1 FROM ledger_watch WHERE path=?", (p,)).fetchone():
@@ -563,7 +566,7 @@ def watch_remove(c, path: str) -> Dict[str, Any]:
     sync(c)                                   # what changed up to now is still shown
     with store.tx(c):
         if not c.execute("DELETE FROM ledger_watch WHERE path=?", (p,)).rowcount:
-            raise ValueError("this path is not on the watch list")
+            raise ValueError("not_watched")
         keep = always(c) + watched(c)
         for (sp,) in c.execute("SELECT path FROM ledger_state").fetchall():
             if _inside(sp, p) and not any(_inside(sp, k) for k in keep):
@@ -598,21 +601,23 @@ def restore(c, row_id: int, side: str = "old") -> Dict[str, Any]:
     restore can be undone. The file is replaced in one step."""
     ensure(c, SCHEMA)
     if side not in ("old", "new"):
-        raise ValueError("side is old or new")
+        raise ValueError("bad_side")
     r = c.execute("SELECT * FROM ledger_rows WHERE id=?", (int(row_id),)).fetchone()
     if r is None or r["op"] not in ("new", "changed", "deleted", "restored"):
-        raise ValueError("this row has no version to put back")
+        raise ValueError("no_version")
     sha, path = r[f"{side}_sha"], r["path"]
     if not sha:
-        raise ValueError("there was no file at this point")
+        raise ValueError("no_version")
     data = blob(sha)
+    if data is None and not c.execute("SELECT 1 FROM ledger_blobs WHERE sha=?", (sha,)).fetchone():
+        raise ValueError("no_copy")           # over the size cap, or the store was full: only the hash was kept
     if data is None:
         with store.tx(c):
             if c.execute("UPDATE ledger_blobs SET gone=1 WHERE sha=? AND gone=0", (sha,)).rowcount:
                 _add_row(c, ts=time.time(), path=path, op="damaged", origin="system",
                          note={"what": "copy", "sha": sha, "paths": [path]})
         _write_head(c)
-        raise ValueError("the copy of this version is gone, so it cannot be put back")
+        raise ValueError("copy_gone")
     sync(c)                                   # keep what is there now before it is replaced
     if path.startswith(VIRTUAL):
         store.update_agent(c, path[len(VIRTUAL):], charter=data.decode("utf-8"))
@@ -632,9 +637,16 @@ def restore(c, row_id: int, side: str = "old") -> Dict[str, Any]:
 
 # ---------------------------------------------------------------- views
 
-def _short(path: str) -> str:
+def _short(path: str, tops: Iterable[str] = ()) -> str:
+    """A path as a person reads it: inside the office folder from that folder, inside a watched folder from that
+    folder's name. The full path stays in the row."""
     home = str(store.home())
-    return path[len(home) + 1:] if _inside(path, home) and path != home else path
+    if _inside(path, home) and path != home:
+        return path[len(home) + 1:]
+    for top in sorted(tops, key=len):
+        if _inside(path, top) and path != top:
+            return os.path.join(os.path.basename(top.rstrip(os.sep)), path[len(top.rstrip(os.sep)) + 1:])
+    return path
 
 
 def _who(c, jobs: List[int]) -> List[Dict[str, Any]]:
@@ -649,12 +661,13 @@ def _who(c, jobs: List[int]) -> List[Dict[str, Any]]:
     return out
 
 
-def _view(c, r) -> Dict[str, Any]:
+def _view(c, r, tops: Iterable[str] = ()) -> Dict[str, Any]:
     gone = {x[0] for x in c.execute("SELECT sha FROM ledger_blobs WHERE gone=1 AND sha IN (?,?)",
                                     (r["old_sha"], r["new_sha"]))}
     side = lambda s: {"sha": r[f"{s}_sha"], "size": r[f"{s}_size"], "lines": r[f"{s}_lines"],     # noqa: E731
-                      "kept": bool(r[f"{s}_kept"]) and r[f"{s}_sha"] not in gone}
-    return {"id": r["id"], "ts": r["ts"], "path": r["path"], "name": _short(r["path"]), "op": r["op"],
+                      "kept": bool(r[f"{s}_kept"]) and r[f"{s}_sha"] not in gone,
+                      "gone": bool(r[f"{s}_kept"]) and r[f"{s}_sha"] in gone}     # a copy was kept and is lost
+    return {"id": r["id"], "ts": r["ts"], "path": r["path"], "name": _short(r["path"], tops), "op": r["op"],
             "origin": r["origin"], "who": _who(c, json.loads(r["jobs"])), "old": side("old"), "new": side("new"),
             "added": r["added"], "removed": r["removed"], "note": json.loads(r["note"])}
 
@@ -676,7 +689,8 @@ def rows(c, args: Dict[str, Any]) -> Dict[str, Any]:
             ",".join(str(int(j)) for j in jobs) or "NULL")
     limit = max(1, min(int(args.get("limit") or 50), 200))
     got = c.execute(q + " ORDER BY id DESC LIMIT ?", (*vals, limit + 1)).fetchall()
-    return {"rows": [_view(c, r) for r in got[:limit]], "more": len(got) > limit, "status": status(c)}
+    tops = watched(c)
+    return {"rows": [_view(c, r, tops) for r in got[:limit]], "more": len(got) > limit, "status": status(c)}
 
 
 def status(c, deep: bool = False) -> Dict[str, Any]:
@@ -726,7 +740,7 @@ def diff(c, args: Dict[str, Any]) -> Dict[str, Any]:
     r = c.execute("SELECT * FROM ledger_rows WHERE id=?", (int(args.get("id") or 0),)).fetchone()
     if r is None:
         raise store.NotFound()
-    v = _view(c, r)
+    v = _view(c, r, watched(c))
     out: Dict[str, Any] = {"row": v, "kind": "text", "lines": [], "more": 0}
     sides = []
     for s in ("old", "new"):
