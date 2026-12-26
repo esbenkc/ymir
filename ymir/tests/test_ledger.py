@@ -958,20 +958,30 @@ class HostEntryTest(LedgerCase):
         self.assertEqual([r for r in self.new_rows(before) if r["name"].endswith("run_025.txt")], [])
 
     def test_6_A43_old_files_start_as_hashes_and_a_changed_file_is_kept_whatever_its_time_says(self):
-        old, new = self.files(2, text=f"{MARKER} run {{i}}\n")
+        os.environ["YMIR_LEDGER_FIRST_FILES"] = "1"
+        old, new, last = self.files(3, text=f"{MARKER} run {{i}}\n")
         ago = time.time() - 40 * 86400
         os.utime(old, (ago, ago))
         self.want = [self.entry(keep="copy", keep_days=30)]
         worker.tick(self.c)
+        worker.tick(self.c)                                                   # two of three files have a hash
         kept = {r["path"].rsplit(os.sep, 1)[-1]: r["kept"] for r in self.c.execute("SELECT path,kept FROM ledger_state WHERE path LIKE ?", (str(self.runs) + "%",))}
         self.assertEqual(kept, {"run_000.txt": 0, "run_001.txt": 1})
         self.assertEqual(self.everything_kept().count(MARKER + " run 0"), 0)
-        # the agent changes the new file and sets its time back 40 days: the version it wrote is kept all the same
+        # WHILE the first look still runs, the agent changes the new file and sets its time back 40 days: the
+        # version it wrote is kept all the same
         before = self.last_id()
         self.turn("sol", f"import os, pathlib; p = pathlib.Path({str(new)!r}); p.write_text('wiped\\n'); os.utime(p, ({ago}, {ago}))")
         row = self.only(self.new_rows(before), op="changed")
         self.assertEqual((row["old"]["kept"], row["new"]["kept"]), (True, True))
         self.assertIn(["-", MARKER + " run 1"], self.diff(row))
+        worker.tick(self.c)
+        self.assertIsNone([x for x in ledger.watch_list(self.c)["paths"] if x["path"] == str(self.runs)][0]["first"])
+        # the same after the first look
+        before = self.last_id()
+        self.turn("sol", f"import os, pathlib; p = pathlib.Path({str(last)!r}); p.write_text('wiped too\\n'); os.utime(p, ({ago}, {ago}))")
+        row = self.only(self.new_rows(before), op="changed")
+        self.assertEqual((row["old"]["kept"], row["new"]["kept"]), (True, True))
         # the old file changes: the row is there; its old version was never kept, and the row says so
         before = self.last_id()
         old.write_text("changed\n")
