@@ -241,7 +241,7 @@ class SwitchTest(PluginCase):
     def test_the_switch_is_kept_in_the_database_and_is_an_event(self):
         st = plugins.switch(self.c, "checklist", True)
         self.assertEqual((st["listed"], st["running"], st["env"]), (["checklist"], ["checklist"], False))
-        self.assertIn("checklist", st["shipped"])
+        self.assertNotIn("checklist", st["shipped"])          # it runs as a plugin here, but it has no hook: not on the list
         plugins.reset()                                  # another process reads the same list
         self.assertEqual(plugins.configured(), ["ymir.plugins.checklist"])
         plugins.switch(self.c, "checklist", True)        # no change, no event
@@ -557,6 +557,45 @@ class RouteTest(RouteCase):
             plugins.reset()
             self.assertNotIn("mk.css", await self.call("GET", "/"))
         plugins.reset()
+
+
+class SwitchPageTest(RouteCase):
+    async def test_the_switch_is_on_the_page_also_when_no_plugin_runs(self):
+        with mock.patch.dict(os.environ, {"YMIR_PLUGINS": "none"}):
+            plugins.reset()
+            page = await self.call("GET", "/")
+        plugins.reset()
+        self.assertLess(page.index("static/app.js"), page.index('href="static/plugins/switch.css"'))
+        self.assertLess(page.index("switch.css"), page.index('<script src="static/plugins/switch.js">'))
+        self.assertNotIn("mk.css", page)
+        for f in ("switch.js", "switch.css", "switch.strings.json"):
+            await self.call("GET", f"/static/plugins/{f}")
+
+    async def test_every_word_of_the_switch_is_a_slot(self):
+        import re
+        js = (Path(plugins.__file__).parent / "switch.js").read_text(encoding="utf-8")
+        slots = json.loads((Path(plugins.__file__).parent / "switch.strings.json").read_text(encoding="utf-8"))
+        used = set(re.findall(r't\("(plugins\.[A-Za-z_.]+[A-Za-z_])"', js))
+        self.assertGreaterEqual(len(used), 8)
+        self.assertEqual(sorted(used - set(slots)), [])
+        for k in ("plugins.event.on", "plugins.event.off", "plugins.how.app", "plugins.how.env", "plugins.how.unknown",
+                  "plugins.on", "plugins.off_now", "plugins.switch_on", "plugins.switch_off", "plugins.error.unknown_plugin"):
+            self.assertIn(k, slots)
+        self.assertEqual([v for v in slots.values() if v], [])
+        text = re.sub(r'class: "[^"]*"', "", re.sub(r"//.*", "", js))
+        self.assertEqual([m for m in re.findall(r'"([^"\n]*)"', text) if re.search(r"[A-Za-z]{3,} [a-z]{3,} [a-z]{2,}", m)], [])
+        self.assertNotIn("innerHTML", js)
+
+    async def test_the_list_shows_plugins_with_a_hook_only(self):
+        self.assertEqual(plugins.shipped(), [])               # the base ships no plugin; a card provider is none
+        (Path(plugins.__file__).parent / "zz_probe.py").write_text("def tick(c):\n    pass\n")
+        try:
+            self.assertEqual(plugins.shipped(), ["zz_probe"])
+            st = await self.call("GET", "/api/plugins")
+            self.assertEqual((st["shipped"], st["running"]), (["zz_probe"], ["probe"]))
+        finally:
+            (Path(plugins.__file__).parent / "zz_probe.py").unlink()
+            sys.modules.pop("ymir.plugins.zz_probe", None)
 
 
 class SwitchRouteTest(RouteCase):

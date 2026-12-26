@@ -1,0 +1,14 @@
+/* The plugin switch. Plain, on the app's own colours. */
+.xs .xs-p{width:min(640px,96vw);max-height:88vh;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.xs-head{display:flex;align-items:center;gap:10px}
+.xs-head h2{margin:0;font-size:17px;flex:1}
+.xs-note,.xs-say{font-size:13px;color:var(--moss)}
+.xs-say:not(:empty){color:var(--cs-bad);font-weight:600}
+.xs-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.xs-name{font:600 13px ui-monospace,SFMono-Regular,Menlo,monospace;min-width:84px}
+.xs-about{flex:1;color:var(--moss);font-size:13px}
+.xs-sec h3{margin:8px 0 4px;font-size:12px;color:var(--sage);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.xs-line{font-size:12.5px;padding:2px 0;color:var(--moss)}
+.xs-line[data-tone=bad]{color:var(--cs-bad)}
+.xs-line code{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+.xs-nav[data-odd="1"] .nav-b{background:var(--cs-bad);color:#fff}

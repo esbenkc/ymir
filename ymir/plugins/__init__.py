@@ -259,9 +259,20 @@ def available(name: str) -> bool:
 
 
 def shipped() -> List[str]:
-    """The names the window can switch on: the modules of this package. A new one comes with a release, not at
-    run time."""
-    return sorted(m.name for m in pkgutil.iter_modules(__path__) if not m.name.startswith("_") and not taken(m.name))
+    """The plugins that ship with the package: its modules that define a hook, a route or a UI file. A new one
+    comes with a release, not at run time."""
+    out = []
+    for m in pkgutil.iter_modules(__path__):
+        if m.name.startswith("_") or taken(m.name):
+            continue
+        try:
+            mod = importlib.import_module(f"{__name__}.{m.name}")
+        except Exception:  # noqa: BLE001
+            log.exception("plugin %s does not import", m.name)
+            continue
+        if any(hasattr(mod, h) for h in HOOKS):
+            out.append(m.name)
+    return sorted(out)
 
 
 def _event(c: Any, plugin: str, op: str, how: str) -> None:
@@ -434,7 +445,11 @@ def match(method: str, path: str) -> Optional[Tuple[Callable[..., Any], bool, Di
     return None
 
 
-SHARED = ("mk.css",)                     # files of this package that every plugin's UI uses: the mark (one look)
+SHARED = ("mk.css", "switch.css", "switch.js", "switch.strings.json")
+# mk.css: the mark that every plugin's UI draws (one look). switch.*: the page part where the person switches
+# plugins on and off; it is on the page always, also when no plugin runs (ALWAYS), or nothing could be switched on.
+ALWAYS = ("switch.css", "switch.js")
+HOOKS = ("turn_start", "turn_end", "remembered", "memory_text", "prompt_parts", "tick", "ROUTES", "UI")
 
 
 def shared_file(rel: str) -> Optional[Path]:
@@ -453,7 +468,8 @@ def ui() -> List[str]:
                 out.append(f"static/plugins/{short(m)}/{f}")
             else:
                 log.error("plugin %s: UI file %s is not in its STATIC folder", m.__name__, f)
-    return [f"static/plugins/{f}" for f in SHARED if out and shared_file(f)] + out
+    marks = [f"static/plugins/{f}" for f in SHARED if f not in ALWAYS and f.endswith((".css", ".js")) and out and shared_file(f)]
+    return marks + [f"static/plugins/{f}" for f in ALWAYS if shared_file(f)] + out
 
 
 def static_file(name: str, rel: str) -> Optional[Path]:

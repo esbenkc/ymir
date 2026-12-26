@@ -140,7 +140,8 @@ class StaticTests(ServerCase):
         (st / ".hidden").write_text("x")
         (self.t / "secret.txt").write_text("SECRET")
         r = await self.client.get("/")
-        self.assertEqual((await r.text(), r.headers["Cache-Control"]), ("<p>ui</p>", "no-cache"))
+        page = await r.text()                         # the page, and after it the tags of the plugin switch
+        self.assertEqual((page[:9], page.count("<script"), r.headers["Cache-Control"]), ("<p>ui</p>", 1, "no-cache"))
         r = await self.client.get("/static/app.js")
         self.assertEqual((r.status, r.headers["Cache-Control"]), (200, "no-cache"))
         r = await self.client.get("/static/sw.js")
