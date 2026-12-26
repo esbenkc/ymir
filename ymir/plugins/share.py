@@ -60,7 +60,9 @@ UI = ["share.css", "share.js"]
 
 CHARS_PER_TOKEN = 3.5
 BUCKETS = ("human", "unverified", "agent", "other")
-HUMAN_VIA = ("app", "bridge")           # the ways in that are known to be the person
+# The ways in that are known to be the person: the host says which (store.VIA_HUMAN); a host that does not say
+# has these two.
+HUMAN_VIA = tuple(v for v in getattr(store, "VIA_HUMAN", ("app", "bridge")) if str(v).isidentifier())
 OK, PART, EMPTY = "OK", "PART_NOT_COUNTED", "NO_MESSAGES"
 MAX_IDS = 500
 

@@ -7,6 +7,7 @@ Every name is made up: a small game studio (Zoe and Juno; the agents Odin, Sol a
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -298,6 +299,20 @@ class ShareCase(Office, unittest.TestCase):
         s = self.one(top["id"])
         self.assertEqual(s["chars"], {"human": 200, "unverified": 100, "agent": 0, "other": 100})
         self.assertEqual(s["percent"], 50)
+
+    def test_the_host_says_which_ways_in_are_the_human(self):
+        """A host that came from this code has one more way in that it knows as the person (store.VIA_HUMAN)."""
+        top = self.you("h" * 100)
+        self.you("t" * 100, top["id"], via="telegram")
+        self.assertEqual(self.one(top["id"])["chars"], {"human": 100, "unverified": 100, "agent": 0, "other": 0})
+        try:
+            with mock.patch.object(store, "VIA_HUMAN", ("app", "bridge", "telegram", "x'; DROP"), create=True):
+                importlib.reload(share)
+                self.assertEqual(share.HUMAN_VIA, ("app", "bridge", "telegram"))
+                self.assertEqual(self.one(top["id"])["chars"], {"human": 200, "unverified": 0, "agent": 0, "other": 0})
+        finally:
+            importlib.reload(share)
+        self.assertEqual(share.HUMAN_VIA, ("app", "bridge"))
 
     def test_4_A4_a_quote_of_the_human_in_an_agent_message_is_agent_text(self):
         ask = "Never change the drop rates without asking Zoe first. " * 6
