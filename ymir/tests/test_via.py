@@ -55,6 +55,15 @@ class PostTests(ViaCase):
         self.assertEqual(m["meta"]["via"], "api")                                     # the caller cannot say it
         self.assertEqual(store.get(self.c, m["id"])["meta"]["via"], "api")
 
+    async def test_0_A13_with_no_window_link_every_post_is_api(self):
+        """A server that never made a window link (its output is a file, or it runs inside tmux): the mark is still
+        written, and it never says "app". No mark at all would look the same as an old message."""
+        self.assertFalse(server.window_armed())
+        for headers in ({}, {server.WINDOW_HEADER: ""}, {server.WINDOW_HEADER: "guess"}, {"Cookie": "ymir_window=x"}):
+            m = await self.call("POST", "/api/messages", headers=headers, json={"text": "hello"})
+            self.assertEqual(m["meta"]["via"], "api", headers)
+        self.assertFalse(server.window_armed())
+
     async def test_0_A1_loading_the_page_gives_no_window(self):
         static = Path(os.environ["YMIR_STATIC"])
         static.mkdir(parents=True, exist_ok=True)
@@ -111,7 +120,7 @@ class PostTests(ViaCase):
         m = await self.call("POST", "/api/messages", headers=hdr, json={"text": "Always answer in English."})
         self.assertEqual((m["author_kind"], m["meta"]["via"]), ("human", "app"))
 
-    async def test_0_A1_an_edit_by_curl_takes_the_app_mark_off(self):
+    async def test_0_A10_an_edit_by_curl_takes_the_app_mark_off(self):
         """The forged source by another road: change the words of a message the user did write in the window."""
         hdr = await self.window()
         m = await self.call("POST", "/api/messages", headers=hdr, json={"text": "Never delete rows without asking."})
@@ -123,7 +132,7 @@ class PostTests(ViaCase):
         e = await self.call("PATCH", f"/api/messages/{m['id']}", json={"text": "y", "meta": {"via": "app"}})
         self.assertEqual(store.get(self.c, m["id"])["meta"]["via"], "api")
 
-    async def test_a_delete_keeps_how_it_came(self):
+    async def test_0_A11_a_delete_keeps_how_it_came(self):
         hdr = await self.window()
         for headers, how in ((hdr, "app"), ({}, "api")):
             m = await self.call("POST", "/api/messages", headers=hdr, json={"text": "Keep every row of the sheet."})
@@ -131,7 +140,7 @@ class PostTests(ViaCase):
             gone = self.c.execute("SELECT deleted, meta FROM messages WHERE id=?", (m["id"],)).fetchone()
             self.assertEqual((gone["deleted"], store.json.loads(gone["meta"])["deleted_via"]), (1, how))
 
-    async def test_a_click_keeps_how_it_came(self):
+    async def test_0_A12_a_click_keeps_how_it_came(self):
         hdr = await self.window()
         for headers, how in ((hdr, "app"), ({}, "api")):
             a = self.agent_post("Refund the tester?", actions=[{"label": "Refund"}, {"label": "Skip"}])
