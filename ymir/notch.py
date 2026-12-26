@@ -752,6 +752,7 @@ class Notch:
         # look like clicks outside. While it is open, and half a second after, nothing folds the island.
         import AppKit
         self.picking = True
+        self.note(f"file dialog: asked in {self.mode}")
         o = AppKit.NSOpenPanel.openPanel()
         o.setAllowsMultipleSelection_(bool(params.allowsMultipleSelection()))
         o.setCanChooseDirectories_(False)
@@ -759,6 +760,7 @@ class Notch:
         AppKit.NSApp.activateIgnoringOtherApps_(True)
 
         def done(result: int) -> None:
+            self.note(f"file dialog: closed with {int(result)}")
             handler(list(o.URLs()) if result == AppKit.NSModalResponseOK else None)
             self.last_inside = time.time()
 

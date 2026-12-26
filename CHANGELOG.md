@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - Mac and Windows: after the first start, the line at the top of the office showed `Setup, {n} of 4 done (2 / 4)` instead of the number.
+- Mac app: macOS made an empty settings file outside the office folder, `~/Library/Preferences/com.useymir.desktop.plist`, when you attached a file. 0.1.0 left it there, also after you removed the app. 0.1.1 removes it when the app quits.
 
 ## [0.1.0] - 2026-12-19
 

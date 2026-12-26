@@ -247,6 +247,8 @@ class NRow:
         res = {"row": self.id, "notch": self.c.notch.replace("sim-", "sim:"), "target": s.target, "run": m.RUN,
                "status": "PASS" if ok else "FAIL", "image": m.IMAGE, "commit": m.COMMIT, "shots": self.shots,
                "checks": self.checks}
+        prefs = Path.home() / "Library" / "Preferences" / f"{BUNDLE}.plist"
+        self.log(f"macOS preferences file of the app after this row ({prefs.name}): {'there' if prefs.exists() else 'not there'}")
         if not ok:                                   # what the island did last, for the reader of a failed row
             try:
                 self.log("the island's last steps: " + json.dumps((self.c.st() or {}).get("events") or [])[:6000])
@@ -1139,6 +1141,32 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         r.log(f"gone={bool(gone)}")
         r.shot()
     row(c, "P3", p3, also=["S5"])
+
+    def a1(r: NRow) -> None:
+        # Where the app's macOS preferences file comes from: the BIG window's file dialog, with the notch switched off.
+        prefs = Path.home() / "Library" / "Preferences" / f"{BUNDLE}.plist"
+        subprocess.run(["defaults", "delete", BUNDLE], capture_output=True, timeout=15)
+        time.sleep(1.5)
+        before = prefs.exists()
+        front(BUNDLE)
+        box = json.loads(c.h.js("(function(){var b=document.querySelector('#main-compose .c-bar .cs-btn.icon').getBoundingClientRect();"
+                                "return JSON.stringify([b.x+b.width/2,b.y+b.height/2,window.innerHeight])})()") or "[0,0,0]")
+        big = (c.big_windows() or [{"bounds": [0, 0, 0, 0]}])[0]["bounds"]
+        w0 = {(w["owner"], w["layer"], tuple(w["bounds"])) for w in windows()}
+        click(big[0] + box[0], big[1] + big[3] - box[2] + box[1])
+        new = wait(lambda: sorted({w["owner"] for w in windows() if (w["owner"], w["layer"], tuple(w["bounds"])) not in w0 and w["bounds"][2] > 200}), 6) or []
+        during = bool(wait(prefs.exists, 8))                         # the preferences service writes a moment later
+        r.shot("dialog", alerts=False)
+        key(ESC)
+        time.sleep(1.5)
+        after = prefs.exists()
+        r.check("notch off: the big window's attach button opens the file dialog", [0, True], [len(c.notch_windows()), bool(new)], how="real")
+        r.check("the app's macOS preferences file is there after that dialog", True, during or after, how="read", carries=True,
+                control={"what": "the same file before the dialog (after 'defaults delete')", "want": True, "got": before})
+        r.log(f"new windows with the dialog: {new}; file while the dialog was open: {during}; after Cancel: {after}; "
+              f"the app removes it at quit (rows B11 and uninstall read that)")
+        calm()
+    row(c, "A1", a1)
 
     def p4(r: NRow) -> None:
         c.quit()
