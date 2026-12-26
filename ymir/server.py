@@ -153,14 +153,20 @@ def from_window(req: web.Request) -> bool:
     return bool(key) and hmac.compare_digest(req.cookies.get(WINDOW_COOKIE, "").encode(), key.encode())
 
 
+def window_enter(code: str, resp: web.StreamResponse) -> bool:
+    """Spend a one-time code: when it was handed out and not used yet, put the window cookie on resp."""
+    if not code or code not in _window["codes"]:
+        return False
+    _window["codes"].discard(code)
+    resp.set_cookie(WINDOW_COOKIE, _window["key"], httponly=True, samesite="Strict", path="/")   # a session cookie
+    return True
+
+
 async def h_window(req: web.Request) -> web.StreamResponse:
     """GET /window?code=C: a code that was handed out and not used yet sets the window cookie. Each code works once."""
-    code = req.query.get("code", "")
-    if not code or code not in _window["codes"]:
-        return jresp({"error": "forbidden"}, 403)
-    _window["codes"].discard(code)
     resp = web.HTTPFound("./")
-    resp.set_cookie(WINDOW_COOKIE, _window["key"], httponly=True, samesite="Strict", path="/")   # a session cookie
+    if not window_enter(req.query.get("code", ""), resp):
+        return jresp({"error": "forbidden"}, 403)
     raise resp
 
 
