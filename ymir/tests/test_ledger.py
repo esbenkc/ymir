@@ -653,6 +653,35 @@ class WhoTest(LedgerCase):
         finally:
             sys.modules.pop("ymirtest.rooms", None)
 
+    def test_0_A20_the_ledger_taken_out_of_the_list_around_a_turn_end_still_shows_the_change_and_the_turn(self):
+        """The agent switches the ledger off for the seconds around its own turn end and puts it back: no look at
+        the turn's end runs. The next look compares the disk with what was kept, and a turn with a start and no end
+        counts as one that ran."""
+        m = self.you("@Sol please look at the play-test data.")
+
+        def answer(prompt, tag):
+            self.shell(DROP_3)
+            os.environ["YMIR_PLUGINS"] = "none"          # what a line in the database or a start file does
+            plugins.reset()
+            return json.dumps({"reply": "I changed nothing."})
+        llm.set_responder(answer)
+        before = self.last_id()
+        job = worker.claim_next(self.c, self.budget)
+        worker.run_job(job, self.budget)
+        llm.set_responder(None)
+        os.environ["YMIR_PLUGINS"] = "ledger"            # and back, before anyone looks
+        plugins.reset()
+        self.assertEqual(self.new_rows(before), [])
+        self.assertIsNone(self.c.execute("SELECT ended FROM ledger_turns WHERE job=?", (job["id"],)).fetchone()[0])
+        worker.tick(self.c)
+        r = self.only(self.new_rows(before), op="changed", origin="turn", removed=3)
+        self.assertEqual([(w["agent"], w["job"]) for w in r["who"]], [("sol", job["id"])])
+        self.assertEqual(store.children(self.c, m["id"])[0]["text"], "I changed nothing.")
+        self.csv.write_text(ROWS)                        # the turn is over now: a later change is not its
+        before = self.last_id()
+        worker.tick(self.c)
+        self.only(self.new_rows(before), op="changed", origin="outside")
+
     def test_6_A30_a_change_while_the_office_was_down_says_between_when_and_when(self):
         t1 = ledger.sync(self.c)["now"]
         self.csv.write_text(ROWS.replace("p01,1,11\n", ""))
