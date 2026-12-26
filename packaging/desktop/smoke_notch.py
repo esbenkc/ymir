@@ -106,6 +106,39 @@ def front(bundle: str) -> None:
     time.sleep(0.7)
 
 
+def display_modes() -> List[List[Any]]:
+    """Every mode the main screen offers: [points wide, points high, pixels wide, pixels high]."""
+    main = Quartz.CGMainDisplayID()
+    modes = Quartz.CGDisplayCopyAllDisplayModes(main, {Quartz.kCGDisplayShowDuplicateLowResolutionModes: True}) or []
+    return sorted({(int(Quartz.CGDisplayModeGetWidth(m)), int(Quartz.CGDisplayModeGetHeight(m)),
+                    int(Quartz.CGDisplayModeGetPixelWidth(m)), int(Quartz.CGDisplayModeGetPixelHeight(m))) for m in modes})
+
+
+def sharp_screen() -> Any:
+    """Switch the main screen to a mode with 2 pixels per point (the sharpest pictures a runner can give), if it
+    offers one of 1024 to 1728 points. Returns the mode to go back to, or None when nothing was switched."""
+    main = Quartz.CGMainDisplayID()
+    old = Quartz.CGDisplayCopyDisplayMode(main)
+    best = None
+    for m in Quartz.CGDisplayCopyAllDisplayModes(main, {Quartz.kCGDisplayShowDuplicateLowResolutionModes: True}) or []:
+        w, pw = Quartz.CGDisplayModeGetWidth(m), Quartz.CGDisplayModeGetPixelWidth(m)
+        if pw >= 2 * w and 1024 <= w <= 1728 and Quartz.CGDisplayModeIsUsableForDesktopGUI(m) \
+                and (best is None or w > Quartz.CGDisplayModeGetWidth(best)):
+            best = m
+    if best is None or Quartz.CGDisplaySetDisplayMode(main, best, None) != 0:
+        return None
+    time.sleep(3)
+    return old
+
+
+def screen_now() -> List[float]:
+    """[points wide, points high, pixels per point] of the main screen."""
+    main = Quartz.CGMainDisplayID()
+    b = Quartz.CGDisplayBounds(main)
+    m = Quartz.CGDisplayCopyDisplayMode(main)
+    return [float(b.size.width), float(b.size.height), round(Quartz.CGDisplayModeGetPixelWidth(m) / max(1.0, b.size.width), 2)]
+
+
 OTHER = "com.apple.TextEdit"       # the "other app" of the rows about the keyboard and the front: it can hold typed text
 
 
@@ -195,8 +228,7 @@ class Ctx:
         (self.h.dir / "flags").mkdir(exist_ok=True)
         (self.h.dir / "flags" / "stop").write_text("")          # no agent turn: no stand-in text in a picture
         self.env: Dict[str, Optional[str]] = {"YMIR_NOTCH_TEST": SIM} if notch != "none" else {}
-        self.H = float(Quartz.CGDisplayPixelsHigh(Quartz.CGMainDisplayID()))
-        self.W = float(Quartz.CGDisplayPixelsWide(Quartz.CGMainDisplayID()))
+        self.W, self.H, self.scale = screen_now()
         self.pid = 0
 
     # -- the app --
@@ -452,6 +484,8 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
                          "want": ["NSMicrophoneUsageDescription"], "got": usage_keys(with_key)})
         r.check("the seeded demo office is in the app", True, bool(template) and bool(t["t1"]), how="read")
         r.check("the window loaded", True, st["loaded"], how="self")
+        r.log(f"screen now [points wide, points high, pixels per point]: {screen_now()}; modes it offers "
+              f"[points w, h, pixels w, h]: {display_modes()}")
         r.shot()
     row(c, "P1", p1)
 
@@ -1148,6 +1182,16 @@ def defaults(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
 # ---------------------------------------------------------------- launch 3: the layout of a screen with a notch
 
 def sim(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> None:
+    back = sharp_screen()              # 2 pixels per point for these pictures, when the runner's screen can
+    try:
+        sim_rows(smoke, module, template, row)
+    finally:
+        if back is not None:
+            Quartz.CGDisplaySetDisplayMode(Quartz.CGMainDisplayID(), back, None)
+            time.sleep(3)
+
+
+def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> None:
     c = Ctx(smoke, module, "notch-sim", "sim-" + SIM, template)
     (c.h.dir / "notch.json").write_text(json.dumps({"intro": True}), encoding="utf-8")     # the card is row S4's
     c.start()
@@ -1159,6 +1203,7 @@ def sim(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> Non
 
     def n1(r: NRow) -> None:
         s = c.st()
+        r.log(f"screen for the pictures of this launch [points wide, points high, pixels per point]: {screen_now()}")
         r.check("the closed notch: the notch's width and two ears, as high as the notch", [185.0 + 2 * 76, 32.0], [s["shape"][2], s["shape"][3] - 2], how="self")
         before = c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length")
         held["work"] = c.post(t["who"], t["other"] or t["t1"], t["line"], "working")
