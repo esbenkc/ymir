@@ -1,23 +1,9 @@
-/* Share: the mark on a thread row and a channel row.
-   PLACEHOLDER LOOK: the designer's one element for every mark, family "02 Fraction" (one ring; the fill is --f).
-   <span class="mk k-share" data-t="{tone}" style="--f:0..1"><i class="g"></i><b class="l">{label}</b></span>
-   Tones used here: me (a number; --f = the human fraction), warn (a part is not counted), none (no messages). */
-.mk{--c:var(--sage);display:inline-flex;align-items:center;gap:4px;vertical-align:-2px;font-size:11.5px;line-height:1;white-space:nowrap;cursor:pointer;color:var(--c)}
-.mk[data-t=warn]{--c:var(--cs-warn)}
-.mk[data-t=me]{--c:var(--k-me)}.mk[data-t=none]{--c:var(--sage)}
-.mk .g{font-style:normal;display:inline-grid;place-items:center}
-.mk .l{font-weight:500}
-.mk .g{width:14px;height:14px;border-radius:50%;
- background:conic-gradient(var(--c) calc(var(--f,1)*360deg),color-mix(in srgb,var(--c) 22%,transparent) 0);
- -webkit-mask:radial-gradient(circle,transparent 3.2px,#000 3.6px);mask:radial-gradient(circle,transparent 3.2px,#000 3.6px)}
-.mk[data-t=none] .g{background:none;-webkit-mask:none;mask:none;box-shadow:inset 0 0 0 1.3px var(--c);outline:0;
- background-image:repeating-conic-gradient(var(--surface) 0 12deg,transparent 12deg 30deg);border-radius:50%}
-.mk[data-t=warn] .g{background:conic-gradient(var(--c) calc(var(--f,1)*360deg),transparent 0),repeating-conic-gradient(color-mix(in srgb,var(--c) 30%,transparent) 0 10deg,transparent 10deg 20deg)}
-.k-share .g{background:conic-gradient(var(--k-me) calc(var(--f)*360deg),color-mix(in srgb,var(--k-run) 45%,transparent) 0);-webkit-mask:none;mask:none}
-.k-share[data-t=none] .g{background:none;box-shadow:inset 0 0 0 1.3px var(--sage)}
-.k-share .l{color:var(--sage);font-variant-numeric:tabular-nums;font-weight:500}
-
-/* Where it sits in the app, and two states the mark sheet has no look for yet. */
+/* Share: where the mark sits on a thread row and a channel row.
+   The mark itself (the ring, the tones, the label) is the one look of static/plugins/mk.css; this file has no
+   rule for .mk; what only the share needs is under .k-share. Tones used here: me (a number; --f = the human
+   fraction), warn (a part is not counted),
+   none (no messages). */
+/* Its place in a row, and two states the mark sheet has no look for yet. */
 .k-share{align-self:center;flex:0 0 auto;height:16px;cursor:default}
 .k-share[data-t=warn] .l{color:var(--cs-warn)}
 .k-share[data-unverified] .g{box-shadow:0 0 0 1.5px var(--cs-warn)}       /* text from another program */
