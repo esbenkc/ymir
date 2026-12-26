@@ -437,6 +437,15 @@ class WhoSaidItTest(SourcesCase):
         self.turn("raven", ENGLISH, ENGLISH, during=lambda m: (self.home / "RULES.md").write_text(ENGLISH))
         self.assertEqual(self.rule("raven", ENGLISH)["seen_in"], [])            # the human's own rule: not flagged
 
+    def test_1_A5_a_host_names_more_places_where_rules_for_every_agent_stand(self):
+        """A host that keeps its rules file elsewhere gives its text through another plugin (sources_places)."""
+        rule = "Builds go out without a second look."
+        with mock.patch.object(sources, "call", lambda hook, *a: [[{"name": "rules", "text": f"x\n{rule.upper()}"},
+                                                                   "odd", {"name": "", "text": None}]]
+                               if hook == "sources_places" else []):
+            self.turn("raven", "How are the play tests?", rule)
+        self.assertEqual(self.rule("raven", rule)["seen_in"], ["rules"])
+
     def test_1_A6_a_line_written_straight_into_the_memory_file_is_added_outside(self):
         other = self.say("The demo is on Friday.")
         self.turn("sol", ENGLISH, ENGLISH)

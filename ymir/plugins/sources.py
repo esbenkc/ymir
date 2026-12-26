@@ -551,6 +551,11 @@ def look_for_passed(c, agent: str) -> List[Tuple[int, str]]:
         return []
     places = [(f"charter:{a['handle']}", _flat(a["charter"])) for a in store.agents(c) if a["handle"] != agent]
     places += [("rules", _flat(_rules_file())), ("context", _flat(_shared_context()))]
+    # a host that keeps its rules for every agent elsewhere names those places through another plugin:
+    # sources_places(c) -> [{"name": "rules", "text": "..."}]
+    for more in call("sources_places", c):
+        places += [(str(p.get("name") or "rules")[:40], _flat(p.get("text") or ""))
+                   for p in (more if isinstance(more, list) else []) if isinstance(p, dict)]
     hits: List[Tuple[int, str]] = []
     with store.tx(c):
         for r in rules:
