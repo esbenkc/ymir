@@ -174,6 +174,9 @@ class MockDriver:
             step_s = float(out.get("delay_s", 0.7))
         else:
             text, steps, step_s = str(out), [], 0.0
+        if isinstance(out, dict) and isinstance(out.get("calls"), list):   # scripted tool calls: a trace on disk
+            from .stream import write_trace
+            write_trace(trace, prompt, [x for x in out["calls"] if isinstance(x, dict)], text)
         speed = mock_speed()
         if on_live and steps:
             done: List[Dict[str, Any]] = []

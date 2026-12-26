@@ -258,12 +258,33 @@ def _open_trace(trace: Optional[Dict[str, Any]], prompt: str, cmd: List[str]):
         path = trace_path(str(trace.get("tag") or "turn"))
         path.parent.mkdir(parents=True, exist_ok=True)
         f = gzip.open(path, "wt", encoding="utf-8")
-        head = {"type": "ymir_trace", "ts": time.time(), "meta": trace, "prompt": prompt,
+        head = {"type": "ymir_trace", "ts": time.time(), "meta": dict(trace), "prompt": prompt,
                 "argv": [a for a in cmd if not a.startswith("/")][:40]}
         f.write(json.dumps(head, ensure_ascii=False) + "\n")
+        trace["path"] = str(path)       # the caller's dict: the worker hands the path to the plugins at turn end
         return f
     except Exception:
         return None
+
+
+def write_trace(trace: Optional[Dict[str, Any]], prompt: str, calls: List[Dict[str, Any]], result: str) -> None:
+    """A finished trace in the claude driver's line format, from a list of tool calls: the mock driver's scripted
+    turns get the same kind of file as real turns. calls: [{"name", "input", "result", "is_error"?}]."""
+    f = _open_trace(trace, prompt, ["mock"])
+    if f is None:
+        return
+    with f:
+        for i, call in enumerate(calls):
+            tid = f"mock_{i + 1}"
+            f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
+                {"type": "tool_use", "id": tid, "name": str(call.get("name") or ""),
+                 "input": call.get("input") or {}}]}}, ensure_ascii=False) + "\n")
+            f.write(json.dumps({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": tid, "content": str(call.get("result") or ""),
+                 "is_error": bool(call.get("is_error"))}]}}, ensure_ascii=False) + "\n")
+        f.write(json.dumps({"type": "result", "result": result, "is_error": False,
+                            "usage": {"output_tokens": 0}}, ensure_ascii=False) + "\n")
+        f.write(json.dumps({"type": "ymir_trace_end", "ts": time.time(), "rc": 0}) + "\n")
 
 
 def user_line(text: str) -> str:

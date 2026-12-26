@@ -25,7 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import context, llm, osdep, store
+from . import context, llm, osdep, plugins, store
 
 log = logging.getLogger("ymir")
 
@@ -99,18 +99,22 @@ def memory_file(handle: str) -> Path:
     return store.agent_dir(handle) / "memory.md"
 
 
-def remember(handle: str, lesson: str, now: Optional[float] = None) -> None:
-    """Append one dated line to the agent's memory.md; drop the oldest lines while it is over MEMORY_WORDS."""
+def remember(handle: str, lesson: str, now: Optional[float] = None) -> Tuple[str, List[str]]:
+    """Append one dated line to the agent's memory.md; drop the oldest lines while it is over MEMORY_WORDS.
+    Returns (the stored line or "", the dropped lines)."""
     lesson = " ".join(str(lesson).split())
     lesson = re.sub(r"^(\d{4}-\d{2}-\d{2}:\s*)+", "", lesson)  # the date is added below; agents often write it too
     if not lesson:
-        return
+        return "", []
     f = memory_file(handle)
     lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
-    lines.append(f"- {datetime.fromtimestamp(now or time.time()).strftime('%Y-%m-%d')}: {lesson}")
+    line = f"- {datetime.fromtimestamp(now or time.time()).strftime('%Y-%m-%d')}: {lesson}"
+    lines.append(line)
+    dropped: List[str] = []
     while len(lines) > 1 and sum(len(x.split()) for x in lines) > MEMORY_WORDS:
-        lines.pop(0)
+        dropped.append(lines.pop(0))
     f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return line, dropped
 
 
 # ---------------------------------------------------------------- conversation
@@ -624,8 +628,10 @@ def build_prompt(c, agent: Dict[str, Any], job: Dict[str, Any], trigger: Optiona
     parts = [f"You are {agent['name']} (@{agent['name']}, handle {h}), {agent['title'] or 'agent'} in Ymir, "
              f"{user}'s agent office. Kind: {agent['kind']}. Your schedule: "
              f"{agent['schedule'] or 'none'}. Now: {now.strftime('%A %Y-%m-%d %H:%M %Z')}.",
-             f"YOUR CHARTER\n{agent['charter'].strip() or '(none)'}",
-             f"YOUR MEMORY ({mem})\n{mem.read_text(encoding='utf-8').strip() if mem.exists() else '(empty)'}"]
+             f"YOUR CHARTER\n{agent['charter'].strip() or '(none)'}"]
+    mem_text = mem.read_text(encoding="utf-8").strip() if mem.exists() else ""
+    mem_text = str(plugins.pipe("memory_text", mem_text, c=c, agent=agent) or "").strip()
+    parts.append(f"YOUR MEMORY ({mem})\n{mem_text or '(empty)'}")
     text, loaded = user_context()
     if text:
         if odin:
@@ -643,6 +649,8 @@ def build_prompt(c, agent: Dict[str, Any], job: Dict[str, Any], trigger: Optiona
     except Exception as e:  # noqa: BLE001  (a broken context.db must not stop a turn)
         log.exception("shared context not rendered")
         parts.append(f"SHARED CONTEXT: not available this turn ({type(e).__name__}).")
+    for extra in plugins.call("prompt_parts", c, agent, job, trigger):
+        parts += [str(x) for x in extra] if isinstance(extra, (list, tuple)) else [str(extra)]
     if trigger is not None:
         root = trigger["root_id"] or trigger["id"]
         parts.append("CONVERSATION (ids, local time, author; attachments are absolute paths you can Read)\n"
@@ -901,7 +909,10 @@ def apply(c, agent: Dict[str, Any], job: Dict[str, Any], out: Dict[str, Any], *,
             store.demote(c, ch["msg_id"])
             notes.append(f"#{ch['name']} is a plain thread again")
     if str(out.get("remember") or "").strip():
-        remember(h, str(out["remember"]))
+        line, dropped = remember(h, str(out["remember"]))
+        if line:
+            plugins.call("remembered", c, {"agent": h, "job": job, "trigger": trigger, "lesson": line[14:],
+                                           "line": line, "dropped": dropped, "out": out})
     files = out.get("files") if isinstance(out.get("files"), list) else []
     for f in files[:MAX_FILES]:
         try:

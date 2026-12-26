@@ -32,7 +32,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import agents, bridges, context, llm, onboarding, osdep, store
+from . import agents, bridges, context, llm, onboarding, osdep, plugins, store
 
 log = logging.getLogger("ymir")
 
@@ -246,6 +246,13 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
     ph = None if quiet else agents.placeholder(c, agent, job, store.reply_parent(trigger))
     seen: Dict[str, Any] = {}
     useful = False
+    full = agents.full_access(agent)
+    trace = {"tag": f"{h}-{ph or job['msg_id'] or 'sched'}", "agent": h, "model": agent["model"], "job": job["id"],
+             "kind": job["kind"], "trigger_msg": job["msg_id"], "reply_msg": ph, "full_access": full}
+    turn: Dict[str, Any] = {"job": job["id"], "agent": h, "kind": job["kind"], "trigger_msg": job["msg_id"],
+                            "reply_msg": ph, "full_access": full, "started": time.time(), "ok": False,
+                            "error": "", "msg_id": None}
+    plugins.call("turn_start", c, turn)
     try:
         prompt = agents.build_prompt(c, agent, job, trigger, skip=ph)
         on_live = None
@@ -253,18 +260,14 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
             def on_live(view: Dict[str, Any]) -> None:
                 seen["steps"] = view.get("steps") or []
                 store.edit(c, ph, meta={"live": view})
-        full = agents.full_access(agent)
         steer = _steerer(job, trigger, ph) if trigger is not None and not scheduled else None
         raw = llm.run(prompt, tag=f"ymir.{h}", model=agent["model"], tools=agents.tools(agent),
                       timeout=FULL_TURN_TIMEOUT if full else TURN_TIMEOUT, cwd=store.agent_dir(h),
-                      on_live=on_live, full=full,
-                      trace={"tag": f"{h}-{ph or job['msg_id'] or 'sched'}", "agent": h, "model": agent["model"],
-                             "job": job["id"], "kind": job["kind"], "trigger_msg": job["msg_id"],
-                             "reply_msg": ph, "full_access": full},
-                      steer=steer)
+                      on_live=on_live, full=full, trace=trace, steer=steer)
         out = agents.parse(raw, h)
         res = agents.apply(c, agent, job, out, placeholder=ph, trigger=trigger)
         useful = res["useful"]
+        turn.update(ok=True, msg_id=res["msg_id"])
         if res["msg_id"]:
             store.steer_answered(c, job["id"], res["msg_id"])   # check mark on follow-ups this turn took in
         try:  # report into the shared context window (a failure here must not fail the turn)
@@ -273,10 +276,13 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
             log.exception("context.record failed for job %s", job["id"])
         return f"msg {res['msg_id']}" + (f" ({'; '.join(res['notes'])})" if res["notes"] else "")
     except Exception as e:
+        turn["error"] = _short(e)
         if ph is not None:
             store.edit(c, ph, text=f"The turn failed: {_short(e)}", status="failed")
         raise
     finally:
+        turn.update(ended=time.time(), trace=trace.get("path"))
+        plugins.call("turn_end", c, turn)
         if ph is not None:
             try:
                 trace = [x.get("label", "") for x in seen.get("steps", [])]
@@ -455,6 +461,7 @@ def tick(c) -> None:
     _call("ymir.context", "tick", c)
     _call("ymir.focus", "tick", c)
     _call("ymir.bridges", "tick", c)
+    plugins.call("tick", c)
     try:
         notify(c)
     except Exception:  # noqa: BLE001  (a failing notify command: try again next tick)

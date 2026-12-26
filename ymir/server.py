@@ -22,6 +22,7 @@ import logging
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import socket
 import sqlite3
@@ -35,7 +36,7 @@ from urllib.parse import quote, unquote
 
 from aiohttp import web
 
-from ymir import cards, focus, hooks, onboarding, recent, store, update
+from ymir import cards, focus, hooks, onboarding, plugins, recent, store, update
 
 log = logging.getLogger("ymir.server")
 
@@ -118,6 +119,49 @@ def auth_ok(req: web.Request) -> bool:
     if auth.startswith("Bearer ") and hmac.compare_digest(auth[7:].strip().encode(), tok.encode()):
         return True
     return hmac.compare_digest(req.cookies.get(COOKIE, "").encode(), cookie_value(tok).encode())
+
+
+# The app window: on loopback an agent with a shell can call every route, so "it came from this machine" does not
+# say "the human did it". A window key does: it is made at start, lives in this process only, and reaches the
+# window as a session cookie through a one-time code (the desktop app's start URL, or the link `ymir serve`
+# prints on a terminal). A request with the cookie came from the window. Limit: an agent that reads the browser's
+# cookie store, or that writes the database file itself, is not stopped by this.
+WINDOW_COOKIE = "ymir_window"
+_window: Dict[str, Any] = {"key": "", "codes": set()}
+
+
+def window_code() -> str:
+    """Arm the window check (first call) and return a new one-time code for GET /window?code=."""
+    if not _window["key"]:
+        _window["key"] = secrets.token_urlsafe(32)
+    code = secrets.token_urlsafe(24)
+    _window["codes"].add(code)
+    return code
+
+
+def window_armed() -> bool:
+    return bool(_window["key"])
+
+
+def window_reset() -> None:
+    """Forget the key and the codes (tests)."""
+    _window.update(key="", codes=set())
+
+
+def from_window(req: web.Request) -> bool:
+    key = _window["key"]
+    return bool(key) and hmac.compare_digest(req.cookies.get(WINDOW_COOKIE, "").encode(), key.encode())
+
+
+async def h_window(req: web.Request) -> web.StreamResponse:
+    """GET /window?code=C: a code that was handed out and not used yet sets the window cookie. Each code works once."""
+    code = req.query.get("code", "")
+    if not code or code not in _window["codes"]:
+        return jresp({"error": "forbidden"}, 403)
+    _window["codes"].discard(code)
+    resp = web.HTTPFound("./")
+    resp.set_cookie(WINDOW_COOKIE, _window["key"], httponly=True, samesite="Strict", path="/")   # a session cookie
+    raise resp
 
 
 def authed(handler: Callable) -> Callable:
@@ -441,8 +485,15 @@ def text_file(req: web.Request, path: Path) -> Optional[web.Response]:
 
 async def h_index(req: web.Request) -> web.StreamResponse:
     p = static_dir() / ("welcome.html" if req.path.endswith("/welcome") else "index.html")
-    if p.is_file():
-        resp: web.StreamResponse = text_file(req, p) or web.FileResponse(p)
+    tags = plugins.ui_tags() if p.name == "index.html" and p.is_file() else ""
+    if tags:                                 # the plugins' UI files load after the app's own script
+        html = p.read_text(encoding="utf-8")
+        cut = html.rfind("</body>")
+        cut = len(html) if cut < 0 else cut
+        resp: web.StreamResponse = web.Response(text=html[:cut] + tags + "\n" + html[cut:], content_type="text/html",
+                                                charset="utf-8")
+    elif p.is_file():
+        resp = text_file(req, p) or web.FileResponse(p)
         resp.headers["Content-Type"] = "text/html; charset=utf-8"
     else:
         resp = web.Response(text=PLACEHOLDER, content_type="text/html", charset="utf-8")
@@ -453,6 +504,14 @@ async def h_index(req: web.Request) -> web.StreamResponse:
 async def h_static(req: web.Request) -> web.StreamResponse:
     root = static_dir().resolve()
     rel = req.match_info.get("path", "")
+    parts = rel.split("/", 2)
+    if parts[0] == "plugins":                # static/plugins/<name>/<file>: a file of that plugin's STATIC folder
+        found = plugins.static_file(parts[1], parts[2]) if len(parts) == 3 else None
+        if found is None:
+            raise web.HTTPNotFound()
+        resp = text_file(req, found) or web.FileResponse(found)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
     path = (root / rel).resolve()
     if root not in path.parents or not path.is_file() or any(part.startswith(".") for part in Path(rel).parts):
         raise web.HTTPNotFound()
@@ -643,8 +702,10 @@ async def h_post(req: web.Request) -> web.Response:
     ments = clean_mentions(b.get("mentions"))
     if not text.strip() and not atts:
         raise ApiError("empty message")
+    # With the window check armed, a message that did not come from the window says so (see window_code above).
+    meta = {"via": "api"} if window_armed() and not from_window(req) else None
     msg = await db(lambda c: store.post(c, text=text, author=store.USER, author_kind="human",
-                                       parent_id=parent_id, attachments=atts, mentions=ments))
+                                       parent_id=parent_id, attachments=atts, mentions=ments, meta=meta))
     cards.attach_views([msg])
     return jresp(msg)
 
@@ -951,6 +1012,22 @@ async def h_onboarding_do(req: web.Request) -> web.Response:
     return jresp(await db(onboarding.view))
 
 
+def plugin_route(fn: Callable[..., Any], human: bool = False) -> Callable:
+    """A plugin's route function fn(c, args) as a handler: args = the path parts, the query and, for a POST, the
+    JSON body (the body wins), plus "_window": the request came from the app window. A human-only route answers
+    403 to every other request. fn runs on its own store connection in a worker thread."""
+    async def handler(req: web.Request) -> web.Response:
+        window = from_window(req)
+        if human and not window:
+            return jresp({"error": "window only"}, 403)
+        args: Dict[str, Any] = {**req.query, **req.match_info}
+        if req.method == "POST" and req.can_read_body:
+            args.update(await jbody(req))
+        args["_window"] = window
+        return jresp(await db(fn, args))
+    return handler
+
+
 @web.middleware
 async def guard(req: web.Request, handler: Callable) -> web.StreamResponse:
     """Public internet traffic through Tailscale Funnel gets nothing. Store errors become JSON."""
@@ -984,7 +1061,7 @@ async def guard(req: web.Request, handler: Callable) -> web.StreamResponse:
 
 GETS = [
     ("/api/cards/{plugin}/{id}", h_card, True), ("/api/cards/{plugin}/{id}/{part}", h_card, True),
-    ("/", h_index, False), ("/welcome", h_index, False), ("/login", h_login, False),
+    ("/", h_index, False), ("/welcome", h_index, False), ("/login", h_login, False), ("/window", h_window, True),
     ("/static/{path:.+}", h_static, False), ("/api/onboarding", h_onboarding, True), ("/api/update", h_update, True),
     ("/media/{name}", h_media, True), ("/avatar/{handle}", h_avatar, True),
     ("/api/state", h_state, True), ("/api/children", h_children, True), ("/api/wait", h_wait, True),
@@ -1027,6 +1104,8 @@ def make_app() -> web.Application:
         r.add_get(path, authed(h) if auth else h)
     for path, h in POSTS:
         r.add_post(path, authed(h))
+    for method, path, fn, human in plugins.routes():
+        r.add_route(method, path, authed(plugin_route(fn, human)))
     r.add_patch("/api/messages/{id}", authed(h_patch))
     r.add_delete("/api/messages/{id}", authed(h_delete))
     return app
@@ -1070,6 +1149,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     line = f"Ymir on {url} (driver {llm.driver_name()}, home {store.home()})"
     if token():
         line += f"\nLogin link: {url}login?token={quote(token(), safe='')}"
+    if sys.stdout.isatty():     # never into a log file: an agent can read a file, and the code is the human's
+        line += f"\nWindow link (works once): {url}window?code={window_code()}"
     print(line, flush=True)
     web.run_app(make_app(), sock=sock, access_log=None, print=None)
     return 0
