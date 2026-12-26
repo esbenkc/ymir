@@ -1,0 +1,12 @@
+/* Share: where the mark sits on a thread row and a channel row.
+   The mark itself (the ring, the tones, the label) is the one look of static/plugins/mk.css; this file has no
+   rule for .mk; what only the share needs is under .k-share. Tones used here: me (a number; --f = the human
+   fraction), warn (a part is not counted),
+   none (no messages). */
+/* Its place in a row, and two states the mark sheet has no look for yet. */
+.k-share{align-self:center;flex:0 0 auto;height:16px;cursor:default}
+.k-share[data-t=warn] .l{color:var(--cs-warn)}
+.k-share[data-unverified] .g{box-shadow:0 0 0 1.5px var(--cs-warn)}       /* text from another program */
+.k-share[data-old] .l{text-decoration:underline dotted}                   /* human text with no mark of how it came */
+.nav-i .k-share[data-t=warn] .l{display:none}
+.rail .nav-i .k-share{display:none}
