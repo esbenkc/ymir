@@ -34,6 +34,11 @@ off the list, with the hook ledger_always(c) -> [full paths]: the files that say
 devices, a logins file). The change is filed under that origin only when the content the ledger
 finds has that sha256; an edit by someone else in the same window is not.
 
+When the host names more than 3 entries in one look (an office that is switched on names one per room), they are
+ONE row with the count and the first 50 names, and the first looks that end in one look are one row with the
+sums: the stream must not be buried under system rows. An entry that comes back after it was deleted from the
+table always has a row of its own.
+
 Entries from the host: hook ledger_watch(c) -> [{path (a file, a folder or a pattern), keep: "copy" | "hash",
 keep_days: N, seal: {when: pattern}, max_files: N, note: text, old: text}], asked at every look. Such an entry is a
 row of the watch list with src "host": no route takes it off, and one that a program deleted from the table comes
@@ -72,6 +77,7 @@ ledger_announced, ledger_blobs, ledger_rows (the stream, hash-chained), ledger_m
 """
 from __future__ import annotations
 
+import bisect
 import difflib
 import functools
 import glob
@@ -162,6 +168,8 @@ TRIM_WORDS = 300             # a lesson with more words than this that pushes ol
 ANNOUNCE_S = 600             # a write another plugin announced is waited for this long
 FIRST_BYTES = 256 * MB       # bytes hashed for first looks in one tick
 FIRST_S = 2.0                # seconds one tick gives to first looks (a file that was started is finished)
+GROUP_ROWS = 3               # more entries of the host than this in one look are one row, not one row each
+GROUP_NAMES = 50             # the entries such a row names in its note
 
 # What this process itself wrote at its last look, per office folder: {"look": n, "state": {path: row}}. A shell
 # can edit the database; it cannot edit this.
@@ -311,8 +319,28 @@ def entries(c) -> List[Dict[str, Any]]:
     return out
 
 
+def _common(paths: List[str]) -> str:
+    """The folder that all these entries are under (for the path of a row that stands for many)."""
+    try:
+        return os.path.commonpath([_fixed(p) for p in paths]) or os.sep
+    except ValueError:
+        return paths[0]
+
+
+def _group_rows(c, now: float, op: str, items: List[Tuple[str, Dict[str, Any]]]) -> List[int]:
+    """Rows for changes of the host's entries in one look: one row each, or ONE row for all when there are more
+    than GROUP_ROWS (its note has the count, the count per keep mode and the first names)."""
+    if len(items) <= GROUP_ROWS:
+        return [_add_row(c, ts=now, path=p, op=op, origin="system", note=n) for p, n in items]
+    keeps = Counter(str(n.get("keep") or "") for _, n in items)
+    note = {"from": "host", "entries": len(items), "paths": [p for p, _ in items[:GROUP_NAMES]],
+            **({"keep_counts": {k: v for k, v in sorted(keeps.items()) if k}} if any(keeps) else {})}
+    return [_add_row(c, ts=now, path=_common([p for p, _ in items]), op=op, origin="system", note=note)]
+
+
 def _reconcile(c, now: float) -> List[int]:
-    """Make the watch list say what the host says now. Each difference is a row of the stream."""
+    """Make the watch list say what the host says now. Each difference is a row of the stream (many of one kind
+    in one look: one row, see _group_rows)."""
     want = host_entries(c)
     if want is None:
         return []
@@ -320,37 +348,49 @@ def _reconcile(c, now: float) -> List[int]:
     mem = _hosted.get(home) or {}
     have = {r["path"]: r for r in c.execute("SELECT * FROM ledger_watch WHERE src='host'")}
     ids: List[int] = []
+    if not want and not have:
+        return ids
     with store.tx(c):
+        added: List[Tuple[str, Dict[str, Any]]] = []
+        changed: List[Tuple[str, Dict[str, Any]]] = []
+        gone: List[Tuple[str, Dict[str, Any]]] = []
         for e in want:
             p, opts = e["path"], json.dumps(e["opts"], sort_keys=True)
             r = have.pop(p, None)
+            seal = {"sealed_by": e["sealed_by"]} if e["sealed_by"] else {}
             if r is not None:
                 if r["opts"] != opts or r["sealed_by"] != e["sealed_by"]:
                     was = json.loads(r["opts"] or "{}")
                     c.execute("UPDATE ledger_watch SET opts=?, sealed_by=? WHERE path=?", (opts, e["sealed_by"], p))
                     if (was.get("keep"), was.get("keep_days"), r["sealed_by"]) != \
                             (e["opts"].get("keep"), e["opts"].get("keep_days"), e["sealed_by"]):
-                        ids.append(_add_row(c, ts=now, path=p, op="watch_added", origin="system", note={
-                            "from": "host", "keep": e["opts"]["keep"], "was": was.get("keep", "copy"),
-                            **({"sealed_by": e["sealed_by"]} if e["sealed_by"] else {})}))
+                        changed.append((p, {"from": "host", "keep": e["opts"]["keep"], "was": was.get("keep", "copy"), **seal}))
                 continue
             again = p in mem                      # this process saw it at its last look: the row was taken out
             c.execute("INSERT INTO ledger_watch(path,added,sealed_by,src,opts,first) VALUES(?,?,?,'host',?,?) "
                       "ON CONFLICT(path) DO UPDATE SET src='host', opts=excluded.opts, sealed_by=excluded.sealed_by",
                       (p, now, e["sealed_by"], opts, mem.get(p) if again else None))
-            ids.append(_add_row(c, ts=now, path=p, op="watch_added", origin="system", note={
-                "from": "host", "keep": e["opts"]["keep"], **({"again": True} if again else {}),
-                **({"sealed_by": e["sealed_by"]} if e["sealed_by"] else {})}))
+            note = {"from": "host", "keep": e["opts"]["keep"], **seal}
+            if again:                             # always a row of its own: someone took the entry out of the table
+                ids.append(_add_row(c, ts=now, path=p, op="watch_added", origin="system", note={**note, "again": True}))
+            else:
+                added.append((p, note))
+        ids += _group_rows(c, now, "watch_added", added)
+        ids += _group_rows(c, now, "watch_added", changed)
         for p, r in have.items():                 # the host no longer names it
             c.execute("DELETE FROM ledger_watch WHERE path=?", (p,))
-            keep = always(c) + watched(c)
-            for (sp,) in c.execute("SELECT path FROM ledger_state").fetchall():
-                if _covers(p, sp) and not any(_covers(k, sp) for k in keep):
-                    c.execute("DELETE FROM ledger_state WHERE path=?", (sp,))
-                    c.execute("DELETE FROM ledger_seals WHERE path=?", (sp,))
             c.execute("DELETE FROM ledger_meta WHERE k=?", ("first:" + p,))
-            ids.append(_add_row(c, ts=now, path=p, op="watch_removed", origin="system", note={"from": "host"}))
-    if have:
+            gone.append((p, {"from": "host"}))
+        if gone:
+            known = sorted(r[0] for r in c.execute("SELECT path FROM ledger_state"))
+            keep = always(c) + watched(c)
+            drop = {sp for p, _ in gone for sp in _under(p, known)}
+            still = {sp for k in keep for sp in _under(k, sorted(drop))}
+            for sp in sorted(drop - still):
+                c.execute("DELETE FROM ledger_state WHERE path=?", (sp,))
+                c.execute("DELETE FROM ledger_seals WHERE path=?", (sp,))
+            ids += _group_rows(c, now, "watch_removed", gone)
+    if gone:
         _remember(c)                              # this process took those state rows out itself
     return ids
 
@@ -363,7 +403,7 @@ def is_pattern(path: str) -> bool:
     return "*" in path or "?" in path
 
 
-@functools.lru_cache(maxsize=256)
+@functools.lru_cache(maxsize=8192)       # a host can name some thousand patterns (one set per room)
 def _pattern_rx(pattern: str) -> "re.Pattern[str]":
     """A glob as a regular expression: * and ? stay inside one folder name, ** crosses folders."""
     out, i = "", 0
@@ -381,6 +421,19 @@ def _pattern_rx(pattern: str) -> "re.Pattern[str]":
 def _covers(entry: str, path: str) -> bool:
     """A watch entry (file, folder or pattern) covers this path."""
     return bool(_pattern_rx(entry).fullmatch(path)) if is_pattern(entry) else _inside(path, entry)
+
+
+def _under(entry: str, paths: List[str]) -> List[str]:
+    """The paths of a SORTED list that a watch entry covers. Only the paths that start with the entry's fixed part
+    are tried: with the entries of a host (some hundred) each entry against each path is too slow."""
+    fixed = _fixed(entry)
+    out = []
+    for i in range(bisect.bisect_left(paths, fixed), len(paths)):
+        if not paths[i].startswith(fixed):
+            break
+        if _covers(entry, paths[i]):
+            out.append(paths[i])
+    return out
 
 
 def _walk(top: str, known: Iterable[str], most: Optional[int] = None) -> Tuple[List[str], List[str], int]:
@@ -476,6 +529,7 @@ def scan(c, state: Dict[str, Dict[str, Any]], slices: bool = False) -> Tuple[Dic
     with no hash yet are read only when slices is true (the worker's ticker), and only as many as one tick allows."""
     seen: Dict[str, Dict[str, Any]] = {}
     info: Dict[str, Any] = {"not_followed": [], "left_out": {}, "gates": {}, "first": {}}
+    known = sorted(state)
     own = str(root())
     held = 0
     used_files = used_bytes = 0
@@ -488,7 +542,7 @@ def scan(c, state: Dict[str, Dict[str, Any]], slices: bool = False) -> Tuple[Dic
         t0 = time.monotonic()
         folder = not top.startswith(VIRTUAL) and (is_pattern(top) or os.path.isdir(top))
         if pending and not slices:
-            files = sorted(sp for sp in state if _covers(top, sp))       # the files that have a hash already
+            files = _under(top, known)                                   # the files that have a hash already
         elif folder:
             files, links, left = _walk(top, state, e["opts"].get("max_files"))
             info["not_followed"] += links
@@ -500,7 +554,7 @@ def scan(c, state: Dict[str, Dict[str, Any]], slices: bool = False) -> Tuple[Dic
             files = [top]
             fresh = set(files) - set(state) if pending else set()
         if e["sealed_by"]:                            # also for a file that is gone now: its seal may start late
-            for p in set(files) | {sp for sp in state if _covers(top, sp)}:
+            for p in set(files) | set(_under(top, known)):
                 gate = sorted(glob.glob(os.path.join(os.path.dirname(p), e["sealed_by"])))
                 gate = [g for g in gate if g != p]
                 if gate:
@@ -754,6 +808,8 @@ def sync(c, now: Optional[float] = None, slices: bool = False) -> Dict[str, Any]
     _ready(c)
     with _lock:
         look0 = int(_meta(c, "look", "0"))            # looks are counted: a clock can stand still or jump
+        if not int(_meta(c, "count", "0")) and not head_file().exists():
+            _write_head(c)                            # no row yet: the head file is there before a host entry's row
         ids: List[int] = _reconcile(c, max(now or time.time(), float(_meta(c, "last_sync", "0")) + 1e-6))
         state, _odd = _state(c)
         starting = {e["path"]: e for e in entries(c) if e["first"] is None}
@@ -851,6 +907,7 @@ def sync(c, now: Optional[float] = None, slices: bool = False) -> Dict[str, Any]
                     if not first and not any(_covers(b, p) for b in base):   # sealed at an entry's first look: no news
                         ids.append(_add_row(c, ts=now, since=last or None, path=p, op="sealed", origin="system",
                                             note={"by": gate}))
+            done_first: List[Tuple[str, Dict[str, Any]]] = []
             for top, f in sorted(info["first"].items()):      # the first look of an entry: how far, and when done
                 k = "first:" + top
                 try:
@@ -867,9 +924,18 @@ def sync(c, now: Optional[float] = None, slices: bool = False) -> Dict[str, Any]
                 c.execute("DELETE FROM ledger_meta WHERE k=?", (k,))
                 e = starting.get(top) or {}
                 if e.get("src") == "host" or acc["looks"] > 1:
-                    ids.append(_add_row(c, ts=now, path=top, op="first_look", origin="system", note={
-                        "files": acc["files"], "bytes": acc["bytes"], "seconds": round(acc["secs"], 3),
-                        "looks": acc["looks"], "from": acc["started"], "keep": e.get("keep", "copy")}))
+                    done_first.append((top, {"files": acc["files"], "bytes": acc["bytes"], "seconds": round(acc["secs"], 3),
+                                             "looks": acc["looks"], "from": acc["started"], "keep": e.get("keep", "copy")}))
+            if len(done_first) > GROUP_ROWS:              # many first looks ended in this look: one row with the sums
+                notes = [n for _, n in done_first]
+                ids.append(_add_row(c, ts=now, path=_common([p for p, _ in done_first]), op="first_look", origin="system", note={
+                    "entries": len(done_first), "paths": [p for p, _ in done_first[:GROUP_NAMES]],
+                    "files": sum(n["files"] for n in notes), "bytes": sum(n["bytes"] for n in notes),
+                    "seconds": round(sum(n["seconds"] for n in notes), 3), "looks": max(n["looks"] for n in notes),
+                    "from": min(n["from"] for n in notes),
+                    "keep_counts": dict(sorted(Counter(n["keep"] for n in notes).items()))}))
+            else:
+                ids += [_add_row(c, ts=now, path=p, op="first_look", origin="system", note=n) for p, n in done_first]
             for top, left in info["left_out"].items():
                 if _meta(c, "limit:" + top) != str(left):
                     _set_meta(c, "limit:" + top, left)
@@ -1043,14 +1109,16 @@ def watch_list(c) -> Dict[str, Any]:
         more[e["path"]] = {"from": e["src"], "keep": e["keep"], "keep_days": e["opts"].get("keep_days"),
                            "note": e["opts"].get("note", ""), "old": e["opts"].get("old", ""), "first": first}
     sealed = {r[0] for r in c.execute("SELECT path FROM ledger_seals WHERE lifted IS NULL")}
-    for path, size, kept, sha in c.execute("SELECT path,size,kept,sha FROM ledger_state WHERE sha<>''"):
-        for top, _ in tops:
-            if _covers(top, path):
-                d = counts.setdefault(top, {"files": 0, "bytes": 0, "no_copy": 0, "sealed": 0})
-                d["files"] += 1
-                d["bytes"] += size
-                d["no_copy"] += 0 if kept else 1
-                d["sealed"] += 1 if path in sealed else 0
+    files = {r[0]: (r[1], r[2]) for r in c.execute("SELECT path,size,kept FROM ledger_state WHERE sha<>''")}
+    known = sorted(files)
+    for top, _ in tops:
+        for path in _under(top, known):
+            size, kept = files[path]
+            d = counts.setdefault(top, {"files": 0, "bytes": 0, "no_copy": 0, "sealed": 0})
+            d["files"] += 1
+            d["bytes"] += size
+            d["no_copy"] += 0 if kept else 1
+            d["sealed"] += 1 if path in sealed else 0
     def name(p: str) -> str:
         if p.startswith(VIRTUAL) or _inside(p, str(store.home())):
             return _short(p)
@@ -1171,7 +1239,7 @@ def _view(c, r, tops: Iterable[str] = ()) -> Dict[str, Any]:
             "added": r["added"], "removed": r["removed"], "note": json.loads(r["note"])}
 
 
-def rows(c, args: Dict[str, Any]) -> Dict[str, Any]:
+def rows(c, args: Dict[str, Any], with_status: bool = True) -> Dict[str, Any]:
     """The stream, newest first. args: before (row id), limit, path (a file or a folder), msg (a reply's id)."""
     _ready(c)
     q, vals = "SELECT * FROM ledger_rows WHERE 1=1", []
@@ -1189,7 +1257,8 @@ def rows(c, args: Dict[str, Any]) -> Dict[str, Any]:
     limit = max(1, min(int(args.get("limit") or 50), 200))
     got = c.execute(q + " ORDER BY id DESC LIMIT ?", (*vals, limit + 1)).fetchall()
     tops = watched(c)
-    return {"rows": [_view(c, r, tops) for r in got[:limit]], "more": len(got) > limit, "status": status(c)}
+    out = {"rows": [_view(c, r, tops) for r in got[:limit]], "more": len(got) > limit}
+    return dict(out, status=status(c)) if with_status else out
 
 
 def status(c, deep: bool = False) -> Dict[str, Any]:
@@ -1223,7 +1292,7 @@ def marks(c, args: Dict[str, Any]) -> Dict[str, Any]:
     for raw in str(args.get("ids") or "").split(",")[:200]:
         if not raw.strip().isdigit():
             continue
-        got = rows(c, {"msg": int(raw), "limit": 200})["rows"]
+        got = rows(c, {"msg": int(raw), "limit": 200}, with_status=False)["rows"]      # no status per id
         if got:
             out[raw.strip()] = {"rows": len(got), "removed": sum(r["removed"] or 0 for r in got),
                                 "added": sum(r["added"] or 0 for r in got),

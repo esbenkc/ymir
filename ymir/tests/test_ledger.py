@@ -1015,6 +1015,83 @@ class HostEntryTest(LedgerCase):
         self.assertEqual(sorted(mine), sorted([str(self.runs), str(self.t / "other")]))
         self.assertEqual((mine[str(self.t / "other")]["keep"], mine[str(self.t / "other")]["sealed_by"]), ("copy", ""))
 
+    def many(self, rooms: int, files: int = 2) -> list:
+        """One runs folder per made-up room, as an office names them: one entry each."""
+        out = []
+        for r in range(rooms):
+            d = self.t / "rooms" / f"room-{r:03d}" / "runs"
+            d.mkdir(parents=True)
+            for i in range(files):
+                (d / f"run_{i}.txt").write_text(f"room {r} run {i}\n")
+            out.append({"path": str(d), "keep": "hash" if r % 2 else "copy"})
+        return out
+
+    def test_6_A45_many_entries_of_the_host_in_one_look_are_one_row_and_do_not_bury_the_stream(self):
+        """An office that is switched on names one entry per room. 40 entries are 1 row, their first looks 1 row,
+        and the first real change after that is the newest row, not row 81."""
+        self.want = self.many(40)
+        before = self.last_id()
+        worker.tick(self.c)
+        got = self.new_rows(before)
+        self.assertEqual([(r["op"], r["origin"], r["note"]["entries"]) for r in got], [("watch_added", "system", 40), ("first_look", "system", 40)])
+        self.assertEqual((got[0]["note"]["keep_counts"], len(got[0]["note"]["paths"]), got[0]["path"]),
+                         ({"copy": 20, "hash": 20}, 40, str(self.t / "rooms")))
+        self.assertEqual((got[1]["note"]["files"], got[1]["note"]["keep_counts"]), (80, {"copy": 20, "hash": 20}))
+        self.assertEqual(len([x for x in ledger.watch_list(self.c)["paths"] if x["from"] == "host"]), 40)      # the list names each one
+        t = self.turn("sol", f"import pathlib; pathlib.Path({str(self.t / 'rooms' / 'room-007' / 'runs' / 'run_0.txt')!r}).write_text('x\\n')")
+        self.assertEqual(self.rows(limit=1)[0]["op"], "changed")
+        self.assertEqual(ledger.marks(self.c, {"ids": str(t["msg"])})["marks"][str(t["msg"])]["rows"], 1)
+        # an entry that was deleted from the table and comes back has a row of its own, also next to many new ones
+        self.shell(f"import sqlite3; c = sqlite3.connect({str(store.db_path())!r}, timeout=10); "
+                   f"c.execute(\"DELETE FROM ledger_watch WHERE path LIKE '%room-003%'\"); c.commit()")
+        self.want = self.want + [{"path": str(self.t / "rooms" / f"later-{i}"), "keep": "hash"} for i in range(5)]
+        before = self.last_id()
+        worker.tick(self.c)
+        got = [(r["op"], r["note"].get("again"), r["note"].get("entries")) for r in self.new_rows(before) if r["op"] == "watch_added"]
+        self.assertEqual(got, [("watch_added", True, None), ("watch_added", None, 5)])
+        # the host drops the 5 and 4 more: one row
+        self.want = self.want[4:40]
+        before = self.last_id()
+        worker.tick(self.c)
+        self.assertEqual([(r["op"], r["note"]["entries"]) for r in self.new_rows(before)], [("watch_removed", 9)])
+        # three entries or fewer keep a row each
+        self.want = self.want + self.many(0) + [{"path": str(self.t / "rooms" / "solo-1"), "keep": "hash"}, {"path": str(self.t / "rooms" / "solo-2")}]
+        before = self.last_id()
+        worker.tick(self.c)
+        self.assertEqual([(r["op"], r["note"].get("entries")) for r in self.new_rows(before)], [("watch_added", None)] * 2)
+
+    def test_a_host_with_hundreds_of_entries_does_not_make_a_look_slow(self):
+        """One entry per room and pattern: 300 entries over 3,000 files. A look after the first look, the watch list
+        and the status each stay well under a second (measured about 0.1 s; the bound is loose for a busy machine)."""
+        os.environ["YMIR_LEDGER_FIRST_FILES"] = "5000"
+        self.want = self.many(300, files=10)
+        worker.tick(self.c)
+        self.assertEqual(ledger.status(self.c)["first_running"], [])
+        for what, fn in (("look", lambda: ledger.sync(self.c)), ("watch_list", lambda: ledger.watch_list(self.c)),
+                         ("status", lambda: ledger.status(self.c)), ("rows", lambda: self.rows(limit=50))):
+            t0 = time.perf_counter()
+            fn()
+            self.assertLess(time.perf_counter() - t0, 2.0, what)
+        self.assertEqual(self.c.execute("SELECT COUNT(*) FROM ledger_state WHERE path LIKE ?", (str(self.t / "rooms") + "%",)).fetchone()[0], 3000)
+
+    def test_the_first_row_of_a_fresh_office_with_host_entries_is_no_damage_row(self):
+        """The head file is there before the first row: a first look that already has host entries writes no
+        'damaged' row between them."""
+        home2 = self.t / "home2"
+        self.files(2)
+        self.want = [self.entry()]
+        with mock.patch.dict(os.environ, {"YMIR_HOME": str(home2)}):
+            plugins.reset()
+            c2 = store.connect()
+            try:
+                self.assertFalse(ledger.head_file().exists())
+                ledger.tick(c2)
+                self.assertEqual([r["op"] for r in reversed(ledger.rows(c2, {"limit": 20})["rows"])], ["watch_added", "first_look"])
+                self.assertEqual(ledger.status(c2)["damaged"], 0)
+            finally:
+                c2.close()
+        plugins.reset()
+
     def test_a_database_of_the_first_version_gets_the_new_columns(self):
         self.c.executescript("DROP TABLE ledger_watch; CREATE TABLE ledger_watch(path TEXT PRIMARY KEY, added REAL NOT NULL, "
                              "sealed_by TEXT NOT NULL DEFAULT '');")

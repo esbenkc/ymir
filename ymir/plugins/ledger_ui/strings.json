@@ -38,6 +38,7 @@
  "ledger.nav": "",
  "ledger.row.active": "",
  "ledger.row.diff": "",
+ "ledger.row.entries": "",
  "ledger.row.first_look": "",
  "ledger.row.from_host": "",
  "ledger.row.from_host_again": "",

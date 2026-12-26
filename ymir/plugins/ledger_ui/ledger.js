@@ -112,6 +112,8 @@
         r.op === "first_look" ? el("span", { class: "xl-by", "data-first": "1", text: t("ledger.row.first_look", { files: r.note.files, size: size(r.note.bytes) || "0",
           seconds: r.note.seconds, looks: r.note.looks }) }) : null,
         r.note.from === "host" ? el("span", { class: "xl-by", "data-from": "host", text: t(r.note.again ? "ledger.row.from_host_again" : "ledger.row.from_host") }) : null,
+        r.note.entries ? el("span", { class: "xl-by", "data-entries": r.note.entries, title: (r.note.paths || []).join("\n"),
+          text: t("ledger.row.entries", { n: r.note.entries, hash: (r.note.keep_counts || {}).hash || 0, copy: (r.note.keep_counts || {}).copy || 0 }) }) : null,
         r.note.from === "host" && r.note.keep === "hash" || r.op === "first_look" && r.note.keep === "hash"
           ? el("span", { class: "cs-badge", "data-state": "KEEP_HASH", text: t("ledger.watch.keep_hash") }) : null,
         r.old.size != null || r.new.size != null ? el("span", { class: "xl-sz", text: [size(r.old.size), size(r.new.size)].filter(Boolean).join(" \u2192 ") }) : null,
