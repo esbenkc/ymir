@@ -7,8 +7,9 @@ first and divided once. An edited message counts with its current text. A delete
 
 Buckets, by who the author is and how the message came in, never by what the text says:
     human       author_kind human (or person, where a host has other people), meta.via "app" or "bridge", or no
-                via at all (older than the mark)
-    unverified  the same author kinds with any other via ("api", "cli"): another program on this machine posted it.
+                via and made before the host began to mark messages (see Older messages)
+    unverified  the same author kinds with any other via ("api", "cli"), or with no via after that time: another
+                program on this machine posted it, or a path that does not say how the message came in.
                 That may be the person's own script or an agent's shell. It is NOT counted as human.
     agent       author_kind agent. A quote of a person inside an agent's message is agent text.
     other       every other author kind (hook, system, and a kind this plugin does not know)
@@ -33,9 +34,12 @@ What is a thread: in #general, a depth-0 message with everything under it. In a 
 replies. A depth-0 number holds the sources of its own node and of every depth-1 thread under it. A channel's
 number = its first post + its threads. #general = every depth-0 thread that is not an active channel.
 
-Older messages: a human message with no via counts as human (the mark is newer than those messages), and that is
-shown: `older` is true when a thread or channel holds such text, `unmarked_chars` is how much, and `percent_marked`
-is the percent with that text left out of the human side (the total stays the same).
+Older messages: the host writes the time from which it marks every human message, once (meta row `via_since`). A
+human message with no via that was made BEFORE that time counts as human, and that is shown: `older` is true when a
+thread or channel holds such text, `unmarked_chars` is how much, and `percent_marked` is the percent with that text
+left out of the human side (the total stays the same). A human message with no via made AFTER that time is
+unverified: some path posted it as the human without saying how it came in. Where the host has no such row, no
+message is older.
 
 Limits, stated: a program that writes the database file itself, with a via of its choice or with none, is not told
 from the person here. This plugin has no tables.
@@ -64,13 +68,17 @@ _VIA = "json_extract(meta, '$.via')"
 _HUMAN_VIA_SQL = ", ".join(f"'{v}'" for v in HUMAN_VIA)
 PEOPLE = ("human", "person")            # author kinds of people; a host may have only the first
 _PEOPLE_SQL = ", ".join(f"'{k}'" for k in PEOPLE)
-BUCKET_SQL = (f"CASE WHEN author_kind IN ({_PEOPLE_SQL}) AND ({_VIA} IS NULL OR {_VIA} IN ({_HUMAN_VIA_SQL})) "
+# The time from which the host marks every human message (the meta row `via_since`, written once by the host). A
+# message with no via is "older" only when it was made before that time. With no such row nothing is older.
+_SINCE = "COALESCE((SELECT CAST(v AS REAL) FROM meta WHERE k = 'via_since'), 0)"
+_OLDER = f"({_VIA} IS NULL AND created < {_SINCE})"
+BUCKET_SQL = (f"CASE WHEN author_kind IN ({_PEOPLE_SQL}) AND ({_OLDER} OR {_VIA} IN ({_HUMAN_VIA_SQL})) "
               "THEN 'human' "
               f"WHEN author_kind IN ({_PEOPLE_SQL}) THEN 'unverified' "
               "WHEN author_kind = 'agent' THEN 'agent' "
               "ELSE 'other' END")
 SUMS_SQL = (f"{BUCKET_SQL} AS bucket, SUM(length(text)) AS chars, COUNT(*) AS n, MAX(created) AS last, "
-            f"SUM(CASE WHEN {_VIA} IS NULL THEN length(text) ELSE 0 END) AS unmarked")
+            f"SUM(CASE WHEN {_OLDER} THEN length(text) ELSE 0 END) AS unmarked")
 LIVE_SQL = "deleted = 0"
 
 

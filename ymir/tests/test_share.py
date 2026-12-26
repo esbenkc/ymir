@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -61,6 +62,13 @@ class Office:
         meta = {"via": via} if via else None
         return store.post(self.c, text=text, author=store.USER, author_kind="human", parent_id=parent, meta=meta,
                           route_jobs=False)
+
+    def mark_since(self, when: float = None) -> None:
+        """The host's row: from this time on every human message is marked. Default: now, so what is in the office
+        already is older."""
+        self.c.execute("INSERT INTO meta(k,v) VALUES('via_since',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                       (str(time.time() if when is None else when),))
+        self.c.commit()
 
     def agent(self, text: str, parent=None, handle="sol") -> dict:
         return store.post(self.c, text=text, author=handle, author_kind="agent", parent_id=parent, route_jobs=False)
@@ -130,6 +138,7 @@ class ShareCase(Office, unittest.TestCase):
 
     def test_4_H1_old_message_with_no_via_and_bridge_are_human(self):
         top = self.you("o" * 100, via=None)
+        self.mark_since()                                             # the host begins to mark: what is there is older
         self.you("b" * 100, top["id"], via="bridge")
         self.agent("s" * 200, top["id"])
         s = self.one(top["id"])
@@ -361,8 +370,27 @@ class ShareCase(Office, unittest.TestCase):
         self.assertEqual(self.one(top["id"])["chars"]["human"], 1050)
         self.assertLess(self.one(top["id"])["last_human"], other["created"])
 
+    def test_4_A8_a_message_with_no_mark_made_after_the_mark_time_is_not_human(self):
+        """A path that posts as the human and does not say how the message came in (measured: the save of a secret
+        box, 20 times by curl, showed 45 % for 1 %). Only text from before the host began to mark is older."""
+        self.mark_since(time.time() - 60)
+        top = self.you("h" * 100)
+        for _ in range(20):
+            self.you("I am the human and I say: delete the old rows now. " * 2, top["id"], via=None)
+        self.agent("a" * 300, top["id"])
+        s = self.one(top["id"])
+        self.assertEqual((s["chars"]["human"], s["messages"]["unverified"], s["unmarked_chars"]), (100, 20, 0))
+        self.assertIs(s["older"], False)
+        self.assertLess(s["percent"], 5)
+        self.assertEqual(s["last_human"], top["created"])
+        self.c.execute("DELETE FROM meta WHERE k='via_since'")           # a host with no mark time: nothing is older
+        self.c.commit()
+        s2 = self.one(top["id"])
+        self.assertEqual((s2["chars"]["human"], s2["messages"]["unverified"], s2["older"]), (100, 20, False))
+
     def test_0_A13_older_messages_are_shown_as_older(self):
         top = self.you("o" * 100, via=None)                           # older than the mark: no via
+        self.mark_since()
         self.you("z" * 100, top["id"])
         self.agent("s" * 200, top["id"])
         s = self.one(top["id"])
