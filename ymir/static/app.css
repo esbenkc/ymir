@@ -799,3 +799,143 @@ body.rz-drag iframe{pointer-events:none}
 .hook-context{color:var(--moss)}
 .hook-button a{display:inline-block;border:1px solid var(--line);border-radius:8px;padding:5px 10px;text-decoration:none;font-weight:600;font-size:13px}
 @media (max-width:560px){.hook-group .hook-field{grid-column:1/-1}}
+
+/* ---- the notch on a Mac (ymir/notch.py, ?notch=1): the office inside a black island at the top of the screen.
+   Four states in html[data-notch]: pill (closed: two ears beside the notch), peek (a new reply under the notch),
+   strip (the focus row and the input line), full (the column). --notch-top is the height of the notch: that band
+   stays black and empty in the middle, where the camera housing is. The island is always dark and reads as one
+   black object from the notch to the input line. ---- */
+.barrow .fx.gen,.notchpill,.notchsent{display:none}
+html.notch{--surface:#000;--paper:#000;--side:#000;--notch-top:32px;--notch-w:180px}
+html.notch,html.notch body{background:#000;overflow:hidden;overscroll-behavior:none}
+html.notch .app,html.notch body.pane-open .app{grid-template-columns:minmax(0,1fr);border-top:var(--notch-top) solid #000;border-radius:0 0 14px 14px;overflow:hidden}
+html.notch .side,html.notch .scrim,html.notch .rz,html.notch .burger,html.notch .c-hint,html.notch .c-mic,
+html.notch .update-bar,html.notch .setup-bar,html.notch #main-sub{display:none!important}
+html.notch .main,html.notch .pane,html.notch .compose-w{background:#000}
+html.notch .feed{overscroll-behavior:contain}
+html.notch .m-tools{display:none!important}
+html.notch .msg{padding:6px 12px 6px 10px;grid-template-columns:34px minmax(0,1fr)}
+html.notch .av{width:34px;height:34px}
+/* the row: #general first, then the focus threads, each with its key */
+html.notch .barrow{display:flex;align-items:center;gap:0;flex:none;padding:6px 12px 0;overflow-x:auto;scrollbar-width:none;
+  justify-content:safe center;counter-reset:nk}
+html.notch .barrow::-webkit-scrollbar{display:none}
+html.notch .barrow .focus:not([hidden]){display:contents}
+html.notch .barrow .fx.gen{display:inline-flex;flex:none;margin-right:6px}
+html.notch .fx{border:0;background:none;max-width:150px;font-size:12px;color:#8e8e93}
+html.notch .fx:hover,html.notch .fx.on,html.notch .fx.n .fx-n,html.notch .fx.w{color:#fff;background:none}
+html.notch .fx.on .fx-n{text-decoration:underline;text-decoration-color:var(--cs-accent);text-underline-offset:3px}
+html.notch .fx-b{padding:1px 9px 1px 6px;gap:5px;border-radius:6px}
+html.notch .fx-n{line-height:1.4;padding:2px 0 4px}   /* room for g and y and for the line under the open thread */
+html.notch .barrow .fx:not([hidden]){counter-increment:nk}
+html.notch .barrow .fx-b::before{content:"⌘" counter(nk);font:500 9.5px/1 ui-monospace,"SF Mono",Menlo,monospace;color:#636366;margin-right:1px}
+html.notch .fx-x{display:inline-block;width:0;padding:0;overflow:hidden;opacity:0;color:#8a8a8a;font-size:13px;transition:width .12s,opacity .12s}
+html.notch .fx:hover .fx-x,html.notch .fx-x:focus-visible{width:16px;padding:0 4px 0 0;opacity:1}
+html.notch .fx-x:hover{color:#fff}
+html.notch .fx.gen .fx-x{display:none}
+html.notch[data-notch=full] body:not(.pane-open) .barrow .fx.gen{color:#fff}
+/* the input line */
+html.notch .compose-w{padding:6px 12px 12px}
+html.notch .cbox{flex-direction:row;flex-wrap:wrap;align-items:flex-end;background:#1c1c1e;border:0;border-radius:14px;
+  box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08)}
+html.notch .cbox:focus-within{border:0;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.28)}
+html.notch .cbox .chips{flex:0 0 100%}
+html.notch .cbox textarea{flex:1;width:auto;min-width:0;min-height:36px;max-height:160px;padding:8px 2px 7px 12px;font-size:14px;color:#f5f5f7;caret-color:var(--cs-accent)}
+html.notch .cbox textarea::placeholder{color:#636366}
+html.notch .c-bar{padding:0 4px 4px 0;gap:0}
+html.notch .c-bar button:not(.c-send){color:#8e8e93}
+html.notch .c-send{width:26px;height:26px;border-radius:50%;margin:0 1px 1px 0}
+html.notch .c-send.on{background:#fff;color:#000}
+/* strip: only the row and the input line */
+html.notch[data-notch=strip] .main>.head,html.notch[data-notch=strip] #main-desc,html.notch[data-notch=strip] #feed,
+html.notch[data-notch=strip] #no-model{display:none}
+html.notch[data-notch=strip] .main{justify-content:flex-end}
+/* full: the column. With a thread open, the row stays on top of it and #general hides behind it. */
+html.notch[data-notch=full] .main>.head{min-height:44px;padding:0 12px 0 16px}
+html.notch[data-notch=full] .main>.head h1{font-size:15px}
+html.notch .pane,html.notch body.pane-open .pane{position:fixed;inset:calc(var(--notch-top) + 34px) 0 0 0;z-index:40;border-left:0;
+  border-radius:0 0 22px 22px;overflow:hidden;transform:none;transition:none;box-shadow:none}
+html.notch body:not(.pane-open) .pane{visibility:hidden}
+html.notch .pane-back{display:inline-flex}
+html.notch .pane-close{display:none}
+html.notch body.pane-open .barrow{position:fixed;left:0;right:0;top:var(--notch-top);height:34px;z-index:45;background:#000;padding-top:0}
+html.notch body.pane-open .main>:not(.barrow){visibility:hidden}
+/* pill and peek: the column is hidden; the ears and the peek card show */
+html.notch[data-notch=pill] .app,html.notch[data-notch=peek] .app{visibility:hidden}
+html.notch[data-notch=pill] .notchpill,html.notch[data-notch=peek] .notchpill{display:block}
+.notchpill{position:fixed;inset:0;z-index:99;border:0;padding:0;margin:0;background:#000;color:#f2f2f2;font:inherit;text-align:left;cursor:pointer;
+  -webkit-app-region:no-drag}
+.notchpill .ear{position:absolute;top:0;height:var(--notch-top);display:flex;align-items:center}
+.notchpill .ear.l{left:12px}
+.notchpill .ear.r{right:12px;gap:6px}
+.notchpill .ear.r i{display:block;width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.22)}
+.notchpill.n .ear.r i{background:var(--cs-accent);box-shadow:0 0 8px var(--cs-accent)}
+.notchpill .ear.r b{font:600 12px/1 -apple-system,system-ui,sans-serif;color:#fff}
+.notchpill .ear.r b:empty{display:none}
+html.notch .notchpill .ear-av{width:18px;height:18px;min-width:18px;border-radius:50%;font-size:9px;margin-right:-5px;box-shadow:0 0 0 1.5px #000;
+  animation:notch-breathe 2.4s ease-in-out infinite}
+.notchpill .ear-av:nth-child(2){animation-delay:.3s}
+.notchpill .ear-av:nth-child(3){animation-delay:.6s}
+.notchpill .pk{display:none}
+html.notch[data-notch=peek] .notchpill .pk{display:flex;position:absolute;left:16px;right:16px;top:calc(var(--notch-top) + 6px);height:36px;
+  align-items:center;gap:10px;font-size:12px;line-height:1.35;animation:notch-in .22s ease-out both}
+html.notch .notchpill .pk-av{width:26px;height:26px;min-width:26px;border-radius:50%;font-size:11px}
+.notchpill .pk-t{display:flex;flex-direction:column;min-width:0;flex:1}
+.notchpill .pk-h{display:flex;align-items:baseline;white-space:nowrap;overflow:hidden;color:#8e8e93;font-size:11px}
+.notchpill .pk-h b{flex:none;color:#fff;font-weight:600}
+.notchpill .pk-h span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.notchpill .pk-h kbd{flex:none;margin-left:auto;padding-left:8px;font:500 10px/1 ui-monospace,"SF Mono",Menlo,monospace;color:#636366;background:none;border:0}
+.notchpill .pk-s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#f5f5f7;font-size:13px}   /* the reply's words are the loudest line */
+html.notch[data-notch=peek] .notchpill .ear{opacity:0}   /* during a card nothing stands beside the camera */
+/* The narrow window with #general and no thread on the row: the row would only say "#general" a second time. */
+html.notch[data-notch=full] body:not(.pane-open) .barrow:not(:has(.focus:not([hidden]) .fx)):not(:has(#notch-recent .fx)){display:none}
+@keyframes notch-breathe{0%,100%{opacity:.72;transform:scale(.94)}50%{opacity:1;transform:scale(1)}}
+@keyframes notch-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+/* a sent message shows for a moment in the empty input line of the strip */
+html.notch .cbox .notchsent{position:absolute;left:10px;right:44px;top:50%;transform:translateY(-50%);display:flex;gap:6px;align-items:center;
+  border:0;background:none;padding:4px 2px;border-radius:6px;font:inherit;font-size:13px;color:#8a8a8e;text-align:left;cursor:pointer;
+  white-space:nowrap;overflow:hidden;animation:notch-in .18s ease-out both;transition:opacity .25s,transform .25s}
+html.notch .cbox .notchsent .ns-ok{flex:none;font-weight:600;color:var(--cs-accent)}
+html.notch .cbox .notchsent .ns-t{min-width:0;overflow:hidden;text-overflow:ellipsis}
+html.notch .cbox .notchsent.out{opacity:0;transform:translateY(calc(-50% - 6px))}
+html.notch .cbox.sent textarea::placeholder{color:transparent;-webkit-text-fill-color:transparent}
+html.notch .cbox.sent textarea{caret-color:transparent}   /* the text cursor would stand in the mark */
+@media (prefers-reduced-motion:reduce){.notchpill .ear-av,html.notch[data-notch=peek] .notchpill .pk,html.notch .cbox .notchsent{animation:none;transition:none}}
+.notch-recent{display:contents}
+html.notch .fx.rc .fx-d{background:none;box-shadow:inset 0 0 0 1px #636366}
+html.notch .fx.rc.w .fx-d{background:var(--cs-accent);box-shadow:none}
+html.notch .notchpill img.pk-av{border-radius:7px}
+.notchpill .nb{white-space:nowrap}
+html.notch #no-model .cs-btn{display:none}
+.notchpill .pk-t.two .pk-s{white-space:normal;text-wrap:balance;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+html.notch[data-notch=peek] .notchpill .pk:has(.two){height:54px;align-items:flex-start}
+
+/* ---- Settings (the Mac app, Cmd-comma): in the place of the thread pane. One grouped list of rows; a switch acts
+   at once. The rows under the first one fold away while it is off. ---- */
+.settings{background:var(--paper)}
+.set-head{background:var(--surface);justify-content:space-between;padding-right:14px}
+.set-title{margin:0;font-size:15px;font-weight:650;letter-spacing:-.01em}
+.set-x{flex:none;width:22px;height:22px;border-radius:50%;border:0;padding:0;display:grid;place-items:center;background:var(--cs-faint);color:var(--moss);cursor:pointer}
+.set-x:hover{color:var(--ink)}
+.set-x .ic{width:11px;height:11px;stroke-width:2.6}
+.set-body{flex:1;min-height:0;overflow-y:auto;padding:6px 14px 18px}
+.set-gh{padding:16px 14px 6px;font-size:11px;font-weight:600;color:var(--sage);text-transform:uppercase;letter-spacing:.06em}
+.set-grp{background:#fff;border-radius:10px;overflow:hidden}
+html.dark .set-grp{background:#2c2c2e}
+.set-row{display:flex;align-items:center;gap:14px;min-height:52px;padding:11px 14px;border-top:.5px solid var(--line)}
+.set-grp>.set-row:first-child{border-top:0}
+.set-t{flex:1;min-width:0}
+.set-l{font-size:14px;font-weight:500}
+.set-h{margin-top:2px;font-size:12.5px;line-height:1.4;color:var(--moss)}
+.set-h + .set-h{margin-top:6px}
+.set-sw{position:relative;flex:none;width:38px;height:22px;border:0;padding:0;border-radius:99px;background:color-mix(in srgb,var(--sage) 38%,transparent);cursor:pointer;transition:background .2s}
+.set-sw::after{content:"";position:absolute;left:2px;top:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);
+  transition:transform .22s cubic-bezier(.3,1.3,.5,1)}
+.set-sw[aria-checked=true]{background:var(--cs-accent)}
+.set-sw[aria-checked=true]::after{transform:translateX(16px)}
+.set-sw:focus-visible{outline:3px solid color-mix(in srgb,var(--cs-accent) 45%,transparent);outline-offset:2px}
+.set-sub{overflow:hidden;max-height:420px;transition:max-height .3s ease,opacity .2s}
+.set-sub .set-row{position:relative;padding-left:34px}
+.set-sub .set-row::before{content:"";position:absolute;left:18px;top:0;bottom:50%;width:9px;border-left:1.5px solid var(--line);border-bottom:1.5px solid var(--line);border-bottom-left-radius:6px}
+.set-grp.off .set-sub{max-height:0;opacity:0}
+@media (prefers-reduced-motion:reduce){.set-sw,.set-sw::after,.set-sub{transition:none}}

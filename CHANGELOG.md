@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+### Added
+
+- Mac app: the notch at the top of the screen: faces of working agents and unread threads, a reply card for a new reply, the message box and your threads, a thread in the narrow window, keys while it is in use.
+- Mac app: Settings (Cmd-comma) with a switch for the notch, on from the start on a Mac with a camera notch and off on a Mac without. The notch needs no new macOS permission.
+- Windows and Linux: no new features in this release
+
+### Fixed
+
+- Mac and Windows: after the first start, the line at the top of the office showed `Setup, {n} of 4 done (2 / 4)` instead of the number.
+- Mac app: macOS made an empty settings file outside the office folder, `~/Library/Preferences/com.useymir.desktop.plist`, when you attached a file. 0.1.0 left it there, also after you removed the app. 0.1.1 removes it when the app quits.
+
 ## [0.1.0] - 2026-12-19
 
 First public release.

@@ -138,6 +138,52 @@ jobs:
             out/Ymir-*.exe
           retention-days: 30
 
+  # More proof for the Mac app, on the same commit, that no download comes from (so a missing runner here never
+  # holds a release): the whole smoke test on a second macOS version, and the old rows once more with the notch on
+  # in every launch (a test-only notch size, see packaging/desktop/smoke.py --notch-sim). Unsigned builds.
+  proof:
+    name: proof ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, name: mac-arm64-macos26, sim: "" }
+          - { os: macos-15, name: mac-arm64-notch-on, sim: "--notch-sim 185x32" }
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "aiohttp>=3.9" "pywebview>=6" pyinstaller pillow
+      - name: Build (this version, and the next one for the update check)
+        run: |
+          v=$(python -c "import ymir; print(ymir.__version__)")
+          next=$(python -c "v='$v'.split('.'); v[-1]=str(int(v[-1])+1); print('.'.join(v))")
+          echo "VERSION=$v" >> "$GITHUB_ENV"; echo "NEXT=$next" >> "$GITHUB_ENV"
+          python packaging/desktop/build.py --target mac-arm64 --out out --also-next "$next"
+      - name: Install it, start it like a person, press the buttons, update it, remove it
+        env:
+          YMIR_BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python packaging/desktop/smoke.py --installer "out/Ymir-$VERSION-mac-arm64.dmg" \
+            --next-installer "out/next/Ymir-$NEXT-mac-arm64.dmg" --next-version "$NEXT" \
+            --target "${{ matrix.name }}" --out out/proof --work "$RUNNER_TEMP/ymir-smoke" ${{ matrix.sim }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: out/proof/${{ matrix.name }}
+          retention-days: 30
+
   draft-release:
     name: Draft release (not published)
     if: github.ref_type == 'tag'

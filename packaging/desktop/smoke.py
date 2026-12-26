@@ -12,6 +12,9 @@ How it drives the app:
   its window (ymir/desktop.py).
 - No model and no network: YMIR_CLAUDE_BIN is stub_claude.py. Rows that a real Claude Code would change carry
   "mode": "STUB".
+- macOS: the notch has its own rows (smoke_notch.py; files `<row>.<none|sim-…>.result.json`), run after the
+  first-run rows. `--notch-sim 185x32` runs the old rows once more with the notch on in every launch (a test-only
+  notch size) and without the notch's own rows: the proof that the notch changes none of them.
 """
 from __future__ import annotations
 
@@ -113,6 +116,8 @@ class Home:
             "YMIR_HOME": str(self.dir), "YMIR_DRIVER": "claude", "YMIR_CLAUDE_BIN": str(self.claude),
             "YMIR_NO_WARM": "1", "YMIR_DESKTOP_TEST": "1", "YMIR_DEMO_ARGS": "--seed",
             "YMIR_UPDATE_FEED": "http://127.0.0.1:9/none"}
+        if self.s.notch_sim:
+            e["YMIR_NOTCH_TEST"] = self.s.notch_sim
         e.update(extra or {})
         return {k: v for k, v in e.items() if v is not None}
 
@@ -254,6 +259,7 @@ class Smoke:
         self.status: Dict[str, str] = {}
         self.next_installer = Path(a.next_installer).resolve() if a.next_installer else None
         self.next_version = a.next_version or ""
+        self.notch_sim = (a.notch_sim or "") if not WIN else ""
         self.numbers: Dict[str, Any] = {"target": a.target, "image": IMAGE, "commit": COMMIT, "run": RUN,
                                         "wrapper": a.wrapper, "download_file": self.installer.name,
                                         "download_bytes": self.installer.stat().st_size}
@@ -262,6 +268,7 @@ class Smoke:
         self.before = self.listing()
         self.first_seen: Dict[str, str] = {}      # a new path -> the part of the test after which it was first there
         self.idle_steps: set = set()              # steps of the test itself with no app process before and after
+        self.explained: Dict[str, str] = {}       # a new path -> its maker, where a row of the test saw it come
         self.was_idle = False
         self.trace_file = self.out / "fs-trace.txt"
         self.trace_start()
@@ -377,7 +384,7 @@ class Smoke:
         (r"/(T|C)/[a-z]+(d|agent)(/TemporaryItems)?$", "temp folders of macOS's own background services (their "
                                                          "names end in d or agent: assistantd, duetexpertd, ...)"),
         (r"/Library/[^/]+/(group\.)?(com\.apple\.|\.?Apple|CloudKit|CrashReporter|DiagnosticReports|Knowledge|Biome|Assistant|"
-         r"IdentityServices|Trial|DuetExpertCenter|IntelligencePlatform|DataDeliveryServices|Metadata)",
+         r"IdentityServices|Trial|DuetExpertCenter|IntelligencePlatform|DataDeliveryServices|Metadata|PassKit)",
          "macOS's own services write under ~/Library all the time"),
         (r"/Library/(Biome|Trial|Metadata|DuetExpertCenter|IntelligencePlatform|Daemon Containers|Group Containers|"
          r"Containers|Assistants?|Suggestions|Spotlight|Shortcuts|Weather|News|Finance|Mail|Messages|Calendars|"
@@ -672,7 +679,7 @@ class Smoke:
             for ln in trace[:12]:
                 r.log(f"trace: {' '.join(ln.split())[:300]}")
             for p in new:
-                why = next((reason for pattern, reason in noise if re.search(pattern, p)), None)
+                why = self.explained.get(p) or next((reason for pattern, reason in noise if re.search(pattern, p)), None)
                 made = [ln for ln in trace if Path(p).name in ln and re.search(r"\bmkdir", ln)]
                 # the last column of a trace line is the process: name.thread
                 makers = sorted({re.sub(r"\.\d+$", "", ln.split()[-1]) for ln in made})
@@ -1274,6 +1281,13 @@ class Smoke:
         self.after_quit(port)
         self.sweep()
 
+    def notch(self) -> None:
+        """The notch of the Mac app: its own rows (smoke_notch.py). Not on Windows, and not in a --notch-sim run."""
+        if WIN or self.notch_sim:
+            return
+        import smoke_notch
+        smoke_notch.rows(self, sys.modules[__name__])
+
     def main(self) -> int:
         self.row("install", self.install)
         self.sweep()
@@ -1281,7 +1295,7 @@ class Smoke:
         if self.status.get("install") != "PASS":
             print("the installed app did not come up: the other rows are not run (they would only time out)", flush=True)
         else:
-            for part in (self.p1, self.p3, self.p4, self.breaks, self.update, self.uninstall, self.unsigned):
+            for part in (self.p1, self.p3, self.p4, self.breaks, self.notch, self.update, self.uninstall, self.unsigned):
                 try:
                     part()
                 except Exception as e:  # noqa: BLE001  (one scenario that broke must not hide the others)
@@ -1309,6 +1323,7 @@ if __name__ == "__main__":
     ap.add_argument("--target", required=True, help="mac-arm64 | mac-x64 | win-x64 (the proof matrix column)")
     ap.add_argument("--out", required=True, help="folder for the proof files (a subfolder per target)")
     ap.add_argument("--work", help="scratch folder (default: next to --out)")
+    ap.add_argument("--notch-sim", help="macOS: run the old rows with the notch on, laid out for a notch of this size (e.g. 185x32)")
     ap.add_argument("--wrapper", default="pywebview")
     ap.add_argument("--bundle-id", default="com.useymir.desktop")
     sys.exit(Smoke(ap.parse_args()).main())

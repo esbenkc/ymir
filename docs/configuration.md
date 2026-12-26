@@ -44,8 +44,19 @@ Ymir needs no config file. Everything has a default; environment variables chang
 | `avatars/` | Agent avatars (generated initials by default). |
 | `traces/` | Raw transcripts of agent turns (gzip JSONL), for debugging. |
 | `flags/stop` | The kill switch. While it exists, no agent turns run. |
+| `notch.json` | The choices you made in Settings, and that the first-time card under the notch has been shown. Deleting it brings the defaults back, and the card shows one more time. |
 
 Back up the whole folder to back up your office. Copy it to another machine to move it.
+
+## Settings in the Mac app
+
+Open Settings from the app menu or with Cmd-comma. A change acts at once. See [The notch](notch.md).
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `on` | `on with a notch, off without` | Shows or hides the notch. Takes effect at once and holds after a restart. |
+| `hover` | `on` | on: resting the pointer on the notch opens it; off: only a click does |
+| `key` | `off` | Option-Space opens and closes the notch from any app, and Option-Shift-Space opens the newest reply. |
 
 ## Defaults that are not settings yet
 

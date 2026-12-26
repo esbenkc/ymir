@@ -15,8 +15,8 @@
   <link rel="manifest" href="static/manifest.webmanifest">
   <link rel="apple-touch-icon" href="static/apple-touch-icon.png">
   <script>
-    // Installable app: a no-op service worker (static/sw.js caches nothing).
-    if ("serviceWorker" in navigator)
+    // Installable app: a no-op service worker (static/sw.js caches nothing). Not in the notch of the Mac app.
+    if ("serviceWorker" in navigator && !new URLSearchParams(location.search).get("notch"))
       addEventListener("load", function () { navigator.serviceWorker.register("static/sw.js", {scope: "./"}).catch(function () {}); });
   </script>
   <link rel="stylesheet" href="static/app.css">
@@ -27,6 +27,8 @@
       if (p === "dark" || p === "light") { try { localStorage.setItem("ymir-theme", p); } catch (e) {} }
       var t = p || localStorage.getItem("ymir-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
       if (t === "dark") document.documentElement.classList.add("dark");
+      // The notch of the Mac app (ymir/notch.py, ?notch=1): a narrow island at the top of the screen, always dark.
+      if (new URLSearchParams(location.search).get("notch")) document.documentElement.classList.add("notch", "dark");
       // Column widths you dragged (app.js colResize clamps them to the window).
       try {
         var c = JSON.parse(localStorage.getItem("ymir-cols") || "{}"), st = document.documentElement.style;
