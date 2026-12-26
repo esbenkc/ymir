@@ -95,6 +95,13 @@ class ConfigTest(PluginCase):
         with self.assertLogs("ymir", "ERROR"):
             self.assertEqual([m.__name__ for m in plugins.load()], [PROBE])
 
+    def test_first_and_cards_hook_give_the_first_answer(self):
+        from ymir import cards
+        self.assertIsNone(plugins.first("place", 1))
+        self.probe.place = lambda n: None if n < 2 else {"parent_id": n}
+        self.assertIsNone(cards.hook("place", 1))
+        self.assertEqual((plugins.first("place", 2), cards.hook("place", 3)), ({"parent_id": 2}, {"parent_id": 3}))
+
     def test_pipe_keeps_the_value_when_a_plugin_fails_or_returns_none(self):
         self.probe.shout = lambda v, **kw: v.upper()
         self.assertEqual(plugins.pipe("shout", "a"), "A")

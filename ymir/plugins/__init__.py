@@ -87,9 +87,7 @@ def short(mod: ModuleType) -> str:
     return mod.__name__.rsplit(".", 1)[-1]
 
 
-def call(hook: str, *args: Any, **kw: Any) -> List[Any]:
-    """Call `hook` in every plugin that has it. Returns the results that are not None. Never raises."""
-    out: List[Any] = []
+def _each(hook: str, args: tuple, kw: dict):
     for m in load():
         fn = getattr(m, hook, None)
         if not callable(fn):
@@ -100,8 +98,19 @@ def call(hook: str, *args: Any, **kw: Any) -> List[Any]:
             log.exception("plugin %s: %s failed", m.__name__, hook)
             continue
         if r is not None:
-            out.append(r)
-    return out
+            yield r
+
+
+def call(hook: str, *args: Any, **kw: Any) -> List[Any]:
+    """Call `hook` in every plugin that has it. Returns the results that are not None. Never raises."""
+    return list(_each(hook, args, kw))
+
+
+def first(hook: str, *args: Any, **kw: Any) -> Any:
+    """The first answer to `hook` that is not None, or None. Never raises."""
+    for r in _each(hook, args, kw):
+        return r
+    return None
 
 
 def pipe(hook: str, value: Any, **kw: Any) -> Any:

@@ -7,6 +7,19 @@ def plugins():
     return {"checklist": checklist}
 
 
+def hook(name, *args):
+    """A plugin's optional host hook: the first answer that is not None. The card providers are asked first, then
+    the modules of ymir.plugins (YMIR_PLUGINS)."""
+    for plugin in plugins().values():
+        f = getattr(plugin, name, None)
+        if f:
+            r = f(*args)
+            if r is not None:
+                return r
+    from ymir import plugins as registry
+    return registry.first(name, *args)
+
+
 def binding(plugin, message, attachment=None):
     spec = plugin.VIEW
     if message["deleted"]:
