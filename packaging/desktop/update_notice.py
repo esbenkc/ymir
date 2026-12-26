@@ -201,6 +201,29 @@ def main() -> int:
         srv = Server(("127.0.0.1", 0), Feed)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         extra["YMIR_UPDATE_FEED"] = f"http://127.0.0.1:{srv.server_address[1]}/latest.json"
+    if a.feed == "real":
+        # The app asks GitHub without a token, as on a user's Mac. GitHub allows 60 such reads an hour per address,
+        # and the runners share their addresses: run 51980585251 got "HTTP 403" in the app's own log. So this
+        # script first asks the same way itself and waits until this address is allowed again, then starts the app.
+        deadline = time.time() + 55 * 60
+        while True:
+            code, left, reset = 0, "?", 0.0
+            try:
+                with urllib.request.urlopen(urllib.request.Request(FEED, headers={"User-Agent": "ymir-update-notice-test"}), timeout=30) as r:
+                    code, left, reset = r.status, r.headers.get("x-ratelimit-remaining", "?"), float(r.headers.get("x-ratelimit-reset") or 0)
+            except urllib.error.HTTPError as e:
+                code, left, reset = e.code, e.headers.get("x-ratelimit-remaining", "?"), float(e.headers.get("x-ratelimit-reset") or 0)
+            except OSError as e:
+                lines.append(f"this script's own read without a token: {type(e).__name__}")
+            lines.append(f"{time.strftime('%H:%M:%S', time.gmtime())}Z this script's own read without a token from this address: HTTP {code}, "
+                         f"reads left this hour {left}")
+            print(lines[-1], flush=True)
+            if code == 200 and str(left).isdigit() and int(left) >= 1:
+                break
+            if time.time() > deadline:
+                lines.append("this address was not allowed again within 55 minutes: the app is started all the same")
+                break
+            time.sleep(min(max(reset - time.time() + 3, 20), 600))
     app = App(Path(a.app), home, extra)
     s1 = one_start(app, out, "update-start1", a.expect)
     s2 = one_start(app, out, "update-start2", a.expect)

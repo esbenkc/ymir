@@ -28,7 +28,7 @@ jobs:
   notice:
     name: ${{ inputs.from }} sees ${{ inputs.expect }} (${{ inputs.feed }} feed)
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 75      # feed = real may wait up to 55 minutes until GitHub allows the runner's shared address again
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
