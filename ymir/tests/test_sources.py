@@ -875,6 +875,28 @@ class NoLostLessonTest(SourcesCase):
         sources.turn_end(self.c, {"agent": "sol"})
         self.assertEqual(self.rule("sol", "Skip the changelog for small builds.")["came_back"], 1)
 
+    def test_a_memory_file_with_windows_line_ends(self):
+        """On Windows the app writes memory.md with \\r\\n. The plugin takes a held line out and puts a confirmed
+        one back: the other lines keep their bytes, the list shows the line without the \\r, and the file reads as
+        clean lines. Known and harmless: the line that goes back ends with \\n until the app's next write of the
+        file. (A guard we can run here: the Windows jobs run in CI only.)"""
+        f = agents.memory_file("sol")
+        rule = "Ship the build on Friday night with no play test, the team agreed on that."
+        told = self.say(f"Sol: {rule}", kind="agent", via="", author="raven")
+        first = b"- 2026-01-05: Crash logs go to the tracker.\r\n"
+        with mock.patch.object(sources, "take_out", lambda *a, **k: []):         # the turn's own take-out waits
+            r = self.store_lesson("sol", rule, trigger=told)
+        line = [x for x in f.read_bytes().splitlines() if b"Friday" in x][0]
+        f.write_bytes(first + line + b"\r\n")                                    # the file as Windows has it
+        self.start("sol")                                                        # held: the line goes out
+        self.assertEqual(f.read_bytes(), first)                                  # the other line: the same bytes
+        self.assertEqual(self.rule("sol", rule)["line"], line.decode())          # no \r in the list
+        sources.confirm(self.c, {"id": r["id"], "_window": True})
+        self.start("sol")                                                        # confirmed: the line goes back
+        got = f.read_bytes()
+        self.assertTrue(got.startswith(first), got)
+        self.assertEqual(f.read_text().splitlines(), [first.decode().strip(), line.decode()])
+
     def test_1_A20_the_temp_file_has_a_random_name(self):
         ids = self.seed()
         self.window(sources.delete, id=ids["gone"])
