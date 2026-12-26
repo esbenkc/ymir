@@ -52,13 +52,17 @@
       el("div", { class: "xs-head" }, el("h2", { text: t("plugins.title") }),
         el("button", { type: "button", class: "cs-btn icon", "aria-label": t("plugins.close"), text: "\u00d7", onclick: close })),
       d.env ? el("div", { class: "xs-note", "data-state": "ENV", text: t("plugins.env") }) : "",
-      el("div", { class: "xs-list" }, d.shipped.map((name) => {
+      el("div", { class: "xs-list" }, Array.from(new Set(d.shipped.concat(Object.keys(d.broken || {})))).sort().map((name) => {
         const on = d.running.includes(name);
-        return el("div", { class: "xs-row", "data-name": name, "data-on": on ? "1" : "0" },
-          el("b", { class: "xs-name", text: name }), el("span", { class: "xs-about", text: t("plugins.about." + name) }),
-          el("span", { class: "cs-badge", "data-tone": on ? "good" : null, text: t(on ? "plugins.on" : "plugins.off_now") }),
-          el("button", { type: "button", class: "cs-btn sm " + (on ? "outline" : "primary"), disabled: d.env, text: t(on ? "plugins.switch_off" : "plugins.switch_on"),
-            onclick: () => flip(name, !on, say) }));
+        const bad = (d.broken || {})[name];              // on the list, and its file does not import: it does not run
+        const want = on || bad != null || d.listed.includes(name);
+        return el("div", { class: "xs-row", "data-name": name, "data-on": on ? "1" : "0", "data-broken": bad != null ? "1" : "0" },
+          el("b", { class: "xs-name", text: name }),
+          el("span", { class: "xs-about" }, t("plugins.about." + name), bad != null ? el("code", { class: "xs-err", text: bad }) : ""),
+          el("span", { class: "cs-badge", "data-tone": bad != null ? "bad" : on ? "good" : null,
+            text: bad != null ? t("plugins.not_running") : t(on ? "plugins.on" : "plugins.off_now") }),
+          el("button", { type: "button", class: "cs-btn sm " + (want ? "outline" : "primary"), disabled: d.env, text: t(want ? "plugins.switch_off" : "plugins.switch_on"),
+            onclick: () => flip(name, !want, say) }));
       })),
       say,
       d.failures.length ? el("div", { class: "xs-sec", "data-sec": "failures" }, el("h3", { text: t("plugins.failures") }),
@@ -73,7 +77,7 @@
     if (!nav) return;
     let d;
     try { d = await state(); } catch (e) { return; }
-    const odd = d.failures.length + d.events.filter((e) => e.how !== "app" && e.op === "off").length;
+    const odd = d.failures.length + Object.keys(d.broken || {}).length + d.events.filter((e) => e.how !== "app" && e.op === "off").length;
     const b = nav.querySelector(".nav-b");
     b.hidden = !odd;
     b.textContent = "!";

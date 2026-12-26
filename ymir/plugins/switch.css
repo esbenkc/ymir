@@ -12,3 +12,5 @@
 .xs-line[data-tone=bad]{color:var(--cs-bad)}
 .xs-line code{font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
 .xs-nav[data-odd="1"] .nav-b{background:var(--cs-bad);color:#fff}
+.xs-err{display:block;font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--cs-bad);word-break:break-all}
+.xs-row[data-broken="1"] .xs-name{color:var(--cs-bad)}

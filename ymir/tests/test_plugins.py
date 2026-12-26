@@ -598,6 +598,38 @@ class SwitchPageTest(RouteCase):
             sys.modules.pop("ymir.plugins.zz_probe", None)
 
 
+    async def test_0_A24_the_list_is_read_not_imported_and_a_broken_plugin_stays_on_it(self):
+        """The list of what ships must not run the code of a plugin that is off, and a plugin whose file no longer
+        imports must not vanish from the page: it is shown as on the list and not running, with the error."""
+        here = Path(plugins.__file__).parent
+        mark = Path(self.tmp.name) / "imported.txt"
+        (here / "zz_quiet.py").write_text(f"open({str(mark)!r}, 'w').write('ran')\n\ndef tick(c):\n    pass\n")
+        (here / "zz_gone.py").write_text("ROUTES = []\n\ndef tick(c):\n    pass\n")
+        try:
+            st = await self.call("GET", "/api/plugins")
+            self.assertEqual((st["shipped"], st["broken"]), (["zz_gone", "zz_quiet"], {}))
+            self.assertFalse(mark.exists())                              # the plugin that is off did not run
+            c = store.connect()
+            plugins.switch(c, "zz_gone", True)
+            (here / "zz_gone.py").write_text("ROUTES = []\n\ndef tick(c):\n    pass\nthis line is not python\n")
+            plugins.forget()
+            sys.modules.pop("ymir.plugins.zz_gone", None)
+            with mock.patch.dict(os.environ, {"YMIR_PLUGINS": "+" + PROBE}):     # the list of the window counts too
+                plugins.reset()
+                st = await self.call("GET", "/api/plugins")
+            plugins.reset()
+            self.assertEqual((st["shipped"], st["running"], st["listed"]), (["zz_gone", "zz_quiet"], ["probe"], ["zz_gone"]))
+            self.assertIn("SyntaxError", st["broken"]["zz_gone"])
+            js = (here / "switch.js").read_text(encoding="utf-8")
+            self.assertIn('"data-broken"', js)
+            self.assertIn('t("plugins.not_running")', js)
+        finally:
+            for f in ("zz_quiet.py", "zz_gone.py"):
+                (here / f).unlink()
+                sys.modules.pop("ymir.plugins." + f[:-3], None)
+            plugins.forget()
+
+
 class SwitchRouteTest(RouteCase):
     async def test_0_A19_only_the_window_switches_a_plugin_and_its_routes_answer_without_a_restart(self):
         os.environ.pop("YMIR_PLUGINS", None)             # the list in the database decides

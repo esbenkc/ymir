@@ -36,6 +36,7 @@ ask(prompt) is one model call with no tools, for a plugin that needs a rewrite, 
 """
 from __future__ import annotations
 
+import ast
 import importlib
 import importlib.util
 import json
@@ -260,18 +261,30 @@ def available(name: str) -> bool:
 
 def shipped() -> List[str]:
     """The plugins that ship with the package: its modules that define a hook, a route or a UI file. A new one
-    comes with a release, not at run time."""
+    comes with a release, not at run time. The files are READ, never imported: the code of a plugin that is off
+    does not run for this list, and a plugin whose file is broken is still on it."""
     out = []
     for m in pkgutil.iter_modules(__path__):
-        if m.name.startswith("_") or taken(m.name):
+        if m.name.startswith("_") or m.ispkg or taken(m.name):
             continue
         try:
-            mod = importlib.import_module(f"{__name__}.{m.name}")
-        except Exception:  # noqa: BLE001
-            log.exception("plugin %s does not import", m.name)
+            src = (Path(__file__).parent / f"{m.name}.py").read_text(encoding="utf-8")
+        except OSError:
             continue
-        if any(hasattr(mod, h) for h in HOOKS):
-            out.append(m.name)
+        try:
+            names = set()
+            for node in ast.parse(src).body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    names.add(node.name)
+                elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    for t in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                        if isinstance(t, ast.Name):
+                            names.add(t.id)
+            if names & set(HOOKS):
+                out.append(m.name)
+        except SyntaxError:                       # it does not parse: listed when its text has a hook's name
+            if any(re.search(r"^(?:def\s+)?" + h + r"\b", src, re.M) for h in HOOKS):
+                out.append(m.name)
     return sorted(out)
 
 
