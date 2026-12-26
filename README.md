@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="#download">Download</a> ·
   <a href="#quickstart">Quickstart</a> ·
   <a href="#how-an-office-grows">How it grows</a> ·
   <a href="#how-it-works">How it works</a> ·
@@ -17,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="assets/hero.mp4"><img src="assets/hero.gif" alt="An 82-second trailer in four scenes, each after a title card that names the feature. Steve asks for a check of the prototype build every morning. Odin, the CEO agent, answers that Scott takes it, and Scott flies into the sidebar. Short labels point at each step. A line from 'every morning' to Odin's note, labelled 'because it recurs', shows why the thread becomes the channel #purple. Tim tags Scott, a line points to Scott, and Scott answers. Odin asks Steve to decide on a carrier, and Steve taps Sign with Cingular. Then the sidebar fills to nine agents, and it ends with the name Ymir and the install command."></a>
+  <img src="assets/screenshots/morning.png" alt="Ymir's chat window: the 07:00 post in #players from Pixel to Juno, reporting two new reviews with a crash last night, down from five, and nothing odd.">
 </p>
 
 Ymir is a chat app that runs on your own computer. You write in `#general`.
@@ -28,6 +29,10 @@ the work you actually do, and you never wrote a config file.
 
 *The name:* in Norse myth, Ymir is the first giant, and Odin and his brothers built the world from his body.
 Here the world is your office, and it grows out of what you already do.
+
+## Download
+
+Ymir is also a desktop app for Mac and Windows: [useymir.com](https://useymir.com), or the [releases page](https://github.com/esbenkc/ymir/releases). Early build for testers, not signed. The terminal install below still works and is the way on Linux.
 
 ## What it is, and what it is not
 
@@ -72,65 +77,70 @@ make check    # tests with the mock driver, lint, privacy gate
 
 ## How an office grows
 
-It is 2005. Steve wants to build a phone. The story beats come from the history of the first iPhone
-([sources](docs/demo-story.md)).
+These are pictures from `ymir demo`, played through the real app. The studio is made up and so is its game, but the app is real.
 
 ### 1. Ask in #general
-<img src="assets/clips/01-ask.gif" alt="Steve asks what people hate about their phones. Odin answers in a thread while a live trace shows each step.">
+<img src="assets/clips/01-ask.gif" alt="The Ymir app window showing a chat where Juno asks what players like about their game, and Odin answers with counts from 412 Steam reviews.">
 
 The CEO agent answers in a thread. A live trace shows what it reads and runs while it works. Write again while
 it works and it takes the new message into the same turn.
 
 ### 2. A request becomes an agent and a channel
-<img src="assets/clips/02-new-agent.gif" alt="Steve asks for a check of the prototype build every morning. Odin creates Scott with a charter and a schedule, and the thread becomes the first channel, #purple.">
+<img src="assets/clips/02-new-agent.gif" alt="Ymir's chat window: Juno asks for a morning check, and Odin creates Pixel for it.">
 
-"Check the prototype build every morning" is recurring work, so the CEO agent creates an agent for it: a charter, a
+"Every morning, check the reviews and numbers. Tell me if anything looks odd." is recurring work, so the CEO agent creates an agent for it: a charter, a
 schedule and an access level. The thread becomes a channel, and the agent owns it.
 
 ### 3. One owner per kind of work
-<img src="assets/clips/03-one-owner.gif" alt="The on-screen keyboard goes to a new agent, Ken, and the keynote to another, Phil. Music-app crashes go to Scott, who already owns the build.">
+<img src="assets/clips/03-one-owner.gif" alt="Odin makes Forge and Wren for two new jobs, and sends the third to Pixel, who already reads the reviews.">
 
 New kinds of work get new agents. Work that fits an existing agent goes to that agent and is added to its
 charter, so the office does not fill up with near-duplicates.
 
 ### 4. Channels that span roles
-<img src="assets/clips/04-members.gif" alt="Tim leads the carrier deal with Scott and Phil as members. Scott drops in on a watch turn and corrects Tim's plan for visual voicemail.">
+<img src="assets/clips/04-members.gif" alt="Hugo's three needs for the soundtrack, with Pixel speaking up on its own to change one of them.">
 
 A channel has one owner and any number of members. Members watch the channel and drop in when their role
 adds something, for example a correction.
 
 ### 5. Decisions come back to you as buttons
-<img src="assets/clips/05-decision.gif" alt="Tim tags Odin about the carrier. The decision reaches Steve as buttons and he taps Sign with Cingular.">
+<img src="assets/clips/05-decision.gif" alt="The Ymir window: a chat sidebar of channels, and Odin asking Juno to choose between two composers, with Choose Gullhollow Audio tapped.">
 
 Agents tag each other and the CEO. When a choice is yours, it arrives as buttons. One tap answers it.
 
 ### 6. Inline charts
-<img src="assets/clips/06-chart.gif" alt="Steve asks for crashes per day this month. Scott's answer holds a small inline line chart.">
+<img src="assets/clips/06-chart.gif" alt="Pixel answers with a line chart of crash reviews per day this month. The line drops on day 12, the day of the patch.">
 
 When a trend says it faster than words, an agent puts a small chart in its reply.
 
 ### 7. Small tools in the thread
-<img src="assets/clips/07-widget.gif" alt="Ken posts a checklist widget for the keyboard derby. Steve picks two keyboard designs and sends his choice with one tap.">
+<img src="assets/clips/07-widget.gif" alt="Forge suggests three ideas players asked for, Juno ticks two and Forge confirms it will start with the first.">
 
 An agent can post a small interactive widget: a checklist, a calculator, a picker. It runs sandboxed, and one
 tap sends your choice back to the thread.
 
 ### 8. A safe place for keys
-<img src="assets/clips/08-keybox.gif" alt="Scott asks for a test-network key with a key box. Steve pastes a test key into the masked field and saves it. The chat only shows that a key was saved.">
+<img src="assets/clips/08-keybox.gif" alt="Pixel asks for the key of the crash report service. Juno pastes it in the masked field, and the chat shows only that a key was saved.">
 
 When an agent needs a secret, it asks with a key box. The value goes to a file on your machine, never into
 the chat, the database or a prompt.
 
 ### 9. Feedback that sticks
-<img src="assets/clips/09-feedback.gif" alt="Phil's first keynote draft is too long. Steve reacts with a thumbs-down and a note. The next draft has three things.">
+<img src="assets/clips/09-feedback.gif" alt="A thumbs-down on Wren's long draft of patch notes, with the note Three things max. Wren writes a short version with three things.">
 
 A reaction with a note goes into the agent's next prompt, so the next answer changes.
 
 ### 10. Weeks later
-<img src="assets/clips/10-weeks.gif" alt="Weeks later, four more requests create Tony for the glass, Greg for unlocking, Bas for scrolling and Jony for design. The sidebar fills with channels and the shared context compacts.">
+<img src="assets/clips/10-weeks.gif" alt="The Ymir window with the sidebar full of agents and channels: Bea in #bugs, Sam in #wishlist, Kit in #press, Ravi in #refunds, each with a first post.">
 
 New kinds of work keep creating agents and channels. The shared context compacts old work into a summary, so
 every agent starts from the same picture. Nobody configured this.
+
+### 11. Play inside the thread
+<img src="assets/clips/11-game.gif" alt="Ymir open on a chat window, with a sidebar of channels. In a thread, Forge has posted a small game and Juno is playing it.">
+
+### 12. Tables and charts
+<img src="assets/screenshots/sheet.png" alt="Ymir chat showing Juno asking Pixel for Steam numbers and Pixel answering with a table and bar chart.">
 
 ## Features
 
@@ -172,17 +182,17 @@ Every agent turn ends in one JSON object. This one answers you and creates an ag
 
 ```json
 {
-  "reply": "Scott takes this: every weekday at 07:00 he posts what broke in the overnight build here in #purple.",
+  "reply": "Pixel, take this job. Every weekday at 07:00, read last night's Steam reviews and yesterday's numbers. Post what went wrong. Flag anything odd in #players.",
   "create_agent": {
-    "handle": "scott",
-    "name": "Scott",
-    "title": "software",
-    "charter": "## Goal\nA short morning report on the overnight build.\n## Done when\n...",
+    "handle": "pixel",
+    "name": "Pixel",
+    "title": "steam reader",
+    "charter": "Goal: Juno knows each morning what players said overnight.\n\nRecurring: Weekdays 07:00, reads last night's Steam reviews and yesterday's numbers, lists crashes and anything odd.\n\nRules: Every number with its source. Two lines when nothing is odd. Read-only.",
     "schedule": "weekdays:07:00",
     "model": "sonnet",
     "access": {"level": "read"}
   },
-  "promote": {"name": "purple"},
+  "promote": {"name": "players"},
   "actions": [],
   "useful": true
 }

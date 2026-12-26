@@ -19,10 +19,10 @@ More flags: `--home DIR` (keep the demo office in a folder), `--port N`, `--host
 
 ```json
 {
-  "title": "Steve builds the phone",
-  "user": "Steve",
-  "about": "Steve, 2005: a small team is told to build a phone ...",
-  "focus_names": {"hate about their phones": "Phone complaints", ...},
+  "title": "Juno Runs a Game Studio",
+  "user": "Juno",
+  "about": "Juno Runs a Game Studio",
+  "focus_names": {"What do players like most about our game": "Player feedback", ...},
   "scenes": [ ... ],
   "turns": [ ... ]
 }
@@ -87,5 +87,4 @@ when the story has none.
 
 ## Write your own story
 
-Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`. The history beats of the
-built-in story and their sources are in [demo-story.md](demo-story.md).
+Copy `story.json`, change it, and play it with `ymir demo --story my-story.json`.

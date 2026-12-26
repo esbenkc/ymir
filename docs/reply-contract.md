@@ -31,7 +31,7 @@ object is found, Ymir asks the model once to rewrite its answer as one JSON obje
 ## create_agent
 
 ```json
-{"handle": "scott", "name": "Scott", "title": "software",
+{"handle": "pixel", "name": "Pixel", "title": "steam reader",
  "charter": "## Goal\n...\n## Done when\n...\n## Recurring\n...\n## Constraints\n...",
  "schedule": "weekdays:07:00", "model": "sonnet", "kind": "task",
  "access": {"level": "read", "tools": [], "can": [], "ask_first": []}}

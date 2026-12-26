@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Rebuild every demo asset from scratch: one clip per feature, light, dark and phone screenshots, and the hero
-trailer. It plays ymir/demo/story.json through the real UI in headless Chromium (Playwright), against
+"""Rebuild every demo asset from scratch: one clip per feature and light, dark and phone screenshots. It plays
+ymir/demo/story.json through the real UI in headless Chromium (Playwright), against
 `ymir demo --no-play` (mock driver, no network), and films it with a virtual camera that follows the action.
 
     pip install playwright pillow && python -m playwright install chromium     # once; ffmpeg must be on PATH
@@ -15,11 +15,8 @@ does (the message it taps). The camera cuts between 720 x 450 CSS px windows, th
 borders: sidebar + stream, or stream + thread. So 15 px body text is about 18 px tall in a README column 880 px wide,
 and no line is cut at any edge.
 The recorded UI and the screenshots are set in Inter and IBM Plex Mono (scripts/fonts/, OFL), not the system font.
-The hero trailer is not a recording: scripts/build_motion.py draws it from scripts/motion.json, and this script
-runs it after the clips.
 
 Outputs (the README links these paths):
-    assets/hero.gif, assets/hero.mp4                    the trailer (scripts/build_motion.py, "hero" in motion.json)
     assets/clips/<clip>.gif (+ .mp4), one per "clip" mark in story.json: 01-ask ... 10-weeks
     assets/screenshots/light.png, dark.png, phone.png
 """
@@ -47,7 +44,7 @@ from typing import Any, Dict, List, Optional, Tuple
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 FONTS = Path(__file__).resolve().parent / "fonts"
-SCREENS = {"light": "courier", "dark": "orders", "phone": "tips"}   # the channel each screenshot shows
+SCREENS = {"light": 3, "dark": 0, "phone": 2}   # the channel each screenshot shows: the n-th channel the story creates
 
 # The page the camera films, and the frame it writes.
 V_W, V_H, DPR = 920, 450, 3        # CSS px; above the 760 px phone layout, so the desktop layout with all three columns
@@ -391,7 +388,18 @@ class Recorder:
         self.at_message(m["id"])
         frame = self.page.frame_locator(f'.msg[data-id="{m["id"]}"] iframe.wg-f')
         self.page.wait_for_timeout(700)
-        frame.locator("button.primary").evaluate("b => b.click()")
+        if frame.locator("canvas").count():                 # a game: play it to its end, then its send button shows
+            for _ in range(3):
+                frame.locator("#pet").click()
+                self.page.wait_for_timeout(1100)
+            frame.locator("canvas").focus()
+            self.page.keyboard.down("ArrowRight")
+            frame.locator("button.primary").wait_for(state="visible", timeout=15000)
+            self.page.keyboard.up("ArrowRight")
+            self.page.wait_for_timeout(900)
+            frame.locator("button.primary").click()
+        else:
+            frame.locator("button.primary").evaluate("b => b.click()")
         self.page.wait_for_timeout(900)
         self.page.locator(f'.msg[data-id="{m["id"]}"] .wg-ask button', has_text="Send").click()
         self.park_mouse()
@@ -601,18 +609,13 @@ def cut_clips(ses: Session, out: Path) -> None:
     clips = out / "clips"
     clips.mkdir(parents=True, exist_ok=True)
     for name, (t0, t1) in ses.marks.items():
+        if name.startswith("x-"):          # a mark that only ends the clip before it: the rest of the story is not a clip
+            continue
         mp4 = clips / f"{name}.mp4"
         hold = ses.end_hold(t0, t1)
         secs = ses.film(t0, t1, mp4, hold=hold)
         to_gif(mp4, clips / f"{name}.gif", width=960, fps=12, limit=CLIP_GIF_MAX)
         print(f"clip {name}: {secs:.1f} s at 1.0x (end held {hold:.1f} s)", flush=True)
-
-
-def cut(ses: Session, out: Path) -> None:
-    """Clips into out/clips, then the drawn trailer (scripts/build_motion.py) into out/hero.*."""
-    cut_clips(ses, out)
-    subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "build_motion.py"), "--assets", str(out)],
-                   check=True)
 
 
 def screenshots(out: Path) -> None:
@@ -622,6 +625,8 @@ def screenshots(out: Path) -> None:
     try:
         st = json.loads(urllib.request.urlopen(office.url + "api/state").read())
         ch = {c["name"]: c["msg_id"] for c in st["channels"]}
+        story = json.loads((ROOT / "ymir" / "demo" / "story.json").read_text())
+        made = [t["reply"]["promote"]["name"] for t in story["turns"] if "promote" in t["reply"]]
         d = out / "screenshots"
         d.mkdir(parents=True, exist_ok=True)
         with sync_playwright() as p:
@@ -631,7 +636,7 @@ def screenshots(out: Path) -> None:
 
             def snap(page, theme: str, name: str) -> None:
                 page.add_init_script(fonts)
-                page.goto(office.url + f"?theme={theme}#c{ch[SCREENS[name]]}")
+                page.goto(office.url + f"?theme={theme}#c{ch[made[SCREENS[name]]]}")
                 page.evaluate("document.fonts.ready")
                 page.wait_for_timeout(1500)
                 page.screenshot(path=str(d / f"{name}.png"))
@@ -662,11 +667,11 @@ def main() -> int:
         screenshots(a.out)
     if a.only != "shots":
         if a.src:
-            cut(Session(a.src), a.out)
+            cut_clips(Session(a.src), a.out)
             return 0
         keep = a.keep or Path(tempfile.mkdtemp(prefix="ymir-raw-"))
         try:
-            cut(Session(record(keep)), a.out)
+            cut_clips(Session(record(keep)), a.out)
         finally:
             if not a.keep:
                 shutil.rmtree(keep, ignore_errors=True)
