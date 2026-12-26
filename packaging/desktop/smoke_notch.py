@@ -247,6 +247,11 @@ class NRow:
         res = {"row": self.id, "notch": self.c.notch.replace("sim-", "sim:"), "target": s.target, "run": m.RUN,
                "status": "PASS" if ok else "FAIL", "image": m.IMAGE, "commit": m.COMMIT, "shots": self.shots,
                "checks": self.checks}
+        if not ok:                                   # what the island did last, for the reader of a failed row
+            try:
+                self.log("the island's last steps: " + json.dumps((self.c.st() or {}).get("events") or [])[:6000])
+            except Exception as e:  # noqa: BLE001
+                self.log(f"no state: {e}")
         (s.out / f"{self.name}.result.json").write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
         (s.out / f"{self.name}.log").write_text("\n".join(self.lines) + "\n", encoding="utf-8")
         print(f"{'PASS' if ok else 'FAIL'} {self.name}: " + "; ".join(

@@ -438,6 +438,7 @@ class Notch:
         self.refused = 0                       # messages from a page that is not this app's
         self.mode = "pill"
         self.auto_full = False
+        self.pane_until = 0.0                  # Option-Shift-Space asked the page for a thread: it may open the column
         self.strip_want = 86.0
         self.wait_exit = False
         self.peek_until = 0.0
@@ -805,16 +806,21 @@ class Notch:
                 self.take_key()
             self.focus_composer()
         if isinstance(d.get("pane"), (bool, int)):
+            # A thread opened in the page makes the column; the column that came this way goes back to the line
+            # when the thread closes. A closed island stays closed (the page closes its thread a moment after a
+            # fold, and its report of that must open nothing); only Option-Shift-Space opens a thread from there.
             pane = bool(d["pane"])
-            if pane and self.mode != "full":
+            asked, self.pane_until = time.time() < self.pane_until, 0.0
+            self.note(f"page: thread {'open' if pane else 'closed'} in {self.mode}")
+            if pane and (self.mode == "strip" or (asked and self.mode in ("pill", "peek"))):
                 self.apply("full")
                 self.auto_full = True
                 self.panel.orderFrontRegardless()
-            elif not pane and self.auto_full:
+            elif not pane and self.auto_full and self.mode == "full":
                 self.apply("strip")
                 if self.panel.isKeyWindow():
                     self.focus_composer()
-            elif not pane and self.panel.isKeyWindow():
+            elif not pane and self.mode in ("strip", "full") and self.panel.isKeyWindow():
                 self.focus_composer()
 
     # -- the shape --
@@ -1209,9 +1215,11 @@ class Notch:
         """Option-Shift-Space: the newest thread with a reply you have not opened."""
         self.panel.orderFrontRegardless()
         self.take_key()
+        self.pane_until = time.time() + 3.0
 
         def after(r: Any) -> None:
             if not yes(r):
+                self.pane_until = 0.0
                 self.open(focus=True)
             self.focus_composer()
         self.js("window.ymirNotch&&ymirNotch.latest&&ymirNotch.latest()", after)
