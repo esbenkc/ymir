@@ -68,7 +68,9 @@ UNCONFIRMED = NOT_HUMAN + (AFTER_HUMAN,)
 HUMAN_KINDS = ("human", "person")  # the office owner; another human (a host may have this kind). No other kind counts
 OWNER_KIND = "human"               # the office owner; only the owner's own words are a rule with no confirm
 QUOTE_WORDS = 3                   # a quote needs one sentence of at least this many words
-RUN_WORDS = 6                     # this many words in a row from another agent's message = its words
+RUN_WORDS = 6                     # a copy of another agent's words is at least this many words in a row,
+COPY_SHARE = 0.6                  # and that run is this share of the lesson or more (a note that only cites is not a copy)
+RULE_V = "2"                      # the version of the hold rule; rows held under an older one are looked at again
 SEEN_WORDS = 4                    # a rule shorter than this is not looked for in charters and the rules file
 
 SCHEMA = """
@@ -98,7 +100,7 @@ CREATE TABLE IF NOT EXISTS sources_rules(
   gone_at REAL,                             -- the line left memory.md, and not by this plugin
   gone_why TEXT NOT NULL DEFAULT '',        -- trimmed (the core, for size) | removed
   out_at REAL,                              -- this plugin took the line out of memory.md (held or deleted)
-  put_why TEXT NOT NULL DEFAULT ''          -- why the line goes back in: rule_confirmed | rule_restored
+  put_why TEXT NOT NULL DEFAULT ''          -- why the line goes back in: rule_confirmed | rule_restored | rule_not_a_copy
 );
 CREATE INDEX IF NOT EXISTS sources_rules_agent ON sources_rules(agent, key);
 CREATE TABLE IF NOT EXISTS sources_agents(agent TEXT PRIMARY KEY, first_seen REAL NOT NULL);
@@ -143,11 +145,26 @@ def _words(text: str) -> List[str]:
     return re.findall(r"\w+", str(text).casefold())
 
 
-def repeats(lesson: str, message: str, n: int = RUN_WORDS) -> bool:
-    """True when the lesson shares a run of n words with the message."""
+def shared_run(lesson: str, message: str) -> int:
+    """The longest run of words that the lesson and the message have in common, in words."""
     a, b = _words(lesson), _words(message)
-    runs = {tuple(b[i:i + n]) for i in range(len(b) - n + 1)}
-    return any(tuple(a[i:i + n]) in runs for i in range(len(a) - n + 1))
+    best, prev = 0, [0] * (len(b) + 1)
+    for x in a:
+        cur = [0] * (len(b) + 1)
+        for j, y in enumerate(b, 1):
+            if x == y:
+                cur[j] = prev[j - 1] + 1
+                best = max(best, cur[j])
+        prev = cur
+    return best
+
+
+def repeats(lesson: str, message: str) -> bool:
+    """True when the lesson is a COPY of words of the message: one run of words from the message is most of the
+    lesson (COPY_SHARE) and at least RUN_WORDS long. An agent's own note that cites a command or a file name from
+    the message is not a copy: holding those back would empty the memory of an agent whose turns other agents start."""
+    n = len(_words(lesson))
+    return n > 0 and shared_run(lesson, message) >= max(RUN_WORDS, -(-n * COPY_SHARE // 1))
 
 
 def lesson_of(line: str) -> str:
@@ -281,7 +298,25 @@ def ready(c) -> None:
         if col not in have:
             c.execute(f"ALTER TABLE sources_rules ADD COLUMN {col} {kind}")
     c.execute("INSERT OR IGNORE INTO sources_meta(k,v) VALUES('first_on',?)", (repr(time.time()),))
+    _recheck(c)
     _ready_dbs.add(name)
+
+
+def _recheck(c) -> None:
+    """Once per office and per version of the hold rule: a rule that is held as 'words of another agent' and that the
+    human has not touched is judged again by the rule of this version. One that is no copy becomes 'made by an
+    agent' and is no longer held; its line goes back at the agent's next turn (or stays, when someone put it back)."""
+    row = c.execute("SELECT v FROM sources_meta WHERE k='rule_v'").fetchone()
+    if row and row[0] == RULE_V:
+        return
+    for r in c.execute("SELECT id, agent, key, lesson, trigger_msg FROM sources_rules WHERE state=? AND held=1 "
+                       "AND kind='memory' AND deleted_at IS NULL AND confirmed_at IS NULL", (FROM_AGENT,)).fetchall():
+        m = _message(c, r["trigger_msg"]) if r["trigger_msg"] else None
+        copy = bool(m) and not m["deleted"] and m.get("author_kind") == "agent" and m.get("author") != r["agent"] \
+            and repeats(r["lesson"], m["text"])
+        if not copy and not _others_key(c, r["agent"], r["key"]):
+            c.execute("UPDATE sources_rules SET state=?, held=0, put_why='rule_not_a_copy' WHERE id=?", (BY_AGENT, r["id"]))
+    c.execute("INSERT INTO sources_meta(k,v) VALUES('rule_v',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (RULE_V,))
 
 
 def first_on(c) -> float:
@@ -423,7 +458,8 @@ def _settle(c, rule_id: int, now: float) -> None:
             c.execute("UPDATE sources_rules SET line=?, out_at=?, gone_at=NULL, gone_why='' WHERE id=?",
                       (out[0], now, r["id"]))
     elif r["out_at"] is not None:
-        put_back(c, r["agent"], r["line"], "human", r["put_why"] or "rule_restored")
+        why = r["put_why"] or "rule_restored"       # the hold rule changing is the system's act, not the human's
+        put_back(c, r["agent"], r["line"], "system" if why == "rule_not_a_copy" else "human", why)
         c.execute("UPDATE sources_rules SET out_at=NULL, put_why='' WHERE id=?", (r["id"],))
 
 

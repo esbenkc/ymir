@@ -442,6 +442,75 @@ class WhoSaidItTest(SourcesCase):
         r = self.store_lesson("sol", "Raven asked about Fridays.", trigger=told)       # its own words: not held
         self.assertEqual((r["state"], r["held"]), ("MADE_BY_AGENT", False))
 
+    HANDOVER = ("Sol, the build pack is ready. Apply the patch, restart the worker and the server, and only then run "
+                "the first switch. The check is: python3 -m unittest tests.test_levels tests.test_boss tests.test_drops "
+                "tests.test_store, and it must say 73 OK. " + " ".join(f"Point {i} of the pack is in its notes." for i in range(30)))
+    NOTE_A = ("The build pack went in at five. I read the patch first and kept a copy of each file. Raven's pack names "
+              "four files. After it I must restart the worker and the server, in that order, or the first switch is said "
+              "twice. " + " ".join(f"Step {i} was mine to check and it held." for i in range(8)))
+    NOTE_B = ("The test line for the four packs is python3 -m unittest tests.test_levels tests.test_boss tests.test_drops "
+              "tests.test_store and my own run gave 66, not 73, because one file was older. "
+              + " ".join(f"File {i} was the same on both sides." for i in range(6)))
+
+    def test_1_A5_a_note_of_its_own_that_cites_words_of_the_message_is_not_held(self):
+        """Measured in a live office: two notes of an agent's own (98 and 72 words) shared 6 and 11 words in a row
+        with the long message of the agent that started the turn (a phrase, a command). They are not copies. Held
+        back, they would empty the memory of an agent whose turns other agents start."""
+        told = self.say(self.HANDOVER, kind="agent", via="", author="raven")
+        for note, low in ((self.NOTE_A, 6), (self.NOTE_B, 11)):
+            run, words = sources.shared_run(note, self.HANDOVER), len(sources._words(note))
+            self.assertGreaterEqual(run, low)                                   # it does cite the message
+            self.assertLess(run, words * sources.COPY_SHARE)                    # and most of it is its own
+            r = self.store_lesson("sol", note, trigger=told)
+            self.assertEqual((r["state"], r["held"]), ("MADE_BY_AGENT", False))
+        self.start("sol")
+        for note in (self.NOTE_A, self.NOTE_B):
+            self.assertIn(" ".join(note.split()), self.file("sol"))
+            self.assertIn(" ".join(note.split()), self.memory("sol"))
+        copy = "Apply the patch, restart the worker and the server, and only then run the first switch."
+        r = self.store_lesson("sol", copy, trigger=told)                        # the message's own sentence: a copy
+        self.assertEqual((r["state"], r["held"]), ("FROM_AGENT", True))
+
+    def test_1_A5_rules_held_by_an_older_hold_rule_are_judged_again_once(self):
+        """An office ran the first version (any 6 words in a row = held). Its agent put one held line back by hand.
+        With this version: the two notes are no longer held, the line that is in the file stays (and is not counted
+        as 'came back'), the line that is out goes back at the next turn as the system's act, and a real copy that
+        was held stays held."""
+        told = self.say(self.HANDOVER, kind="agent", via="", author="raven")
+        copy = "Apply the patch, restart the worker and the server, and only then run the first switch."
+        for note in (self.NOTE_A, self.NOTE_B, copy):
+            self.store_lesson("sol", note, trigger=told)
+        self.c.execute("UPDATE sources_rules SET state='FROM_AGENT', held=1 WHERE agent='sol'")     # the older rule
+        self.c.execute("DELETE FROM sources_meta WHERE k='rule_v'")
+        self.c.commit()
+        self.start("sol")                                                       # the three lines go out
+        for note in (self.NOTE_A, self.NOTE_B, copy):
+            self.assertNotIn(" ".join(note.split()), self.file("sol"))
+        back = "- 2026-12-26: " + " ".join(self.NOTE_A.split())
+        with agents.memory_file("sol").open("a") as f:                          # the agent puts one back by hand
+            f.write(back + "\n")
+        self.c.execute("DELETE FROM sources_meta WHERE k='rule_v'")              # (the first start wrote it)
+        self.c.commit()
+        sources._ready_dbs.clear()                                              # the new version starts
+        calls = []
+        with mock.patch.object(sources, "call", lambda hook, *a: calls.append((hook, a[2], a[3])) or []):
+            self.start("sol")
+        a, b, cp = (self.rule("sol", n) for n in (self.NOTE_A, self.NOTE_B, copy))
+        self.assertEqual([(r["state"], r["held"]) for r in (a, b, cp)],
+                         [("MADE_BY_AGENT", False), ("MADE_BY_AGENT", False), ("FROM_AGENT", True)])
+        text = self.file("sol")
+        self.assertEqual(text.count(" ".join(self.NOTE_A.split())), 1)          # the hand-put line: once, untouched
+        self.assertEqual(text.count(" ".join(self.NOTE_B.split())), 1)          # the other one is back
+        self.assertNotIn(copy, text)
+        self.assertEqual(a["came_back"], 0)
+        self.assertIn(("file_written", "system", "rule_not_a_copy"), calls)
+        self.assertNotIn(("file_written", "human", "rule_not_a_copy"), calls)
+        sources._ready_dbs.clear()                                              # a second start judges nothing again
+        self.c.execute("UPDATE sources_rules SET state='FROM_AGENT', held=1 WHERE id=?", (a["id"],))
+        self.c.commit()
+        self.start("sol")
+        self.assertTrue(self.rule("sol", self.NOTE_A)["held"])
+
     def test_1_A5_a_rule_with_the_same_words_as_another_agents_own_rule_is_held_also_after_a_human_message(self):
         rule = "Crash logs are deleted after one week."
         self.store_lesson("raven", rule, trigger=None)
