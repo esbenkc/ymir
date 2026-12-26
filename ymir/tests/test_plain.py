@@ -389,6 +389,29 @@ class SummaryTest(PlainCase):
         sys.modules[PROBE].summary_facts = lambda c, root_id: []
         self.assertIs(plain.marks(self.c, {"thread": str(self.root["id"])})["thread"]["linked"], False)
 
+    def test_3_A7_a_swarm_of_400_messages_says_how_many_of_them_the_model_read(self):
+        """The model gets the newest messages only (60, or 16,000 characters). The summary says so in numbers:
+        read against messages + linked. A box that read 60 of 402 must not look as if it read the swarm."""
+        self.probe([{"kind": "open", "id": "T-7", "title": "the ice level", "who": "Raven"}])
+        sys.modules[PROBE].summary_texts = lambda c, root_id: [
+            {"id": f"room#{i}", "who": "Raven", "kind": "agent", "text": f"step {i} of the ice level", "ts": 1e9 + i}
+            for i in range(400)]
+        self.agent("sol", "The ice level is ready.")
+        prompts = []
+        llm.set_responder(lambda prompt, tag: prompts.append(prompt) or "Raven works on the ice level.")
+        f = plain.summary(self.c, self.root["id"])["facts"]
+        self.assertEqual(f["linked"], 400)
+        self.assertEqual(f["read"], plain.THREAD_MSGS)
+        self.assertLess(f["read"], f["messages"] + f["linked"])
+        self.assertNotIn("room#0 Raven", prompts[0])                 # the oldest message was not given to the model
+        self.assertEqual(prompts[0].count("step "), sum(1 for ln in prompts[0].splitlines() if " (agent): step " in ln))
+        big = "x" * plain.MSG_CHARS
+        sys.modules[PROBE].summary_texts = lambda c, root_id: [
+            {"id": f"room#{i}", "who": "Raven", "kind": "agent", "text": big, "ts": 2e9 + i} for i in range(400)]
+        f = plain.summary(self.c, self.root["id"])["facts"]
+        self.assertLess(f["read"], plain.THREAD_MSGS)                # the size limit came first
+        self.assertLessEqual(f["read"] * plain.MSG_CHARS, plain.THREAD_CHARS)
+
     def test_3_A3b_only_done_rows_and_nothing_open_is_the_one_case_of_done(self):
         self.probe([{"kind": "done", "id": "T-11", "title": "Load test", "who": "Sol"}])
         self.agent("sol", "T-11 is done.")
