@@ -239,12 +239,26 @@ def _event(c: Any, plugin: str, op: str, how: str) -> None:
     c.execute("INSERT INTO plugin_events(ts,plugin,op,how) VALUES(?,?,?,?)", (time.time(), plugin, op, how))
 
 
+def text(slot: str, **vars: Any) -> str:
+    """One sentence that the server itself posts, from strings.json next to this file. {name} parts are filled.
+    A slot with no text yet shows as [its id] with the values after it."""
+    try:
+        got = json.loads((Path(__file__).parent / "strings.json").read_text(encoding="utf-8")).get(slot) or ""
+    except (OSError, ValueError):
+        got = ""
+    if not got:
+        return f"[{slot}] " + " ".join(str(v) for v in vars.values())
+    for k, v in vars.items():
+        got = got.replace("{" + k + "}", str(v))
+    return got
+
+
 def _say(c: Any, plugin: str, how: str) -> None:
-    """A plugin stopped running and no window did it: a line in #general, so it is not a silent change."""
+    """A plugin stopped running and no window did it: a line in #general, so it is not a silent change. The
+    sentence is the slot plugins.off (values: name, how = env | unknown)."""
     store = _store()
-    store.post(c, text=f"Plugin {plugin} is off. It was not switched off in the app window ({how}).",
-               author="system", author_kind="system", route_jobs=False,
-               meta={"plugin_off": plugin, "how": how})
+    store.post(c, text=text("plugins.off", name=plugin, how=how), author="system", author_kind="system",
+               route_jobs=False, meta={"plugin_off": plugin, "how": how})
 
 
 def switch(c: Any, name: str, on: bool) -> Dict[str, Any]:

@@ -256,6 +256,9 @@ class SwitchTest(PluginCase):
         self.assertEqual(plugins.watch(self.c), [{"plugin": "checklist", "op": "off", "how": "unknown"}])
         (m,) = store.children(self.c, None)
         self.assertEqual((m["author_kind"], m["meta"]["plugin_off"], m["meta"]["how"]), ("system", "checklist", "unknown"))
+        self.assertEqual(m["text"], "[plugins.off] checklist unknown")       # the sentence is a slot, empty until written
+        with mock.patch.object(Path, "read_text", return_value='{"plugins.off": "{name} stopped ({how})."}'):
+            self.assertEqual(plugins.text("plugins.off", name="ledger", how="env"), "ledger stopped (env).")
         self.assertEqual(plugins.watch(self.c), [])      # said once
         self.assertEqual(plugins.events(self.c)[0]["how"], "unknown")
 
