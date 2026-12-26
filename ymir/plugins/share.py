@@ -32,8 +32,12 @@ What is a thread: in #general, a depth-0 message with everything under it. In a 
 replies. A depth-0 number holds the sources of its own node and of every depth-1 thread under it. A channel's
 number = its first post + its threads. #general = every depth-0 thread that is not an active channel.
 
-Limits, stated: a human message with no via counts as human (the mark is newer than those messages). A program that
-writes the database file itself, with a via of its choice, is not seen here. This plugin has no tables.
+Older messages: a human message with no via counts as human (the mark is newer than those messages), and that is
+shown: `older` is true when a thread or channel holds such text, `unmarked_chars` is how much, and `percent_marked`
+is the percent with that text left out of the human side (the total stays the same).
+
+Limits, stated: a program that writes the database file itself, with a via of its choice or with none, is not told
+from the person here. This plugin has no tables.
 """
 from __future__ import annotations
 
@@ -104,8 +108,9 @@ class Tally:
 
     def view(self) -> Dict[str, Any]:
         total = sum(self.chars.values())
-        state = PART if self.not_counted else OK if sum(self.msgs.values()) else EMPTY
-        pct = percent(self.chars["human"], total) if sum(self.msgs.values()) else None
+        msgs = sum(self.msgs.values())
+        state = PART if self.not_counted else OK if msgs else EMPTY
+        pct = percent(self.chars["human"], total) if msgs else None
         return {
             "state": state,
             "percent": pct if state == OK else None,
@@ -116,6 +121,8 @@ class Tally:
             "total_chars": total,
             "total_tokens": tokens(total),
             "unmarked_chars": self.unmarked,
+            "older": self.unmarked > 0,     # some human text has no via: it is counted as human, and it is shown
+            "percent_marked": percent(self.chars["human"] - self.unmarked, total) if msgs else None,
             "last_human": self.last_human,
             "sources": {"counted": list(self.counted), "not_counted": list(self.not_counted)},
         }

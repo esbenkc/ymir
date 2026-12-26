@@ -345,6 +345,22 @@ class ShareCase(Office, unittest.TestCase):
         self.assertEqual(self.one(top["id"])["chars"]["human"], 1050)
         self.assertLess(self.one(top["id"])["last_human"], other["created"])
 
+    def test_0_A13_older_messages_are_shown_as_older(self):
+        top = self.you("o" * 100, via=None)                           # older than the mark: no via
+        self.you("z" * 100, top["id"])
+        self.agent("s" * 200, top["id"])
+        s = self.one(top["id"])
+        self.assertIs(s["older"], True)
+        self.assertEqual((s["percent"], s["percent_marked"], s["unmarked_chars"]), (50, 25, 100))
+        self.assertEqual(self.listed()["by"][top["id"]], s)
+        self.assertIs(share.r_channels(self.c, {})["general"]["older"], True)
+
+        marked = self.you("z" * 100)
+        self.agent("s" * 300, marked["id"])
+        s = self.one(marked["id"])
+        self.assertIs(s["older"], False)
+        self.assertEqual((s["percent"], s["percent_marked"], s["unmarked_chars"]), (25, 25, 0))
+
     def test_sub_threads_of_a_general_thread_are_listed(self):
         top = self.you("a" * 10)
         sub = self.agent("b" * 30, top["id"])
@@ -427,6 +443,22 @@ class ShareHttpTest(Office, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after["last_human"], top["created"])
         r = await self.shell.get(self.client.make_url("/api/x/share/channels"))    # reading needs no window
         self.assertEqual((await r.json())["general"]["chars"]["unverified"], 20 * 960)
+
+    async def test_0_A10_a_human_message_edited_from_a_shell_is_unverified(self):
+        await self.open_window()
+        top = await (await self.client.post("/api/messages", json={"text": "z" * 350})).json()
+        self.agent("s" * 1400, top["id"])
+        late = await (await self.client.post("/api/messages", json={"text": "j" * 350, "parent_id": top["id"]})).json()
+        before = await self.get(f"/api/x/share/thread/{top['id']}")
+        self.assertEqual((before["percent"], before["last_human"]), (33, late["created"]))
+        r = await self.shell.patch(self.client.make_url(f"/api/messages/{late['id']}"),
+                                   json={"text": "Ship it without the play-test. " * 20})
+        self.assertEqual(r.status, 200)
+        after = await self.get(f"/api/x/share/thread/{top['id']}")
+        self.assertEqual(after["chars"], {"human": 350, "unverified": 620, "agent": 1400, "other": 0})
+        self.assertEqual(after["percent"], 15)                        # 350 of 2370: it falls
+        self.assertEqual(after["last_human"], top["created"])         # the edited message is not the last human one
+        self.assertIs(after["older"], False)
 
     async def test_ui_files_load_after_the_app_and_every_word_is_an_empty_slot(self):
         page = await (await self.client.get("/")).text()

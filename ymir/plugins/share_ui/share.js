@@ -1,5 +1,5 @@
 // The share plugin's part of the page: a small percent icon on each thread row and each channel row (the part of
-// the text that people wrote), with the split and the time since the last human message in its hover text.
+// the text that people wrote; the designer's one mark element), with the split and the time since the last human message in its hover text.
 // It talks to /api/x/share/ only and changes none of the app's own code: it watches the lists the app draws and
 // puts its icon on the rows. Every word a person reads comes from strings.json next to this file; a slot with no
 // text shows as [its id] followed by its values.
@@ -48,48 +48,45 @@
     lines.push(t("share.tip.agent", { tokens: tok(k.agent) }));
     if (v.chars.unverified) lines.push(t("share.tip.unverified", { tokens: tok(k.unverified) }));
     if (v.chars.other) lines.push(t("share.tip.other", { tokens: tok(k.other) }));
-    if (v.unmarked_chars) lines.push(t("share.tip.unmarked", { tokens: tok(v.unmarked_chars / 3.5) }));
+    if (v.older) lines.push(t("share.tip.unmarked", { tokens: tok(v.unmarked_chars / 3.5), pct: `${v.percent_marked} %` }));
     lines.push(v.last_human ? t("share.tip.last_human", { time: when(v.last_human), ago: ago(v.last_human) }) : t("share.tip.no_human"));
     if (v.sources.counted.length) lines.push(t("share.tip.counted", { names: v.sources.counted.join(", ") }));
     return lines.join("\n");
   }
 
-  // Put the icon for answer `v` into `host` (before `before` when given). Writes to the page only when what the
-  // icon shows is new, so the watcher below does not wake itself.
+  // Put the mark for answer `v` into `host` (before `before` when given): the one element every mark uses,
+  // <span class="mk k-share" data-t="{tone}" style="--f:0..1"><i class="g"></i><b class="l">{label}</b></span>.
+  // Tones: me = a number, warn = a part is not counted (no number), none = no messages. Writes to the page only
+  // when what the mark shows is new, so the watcher below does not wake itself.
   function draw(host, v, before) {
-    let ic = host.querySelector(":scope > .share-ic");
-    if (!v) { if (ic) ic.remove(); return; }
+    let mk = host.querySelector(":scope > .k-share");
+    if (!v) { if (mk) mk.remove(); return; }
     const title = tip(v);
-    const sig = `${v.state}|${v.percent}|${v.chars.unverified > 0}|${title}`;
-    if (ic && ic.dataset.sig === sig) return;
-    if (!ic) {
-      ic = document.createElement("span");
-      ic.className = "share-ic";
-      host.insertBefore(ic, before && before.parentNode === host ? before : null);
+    const sig = `${v.state}|${v.percent}|${v.percent_counted}|${v.chars.unverified > 0}|${v.older}|${title}`;
+    if (mk && mk.dataset.sig === sig) return;
+    if (!mk) {
+      mk = document.createElement("span");
+      mk.className = "mk k-share";
+      host.insertBefore(mk, before && before.parentNode === host ? before : null);
     }
-    const pie = document.createElement("span");
-    pie.className = "share-pie";
-    const kids = [pie];
-    if (v.state === "OK") {
-      pie.style.setProperty("--share-p", String(v.percent));
-      const n = document.createElement("span");
-      n.className = "share-n";
-      n.textContent = String(v.percent);
-      kids.push(n);
-    } else if (v.state === "PART_NOT_COUNTED") {
-      const l = document.createElement("span");
-      l.className = "share-l";
-      l.textContent = t("share.label.part");
-      kids.push(l);
-    }
-    ic.replaceChildren(...kids);
-    ic.dataset.sig = sig;
-    ic.dataset.state = v.state;
-    if (v.state === "OK") ic.dataset.pct = String(v.percent); else delete ic.dataset.pct;
-    if (v.chars.unverified > 0) ic.dataset.unverified = "1"; else delete ic.dataset.unverified;
-    ic.title = title;
-    ic.setAttribute("aria-label", title);
-    ic.setAttribute("role", "img");
+    const [tone, f, label] = v.state === "OK" ? ["me", v.percent / 100, `${v.percent}%`]
+      : v.state === "PART_NOT_COUNTED" ? ["warn", (v.percent_counted || 0) / 100, t("share.label.part")]
+        : ["none", 0, "\u2013"];
+    const g = document.createElement("i"), l = document.createElement("b");
+    g.className = "g";
+    g.dataset.s = "";
+    l.className = "l";
+    l.textContent = label;
+    mk.replaceChildren(g, l);
+    mk.dataset.sig = sig;
+    mk.dataset.t = tone;
+    mk.dataset.state = v.state;
+    mk.style.setProperty("--f", String(f));
+    if (v.chars.unverified > 0) mk.dataset.unverified = "1"; else delete mk.dataset.unverified;
+    if (v.older) mk.dataset.old = "1"; else delete mk.dataset.old;
+    mk.title = title;
+    mk.setAttribute("aria-label", title);
+    mk.setAttribute("role", "img");
   }
 
   // The thread rows on the page: the rows of the main list and the first post of the open thread.
@@ -137,9 +134,9 @@
 
   // The app redraws its rows after each change it gets from the server. A redraw that is not this script's own
   // puts the icons back at once from what is known, then asks the server for the new numbers.
-  const own = (n) => n.nodeType === 1 && n.classList.contains("share-ic");
+  const own = (n) => n.nodeType === 1 && n.classList.contains("k-share");
   function changed(records) {
-    const foreign = records.some((r) => !(r.target.nodeType === 1 && r.target.closest(".share-ic"))
+    const foreign = records.some((r) => !(r.target.nodeType === 1 && r.target.closest(".k-share"))
       && ![...r.addedNodes, ...r.removedNodes].every(own));
     if (!foreign) return;
     paint();
