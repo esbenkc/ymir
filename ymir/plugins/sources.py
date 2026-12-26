@@ -19,9 +19,19 @@ States:
     ADDED_OUTSIDE        the line appeared in memory.md with no lesson stored by the core. Held when the agent was
                          made after the plugin's first run, or when the words are another agent's own rule
 
-A held rule and a rule the human deleted are taken out of memory.md: the plugin writes the file again without that
-line and keeps the line in its row. A confirm or an undelete puts the line back at the end of the file. The memory
-block of the prompt is filtered too, as a second line.
+A held rule and a rule the human deleted are hidden from the memory block of the agent's prompt at once (a filter
+over rows). Their lines also leave memory.md, and a confirm or an undelete puts a line back at the end of the file.
+
+Who writes memory.md, and when. A route never writes a file: not the list, not the human's delete, undelete,
+confirm or make. They run in the server process and change rows only. This plugin writes an agent's memory.md only
+inside that agent's own turn, in the worker: at turn start (before the prompt is built), right after the core
+stored a lesson, and at turn end. There it makes the file match the rows: lines of held and deleted rules go out,
+lines of confirmed and undeleted rules go back in. Until that turn the list shows the rule as waiting (pending).
+Each write is one read, a temp file with a random name in the same folder, and a replace, under one lock per file
+path inside this process, so two turns of the same agent in one worker do not write over each other. The lock does
+NOT cover the core's own remember(), which reads and writes the file with no lock: a lesson that the core stores
+for the same agent in another thread or process between this plugin's read and its replace can be lost. That
+window is the few lines of take_out() and put_back(), only at the hooks named above.
 """
 from __future__ import annotations
 
@@ -30,9 +40,13 @@ import json
 import os
 import re
 import sqlite3
+import stat
+import tempfile
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from .. import store
 from . import call, ensure
@@ -83,7 +97,8 @@ CREATE TABLE IF NOT EXISTS sources_rules(
   seen_in TEXT NOT NULL DEFAULT '[]',
   gone_at REAL,                             -- the line left memory.md, and not by this plugin
   gone_why TEXT NOT NULL DEFAULT '',        -- trimmed (the core, for size) | removed
-  out_at REAL                               -- this plugin took the line out of memory.md (held or deleted)
+  out_at REAL,                              -- this plugin took the line out of memory.md (held or deleted)
+  put_why TEXT NOT NULL DEFAULT ''          -- why the line goes back in: rule_confirmed | rule_restored
 );
 CREATE INDEX IF NOT EXISTS sources_rules_agent ON sources_rules(agent, key);
 CREATE TABLE IF NOT EXISTS sources_agents(agent TEXT PRIMARY KEY, first_seen REAL NOT NULL);
@@ -153,9 +168,36 @@ def memory_lines(handle: str) -> List[str]:
         return []
 
 
-def _write_whole(c, path: Path, data: bytes, by: str, why: str) -> None:
-    """Write the file in one step: a temp file next to it, then a replace. Just before, the other plugins are told
-    (hook file_written: path, by, why, sha256 of the new bytes), so a plugin that watches the file knows who wrote."""
+# ---------------------------------------------------------------- writing memory.md: only in the agent's own turn
+
+_turn = threading.local()            # .agent = the handle whose turn hook runs in this thread
+_locks: Dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+@contextmanager
+def own_turn(handle: str) -> Iterator[None]:
+    """Inside this block the plugin may write the memory file of `handle`, and of no other agent."""
+    before = getattr(_turn, "agent", None)
+    _turn.agent = handle
+    try:
+        yield
+    finally:
+        _turn.agent = before
+
+
+def _file_lock(path: Path) -> threading.Lock:
+    """One lock per file path in this process, for the plugin's own read, change and replace."""
+    with _locks_guard:
+        return _locks.setdefault(str(path), threading.Lock())
+
+
+def _write_whole(c, handle: str, path: Path, data: bytes, by: str, why: str) -> None:
+    """Write the file in one step: a temp file with a random name next to it, then a replace. Just before, the
+    other plugins are told (hook file_written: path, by, why, sha256 of the new bytes), so a plugin that watches
+    the file knows who wrote. Refuses outside the agent's own turn hook: a route never writes a file."""
+    if getattr(_turn, "agent", None) != handle:
+        raise RuntimeError("sources: a memory file is written only in its agent's own turn")
     inside = c.in_transaction
     try:
         call("file_written", c, str(path), by, why, hashlib.sha256(data).hexdigest())
@@ -165,48 +207,61 @@ def _write_whole(c, path: Path, data: bytes, by: str, why: str) -> None:
         # The host notes a listener that failed, and the first such note creates its table with a script, which
         # ends the caller's open transaction. The rows written so far are kept; go on in a new one.
         c.execute("BEGIN IMMEDIATE")
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    with open(tmp, "wb") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix=".memory.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp, stat.S_IMODE(os.stat(str(path)).st_mode))     # the temp file is made private; keep the mode
+        except OSError:
+            pass
+        os.replace(tmp, str(path))
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def take_out(c, handle: str, key: str, by: str, why: str) -> List[str]:
     """Take the lines with this lesson out of the agent's memory.md. The other lines keep their bytes. Returns the
     lines that were taken out."""
     path = memory_path(handle)
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return []
-    keep, out = [], []
-    for b in raw.splitlines(True):
-        text = b.decode("utf-8", "replace").rstrip("\r\n")
-        if lesson_of(text) and norm(lesson_of(text)) == key:
-            out.append(text)
-        else:
-            keep.append(b)
-    if out:
-        _write_whole(c, path, b"".join(keep), by, why)
-    return out
+    with _file_lock(path):
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            return []
+        keep, out = [], []
+        for b in raw.splitlines(True):
+            text = b.decode("utf-8", "replace").rstrip("\r\n")
+            if lesson_of(text) and norm(lesson_of(text)) == key:
+                out.append(text)
+            else:
+                keep.append(b)
+        if out:
+            _write_whole(c, handle, path, b"".join(keep), by, why)
+        return out
 
 
 def put_back(c, handle: str, line: str, by: str, why: str) -> bool:
     """Append a line to the agent's memory.md, unless its lesson is in the file."""
     key = norm(lesson_of(line))
-    if not key or key in {norm(lesson_of(x)) for x in memory_lines(handle)}:
-        return False
     path = memory_path(handle)
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        raw = b""
-    if raw and not raw.endswith(b"\n"):
-        raw += b"\n"
-    _write_whole(c, path, raw + line.encode("utf-8") + b"\n", by, why)
-    return True
+    with _file_lock(path):
+        if not key or key in {norm(lesson_of(x)) for x in memory_lines(handle)}:
+            return False
+        try:
+            raw = path.read_bytes()
+        except OSError:
+            raw = b""
+        if raw and not raw.endswith(b"\n"):
+            raw += b"\n"
+        _write_whole(c, handle, path, raw + line.encode("utf-8") + b"\n", by, why)
+        return True
 
 
 # ---------------------------------------------------------------- when the plugin was first on, and how old an agent is
@@ -221,8 +276,10 @@ def ready(c) -> None:
     name = str(db[2] if db else "")
     if name in _ready_dbs:
         return
-    if "out_at" not in [r[1] for r in c.execute("PRAGMA table_info(sources_rules)")]:
-        c.execute("ALTER TABLE sources_rules ADD COLUMN out_at REAL")      # a table from the first version
+    have = [r[1] for r in c.execute("PRAGMA table_info(sources_rules)")]
+    for col, kind in (("out_at", "REAL"), ("put_why", "TEXT NOT NULL DEFAULT ''")):     # a table from an older version
+        if col not in have:
+            c.execute(f"ALTER TABLE sources_rules ADD COLUMN {col} {kind}")
     c.execute("INSERT OR IGNORE INTO sources_meta(k,v) VALUES('first_on',?)", (repr(time.time()),))
     _ready_dbs.add(name)
 
@@ -346,30 +403,43 @@ def _note_seen(c, rule_id: int, places: Iterable[str]) -> None:
         c.execute("UPDATE sources_rules SET seen_in=? WHERE id=?", (json.dumps(have + new), rule_id))
 
 
-def _settle(c, rule_id: int, now: float, by: str = "system", why: str = "") -> None:
-    """Put the line of one rule where its state says: out of memory.md while it is held or deleted, back at the
-    end of the file when it is neither and this plugin took it out. by, why: who asked and what for (see
-    _write_whole); with no why, the state of the rule says it."""
+def _blocked(r) -> bool:
+    """True when the line of this rule must not be in memory.md: the rule is held, or the human deleted it."""
+    return r["deleted_at"] is not None or bool(r["held"])
+
+
+def _settle(c, rule_id: int, now: float) -> None:
+    """Make the file match one rule. Only in the agent's own turn (see _write_whole).
+    Held or deleted: the line goes out; the human's delete is carried out as by "human", a hold as by "system".
+    Neither, and this plugin took the line out before: the line goes back to the end of the file, as by "human"
+    (only a confirm or an undelete of the human ends a hold or a delete)."""
     r = c.execute("SELECT * FROM sources_rules WHERE id=?", (rule_id,)).fetchone()
     if r is None or r["kind"] != "memory":
         return
-    if r["deleted_at"] is not None or r["held"]:
-        why = "rule_deleted" if r["deleted_at"] is not None else "rule_held"
+    if _blocked(r):
+        by, why = ("human", "rule_deleted") if r["deleted_at"] is not None else ("system", "rule_held")
         out = take_out(c, r["agent"], r["key"], by, why)
         if out:
             c.execute("UPDATE sources_rules SET line=?, out_at=?, gone_at=NULL, gone_why='' WHERE id=?",
                       (out[0], now, r["id"]))
     elif r["out_at"] is not None:
-        put_back(c, r["agent"], r["line"], by, why or "rule_restored")
-        c.execute("UPDATE sources_rules SET out_at=NULL WHERE id=?", (r["id"],))
+        put_back(c, r["agent"], r["line"], "human", r["put_why"] or "rule_restored")
+        c.execute("UPDATE sources_rules SET out_at=NULL, put_why='' WHERE id=?", (r["id"],))
 
 
-def reconcile(c, agent: str, now: Optional[float] = None, skip: str = "") -> None:
-    """Match the lines of the agent's memory.md to the rows.
-    A line with no row: NO_SOURCE_OLD at the first sight of an agent that is older than the plugin; else
+def reconcile(c, agent: str, now: Optional[float] = None, skip: str = "", write: bool = False) -> None:
+    """Match the lines of the agent's memory.md to the rows. Two modes.
+
+    Read-only (write=False; the routes): rows only, the file is read and never written.
+    A line with no row gets one: NO_SOURCE_OLD at the first sight of an agent that is older than the plugin; else
     ADDED_OUTSIDE, and held when the agent was made after the plugin's first run or the words are another agent's.
-    A line of a held or deleted rule that is in the file again is taken out again (a deleted one: it came back).
-    A row whose line left the file, and not by this plugin, gets gone_at.
+    A row whose line left the file, and not by this plugin, gets gone_at. Nothing is counted here: the list is read
+    again and again, and what it finds twice must not count twice.
+
+    Write (write=True; the three turn hooks, for their own agent): the same, and the file is made to match the
+    rows. The line of a held or deleted rule goes out; if this plugin took it out before, or it was gone, and it is
+    in the file again, a deleted rule came back (counted once, here, and the line goes out again). The line of a
+    rule that was confirmed or undeleted goes back in.
     skip: one line that the caller stores itself (the lesson of this turn)."""
     ready(c)
     now = now or time.time()
@@ -404,21 +474,30 @@ def reconcile(c, agent: str, now: Optional[float] = None, skip: str = "") -> Non
                     settle.append(rid)
             elif key == skip_key:
                 continue
-            elif r["deleted_at"] is not None or r["held"]:
-                # the line of a deleted or held rule is in the file again, with no lesson stored by the core
-                back = 1 if r["deleted_at"] is not None else 0
+            elif _blocked(r):
+                if not write:
+                    continue                      # the list shows it as waiting; the agent's next turn takes it out
+                # In the file again after it was out: a deleted rule came back. Else this is the first take-out.
+                again = r["out_at"] is not None or r["gone_at"] is not None
+                back = 1 if again and r["deleted_at"] is not None else 0
                 c.execute("UPDATE sources_rules SET gone_at=NULL, gone_why='', line=?, came_back=came_back+?, "
                           "came_back_deleted_at=CASE WHEN ? THEN deleted_at ELSE came_back_deleted_at END "
                           "WHERE id=?", (line, back, back, r["id"]))
                 settle.append(r["id"])
             elif r["gone_at"] is not None or r["out_at"] is not None:
-                c.execute("UPDATE sources_rules SET gone_at=NULL, gone_why='', out_at=NULL, line=? WHERE id=?",
-                          (line, r["id"]))
+                c.execute("UPDATE sources_rules SET gone_at=NULL, gone_why='', out_at=NULL, put_why='', line=? "
+                          "WHERE id=?", (line, r["id"]))
         for key, r in rows.items():
-            if key not in keys and r["gone_at"] is None and r["out_at"] is None:
+            if key in keys or key == skip_key:
+                continue
+            if r["out_at"] is not None:
+                if not _blocked(r):
+                    settle.append(r["id"])        # confirmed or undeleted: the line goes back in
+            elif r["gone_at"] is None:
                 c.execute("UPDATE sources_rules SET gone_at=?, gone_why='removed' WHERE id=?", (now, r["id"]))
-        for rid in settle:
-            _settle(c, rid, now)
+        if write:
+            for rid in settle:
+                _settle(c, rid, now)
 
 
 def _note_passed(c, agent: str, key: str) -> None:
@@ -433,13 +512,19 @@ def _note_passed(c, agent: str, key: str) -> None:
 
 def remembered(c, ctx: Dict[str, Any]) -> None:
     """The core stored one lesson. Bind its source from the message that started this turn. The line of a held
-    rule, and of a rule the human deleted, is taken out of the file again right here."""
+    rule, and of a rule the human deleted, is taken out of the file again right here: the core has just written
+    the file in this same thread, in this agent's own turn."""
+    with own_turn(ctx["agent"]):
+        _remembered(c, ctx)
+
+
+def _remembered(c, ctx: Dict[str, Any]) -> None:
     ready(c)
     agent, line, now = ctx["agent"], ctx["line"], time.time()
     lesson = lesson_of(line)
     key = norm(lesson)
     job = (ctx.get("job") or {}).get("id")
-    reconcile(c, agent, now, skip=line)
+    reconcile(c, agent, now, skip=line, write=True)
     src = classify(c, agent, lesson, ctx.get("trigger"))
     with store.tx(c):
         r = _row(c, agent, key)
@@ -473,11 +558,15 @@ def remembered(c, ctx: Dict[str, Any]) -> None:
 
 
 def turn_start(c, turn: Dict[str, Any]) -> None:
-    reconcile(c, turn["agent"])
+    """Before the prompt is built: make this agent's memory file match the rows (what the human deleted, undeleted
+    or confirmed since its last turn, and what is held)."""
+    with own_turn(turn["agent"]):
+        reconcile(c, turn["agent"], write=True)
 
 
 def turn_end(c, turn: Dict[str, Any]) -> None:
-    reconcile(c, turn["agent"])
+    with own_turn(turn["agent"]):
+        reconcile(c, turn["agent"], write=True)
     look_for_passed(c, turn["agent"])
 
 
@@ -487,10 +576,10 @@ def _handle(agent: Any) -> str:
 
 def memory_text(text: str, *, c, agent: Any) -> str:
     """The memory block of a prompt without the lines of held rules and of rules the human deleted. The other lines
-    stay as they are. The second line: such a line is taken out of the file itself when the rule is held or deleted."""
+    stay as they are. A pure filter: it reads rows and the text it is given, and writes nothing. It works at once
+    after the human's delete, also while the line is still in the file."""
     ready(c)
     handle = _handle(agent)
-    reconcile(c, handle)
     out = set()
     for key, deleted, held in c.execute(
             "SELECT key, deleted_at, held FROM sources_rules WHERE agent=? AND kind='memory'", (handle,)).fetchall():
@@ -568,7 +657,24 @@ def look_for_passed(c, agent: str) -> List[Tuple[int, str]]:
 
 # ---------------------------------------------------------------- the list
 
-def _view(c, r) -> Dict[str, Any]:
+def _file_keys(handle: str) -> Set[str]:
+    """The lessons that are in the agent's memory.md now (normalized). A read; nothing is written."""
+    return {norm(lesson_of(x)) for x in memory_lines(handle)}
+
+
+def _pending(r, in_file: Set[str]) -> Optional[str]:
+    """What the agent's next turn will do to the file for this rule: "out" = the line is still in the file and
+    will be taken out; "in" = the line is out and will be put back; None = the file matches the rule."""
+    if r["kind"] != "memory":
+        return None
+    if _blocked(r):
+        return "out" if r["key"] in in_file else None
+    return "in" if r["out_at"] is not None and r["key"] not in in_file else None
+
+
+def _view(c, r, in_file: Optional[Set[str]] = None) -> Dict[str, Any]:
+    if in_file is None:
+        in_file = _file_keys(r["agent"]) if r["kind"] == "memory" else set()
     source = None
     changed = False
     if r["source_msg"] is not None:
@@ -587,6 +693,7 @@ def _view(c, r) -> Dict[str, Any]:
             "held": bool(r["held"]), "deleted_at": r["deleted_at"], "confirmed_at": r["confirmed_at"],
             "made_at": r["made_at"], "came_back": r["came_back"], "came_back_deleted_at": r["came_back_deleted_at"],
             "gone_at": r["gone_at"], "gone_why": r["gone_why"], "out_at": r["out_at"],
+            "pending": _pending(r, in_file),
             "seen_in": json.loads(r["seen_in"]),
             "source": source, "source_changed": changed, "job": r["job"],
             "trigger": {"id": r["trigger_msg"], "kind": r["trigger_kind"], "author": r["trigger_author"]},
@@ -605,7 +712,12 @@ def rules(c, args: Dict[str, Any]) -> Dict[str, Any]:
     if agent:
         q += " WHERE agent IN (?, '')"
         vals.append(agent)
-    return {"rules": [_view(c, r) for r in c.execute(q + " ORDER BY id DESC", vals).fetchall()],
+    files: Dict[str, Set[str]] = {}
+    got = c.execute(q + " ORDER BY id DESC", vals).fetchall()
+    for r in got:
+        if r["kind"] == "memory" and r["agent"] not in files:
+            files[r["agent"]] = _file_keys(r["agent"])
+    return {"rules": [_view(c, r, files.get(r["agent"], set())) for r in got],
             "agents": [{"handle": a["handle"], "name": a["name"]} for a in team]}
 
 
@@ -620,11 +732,9 @@ def can_make(c, args: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": ok, "made": [i for i in ok if i in made]}
 
 
-WHY = {"delete": "rule_deleted", "undelete": "rule_restored", "confirm": "rule_confirmed"}
-
-
 def _act(c, rule_id: Any, act: str, args: Dict[str, Any], sql: str, vals: Tuple = ()) -> Dict[str, Any]:
-    """One action of the human on one rule; who did it and when is written next to it."""
+    """One action of the human on one rule; who did it and when is written next to it. Rows only: this runs in the
+    server process and never writes a memory file. The agent's next turn makes the file match (see reconcile)."""
     ready(c)
     now = time.time()
     with store.tx(c):
@@ -634,7 +744,6 @@ def _act(c, rule_id: Any, act: str, args: Dict[str, Any], sql: str, vals: Tuple 
         c.execute(f"UPDATE sources_rules SET {sql} WHERE id=?", (*[now if v is _NOW else v for v in vals], r[0]))
         c.execute("INSERT INTO sources_acts(rule,act,at,window) VALUES(?,?,?,?)",
                   (r[0], act, now, 1 if args.get("_window") else 0))
-        _settle(c, r[0], now, "human", WHY[act])  # the line leaves memory.md, or goes back into it
         return _view(c, c.execute("SELECT * FROM sources_rules WHERE id=?", (r[0],)).fetchone())
 
 
@@ -642,19 +751,21 @@ _NOW = object()
 
 
 def confirm(c, args: Dict[str, Any]) -> Dict[str, Any]:
-    """The human says: this rule is mine. It becomes HUMAN and is no longer held: its line goes back into the file."""
-    return _act(c, args.get("id"), "confirm", args, "state=?, held=0, confirmed_at=?", (HUMAN, _NOW))
+    """The human says: this rule is mine. It becomes HUMAN and is no longer held. A line that was taken out goes
+    back into the file at the agent's next turn start."""
+    return _act(c, args.get("id"), "confirm", args, "state=?, held=0, confirmed_at=?, put_why='rule_confirmed'",
+                (HUMAN, _NOW))
 
 
 def delete(c, args: Dict[str, Any]) -> Dict[str, Any]:
-    """The human deletes a rule: its line is taken out of memory.md. The row keeps the line, so an undelete can put
-    it back and the list can say if it comes back."""
+    """The human deletes a rule. The prompt filter hides its line at once; the line leaves memory.md at the agent's
+    next turn start. The row keeps the line, so an undelete can put it back and the list can say if it comes back."""
     return _act(c, args.get("id"), "delete", args, "deleted_at=COALESCE(deleted_at,?)", (_NOW,))
 
 
 def undelete(c, args: Dict[str, Any]) -> Dict[str, Any]:
-    """The line goes back to the end of memory.md, unless the rule is still held."""
-    return _act(c, args.get("id"), "undelete", args, "deleted_at=NULL")
+    """The line goes back to the end of memory.md at the agent's next turn start, unless the rule is still held."""
+    return _act(c, args.get("id"), "undelete", args, "deleted_at=NULL, put_why='rule_restored'")
 
 
 def make(c, args: Dict[str, Any]) -> Dict[str, Any]:

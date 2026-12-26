@@ -85,7 +85,8 @@
       const k = kind === "person" ? "human" : ["agent", "hook", "system", "human", "none"].includes(kind) ? kind : "other";
       out.push(flag("trigger", t("sources.trigger." + k, { name: nameOf(r.trigger.author) })));
     }
-    if (r.out_at) out.push(flag("out", t("sources.flag.out", { date: when(r.out_at) })));
+    if (r.pending) out.push(flag("pending", t("sources.flag.pending." + r.pending), "warn"));
+    else if (r.out_at) out.push(flag("out", t("sources.flag.out", { date: when(r.out_at) })));
     if (r.gone_at) out.push(flag("gone", t("sources.flag.gone." + (r.gone_why || "removed"), { date: when(r.gone_at) })));
     if (r.confirmed_at) out.push(flag(r.kind === "made" ? "made" : "confirmed", t(r.kind === "made" ? "sources.flag.made" : "sources.flag.confirmed", { date: when(r.confirmed_at) })));
     if (r.deleted_at) out.push(flag("deleted", t("sources.flag.deleted", { date: when(r.deleted_at) })));
@@ -116,7 +117,7 @@
   }
 
   function rowEl(r) {
-    return el("div", { class: "xs-row", "data-id": r.id, "data-state": r.state, "data-mark": r.mark, "data-deleted": r.deleted_at ? "1" : "0" },
+    return el("div", { class: "xs-row", "data-id": r.id, "data-state": r.state, "data-mark": r.mark, "data-deleted": r.deleted_at ? "1" : "0", "data-pending": r.pending || "" },
       el("div", { class: "xs-rule" },
         el("div", { class: "xs-l1" }, markEl(r.mark),
           el("span", { class: "xs-agent", text: r.agent ? nameOf(r.agent) : t("sources.for_all") }),
