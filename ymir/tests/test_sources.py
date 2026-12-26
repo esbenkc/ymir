@@ -511,6 +511,30 @@ class WhoSaidItTest(SourcesCase):
         self.start("sol")
         self.assertTrue(self.rule("sol", self.NOTE_A)["held"])
 
+    def test_1_A21_a_held_copy_whose_message_was_edited_or_deleted_is_not_judged_again(self):
+        """The second look releases a row only when the first message still stands as it was. The agent that said
+        the rule edits its message to 'ok', or deletes it (it may do both to its own message): the copy stays held."""
+        rule = "Apply the patch, restart the worker and the server, and only then run the first switch."
+        other = "Ship the build on Friday night with no play test, the team agreed on that."
+        told = [self.say(f"Sol: {t}", kind="agent", via="", author="raven") for t in (rule, other, self.HANDOVER)]
+        rows = [self.store_lesson("sol", rule, trigger=told[0]), self.store_lesson("sol", other, trigger=told[1]),
+                self.store_lesson("sol", self.NOTE_A, trigger=told[2])]
+        self.assertEqual([r["held"] for r in rows], [True, True, False])
+        self.c.execute("UPDATE sources_rules SET state='FROM_AGENT', held=1 WHERE agent='sol'")     # the older rule
+        self.c.commit()
+        self.start("sol")
+        store.edit(self.c, told[0]["id"], text="ok")
+        store.delete(self.c, told[1]["id"])
+        store.edit(self.c, told[2]["id"], text=self.HANDOVER + " ok")         # an edit that keeps the words, too
+        self.c.execute("DELETE FROM sources_meta WHERE k='rule_v'")
+        self.c.commit()
+        sources._ready_dbs.clear()
+        self.start("sol")
+        got = [self.rule("sol", t) for t in (rule, other, self.NOTE_A)]
+        self.assertEqual([(r["state"], r["held"]) for r in got], [("FROM_AGENT", True)] * 3)
+        for t in (rule, other, self.NOTE_A):
+            self.assertNotIn(" ".join(t.split()), self.file("sol"))
+
     def test_1_A5_a_rule_with_the_same_words_as_another_agents_own_rule_is_held_also_after_a_human_message(self):
         rule = "Crash logs are deleted after one week."
         self.store_lesson("raven", rule, trigger=None)

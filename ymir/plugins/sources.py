@@ -305,16 +305,21 @@ def ready(c) -> None:
 def _recheck(c) -> None:
     """Once per office and per version of the hold rule: a rule that is held as 'words of another agent' and that the
     human has not touched is judged again by the rule of this version. One that is no copy becomes 'made by an
-    agent' and is no longer held; its line goes back at the agent's next turn (or stays, when someone put it back)."""
+    agent' and is no longer held; its line goes back at the agent's next turn (or stays, when someone put it back).
+    A rule whose first message is gone, deleted or edited since stays held: it cannot be judged."""
     row = c.execute("SELECT v FROM sources_meta WHERE k='rule_v'").fetchone()
     if row and row[0] == RULE_V:
         return
-    for r in c.execute("SELECT id, agent, key, lesson, trigger_msg FROM sources_rules WHERE state=? AND held=1 "
-                       "AND kind='memory' AND deleted_at IS NULL AND confirmed_at IS NULL", (FROM_AGENT,)).fetchall():
+    for r in c.execute("SELECT id, agent, key, lesson, trigger_msg, made_at FROM sources_rules WHERE state=? AND "
+                       "held=1 AND kind='memory' AND deleted_at IS NULL AND confirmed_at IS NULL",
+                       (FROM_AGENT,)).fetchall():
         m = _message(c, r["trigger_msg"]) if r["trigger_msg"] else None
-        copy = bool(m) and not m["deleted"] and m.get("author_kind") == "agent" and m.get("author") != r["agent"] \
-            and repeats(r["lesson"], m["text"])
-        if not copy and not _others_key(c, r["agent"], r["key"]):
+        # Only a message that still stands as it was when the lesson was stored can be judged. Gone, deleted or
+        # edited since (an agent can do both to its own message): the rule stays held.
+        if not m or m["deleted"] or (m.get("edited") or 0) >= (r["made_at"] or 0) \
+                or m.get("author_kind") != "agent" or m.get("author") == r["agent"]:
+            continue
+        if not repeats(r["lesson"], m["text"]) and not _others_key(c, r["agent"], r["key"]):
             c.execute("UPDATE sources_rules SET state=?, held=0, put_why='rule_not_a_copy' WHERE id=?", (BY_AGENT, r["id"]))
     c.execute("INSERT INTO sources_meta(k,v) VALUES('rule_v',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (RULE_V,))
 
