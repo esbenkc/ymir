@@ -209,6 +209,14 @@ def window_page(key: str, to: str = "./") -> web.Response:
                         content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
 
 
+async def h_window_code(req: web.Request) -> web.Response:
+    """POST /api/window/code, from the app window only: a new one-time code, so the user can make another tab or
+    device the window (open /window?code=C there)."""
+    if not from_window(req):
+        return jresp({"error": "window only"}, 403)
+    return jresp({"code": window_code(), "life": int(CODE_LIFE)})
+
+
 async def h_window(req: web.Request) -> web.StreamResponse:
     """GET /window?code=C: a code that was handed out, is not used and is not too old makes this tab the app window."""
     key = window_key(req.query.get("code", ""))
@@ -230,9 +238,10 @@ async def h_login(req: web.Request) -> web.StreamResponse:
     tok, given = token(), req.query.get("token", "")
     if not tok or not given or not hmac.compare_digest(given.encode(), tok.encode()):
         return jresp({"error": "forbidden"}, 403)
-    # The token is the user's own key to this office from another device, and an agent's shell does not get it
-    # (stream.run takes it out of the environment). So a login with it is the user's window: go on through /window.
-    resp = web.HTTPFound(f"./window?code={window_code(60)}")
+    # A login with the token is not the app window: a program of the same OS user can read the token from this
+    # process's environment (ps), so the token says "may come in", not "is the user". Another device or tab becomes
+    # the window through a code that a window makes (POST /api/window/code).
+    resp = web.HTTPFound("./")
     resp.set_cookie(COOKIE, cookie_value(tok), max_age=COOKIE_MAX_AGE, httponly=True, samesite="Lax", path="/")
     raise resp
 
@@ -1138,6 +1147,7 @@ GETS = [
 ]
 POSTS = [
     ("/api/onboarding/{what}", h_onboarding_do),
+    ("/api/window/code", h_window_code),
     ("/api/messages", h_post), ("/api/messages/{id}/click", h_click), ("/api/messages/{id}/react", h_react),
     ("/api/messages/{id}/secret", h_secret), ("/api/upload", h_upload), ("/api/voice", h_voice),
     ("/api/voice/clean", h_voice_clean), ("/api/avatar", h_set_avatar),

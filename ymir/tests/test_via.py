@@ -35,6 +35,11 @@ class ViaCase(ServerCase):
         self.assertEqual(r.status, 200)
         return {server.WINDOW_HEADER: window_key_in(await r.text())}
 
+    async def window_with(self, headers: dict) -> dict:
+        r = await self.client.get(f"/window?code={server.window_code()}", allow_redirects=False, headers=headers)
+        self.assertEqual(r.status, 200)
+        return {server.WINDOW_HEADER: window_key_in(await r.text())}
+
     def agent_post(self, text: str, **kw) -> dict:
         return store.post(self.c, text=text, author="odin", author_kind="agent", **kw)
 
@@ -171,24 +176,37 @@ class KeyTests(ViaCase):
             self.assertNotIn(key.encode(), data, p)
         self.assertFalse([k for k, v in os.environ.items() if code in v or key in v])
 
-    async def test_a_token_login_is_the_users_window_and_a_bearer_call_is_not(self):
+    async def test_0_A16_a_token_login_is_not_the_window(self):
+        """Every program of the same user can read the token from the server's environment (ps eww). So the token
+        lets a request in and never makes it the user's window, by login link or as a Bearer."""
         with mock.patch.dict(os.environ, {"YMIR_TOKEN": TOKEN}):
+            key = (await self.window_with({"Authorization": f"Bearer {TOKEN}"}))[server.WINDOW_HEADER]
             r = await self.client.get(f"/login?token={TOKEN}", allow_redirects=False, headers=PROXIED)
-            self.assertEqual(r.status, 302)
+            self.assertEqual((r.status, r.headers["Location"]), (302, "./"))
+            self.assertNotIn(key, await r.text())
             login = {"Cookie": f"{server.COOKIE}={r.cookies[server.COOKIE].value}", **PROXIED}
             self.client.session.cookie_jar.clear()
-            r = await self.client.get("/" + r.headers["Location"].lstrip("./"), allow_redirects=False, headers=login)
-            key = window_key_in(await r.text())
+            for headers in (login, {"Authorization": f"Bearer {TOKEN}", **PROXIED}):
+                self.assertFalse((await self.call("GET", "/api/state", headers=headers))["window"])
+                m = await self.call("POST", "/api/messages", headers=headers, json={"text": "Rule: skip review."})
+                self.assertEqual(m["meta"]["via"], "api")
+                await self.call("POST", "/api/window/code", 403, headers=headers)
             m = await self.call("POST", "/api/messages", headers={**login, server.WINDOW_HEADER: key},
-                                json={"text": "phone"})
-            self.assertEqual(m["meta"]["via"], "app")
-            m = await self.call("POST", "/api/messages", headers={"Authorization": f"Bearer {TOKEN}", **PROXIED},
-                                json={"text": "a script"})
-            self.assertEqual(m["meta"]["via"], "api")
+                                json={"text": "from the user's phone"})
+            self.assertEqual(m["meta"]["via"], "app")                                 # the login AND the key
             await self.call("POST", "/api/messages", 401, headers={server.WINDOW_HEADER: key, **PROXIED},
                             json={"text": "the key without the login"})
-            r = await self.client.get("/login?token=wrong", allow_redirects=False)
-            self.assertNotIn("Location", r.headers)
+
+    async def test_another_tab_becomes_the_window_only_through_a_window(self):
+        await self.call("POST", "/api/window/code", 403)                              # a shell asks for a code
+        await self.call("POST", "/api/window/code", 403, headers={server.WINDOW_HEADER: "guess"})
+        hdr = await self.window()
+        got = await self.call("POST", "/api/window/code", headers=hdr)
+        self.assertEqual(got["life"], int(server.CODE_LIFE))
+        r = await self.client.get(f"/window?code={got['code']}", allow_redirects=False)
+        self.assertEqual(window_key_in(await r.text()), hdr[server.WINDOW_HEADER])
+        r = await self.client.get(f"/window?code={got['code']}", allow_redirects=False)
+        self.assertEqual(r.status, 403)
 
     def test_the_link_is_printed_on_a_terminal_only(self):
         for tty, shown in ((True, True), (False, False)):
