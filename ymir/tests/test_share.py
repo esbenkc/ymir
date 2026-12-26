@@ -274,6 +274,22 @@ class ShareCase(Office, unittest.TestCase):
         self.assertEqual((s["chars"]["human"], s["chars"]["other"]), (100, 400))
         self.assertEqual(s["last_human"], top["created"])
 
+    def test_a_person_counts_like_the_human_and_an_unknown_kind_is_other(self):
+        """A host that came from this code has one more author kind for people (person). The store here refuses
+        that kind on a post, so the rows are changed in place."""
+        top = self.you("h" * 100)
+        guest = store.post(self.c, text="g" * 100, author="juno", author_kind="human", parent_id=top["id"],
+                           meta={"via": "app"}, route_jobs=False)
+        shell = store.post(self.c, text="s" * 100, author="juno", author_kind="human", parent_id=top["id"],
+                           meta={"via": "cli"}, route_jobs=False)
+        odd = store.post(self.c, text="o" * 100, author="x", author_kind="system", parent_id=top["id"], route_jobs=False)
+        self.c.execute("UPDATE messages SET author_kind='person' WHERE id IN (?,?)", (guest["id"], shell["id"]))
+        self.c.execute("UPDATE messages SET author_kind='robot' WHERE id=?", (odd["id"],))
+        self.c.commit()
+        s = self.one(top["id"])
+        self.assertEqual(s["chars"], {"human": 200, "unverified": 100, "agent": 0, "other": 100})
+        self.assertEqual(s["percent"], 50)
+
     def test_4_A4_a_quote_of_the_human_in_an_agent_message_is_agent_text(self):
         ask = "Never change the drop rates without asking Zoe first. " * 6
         top = self.you(ask)

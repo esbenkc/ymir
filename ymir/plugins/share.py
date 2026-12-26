@@ -6,11 +6,12 @@ shows now (the `text` column): no thinking, no tool output, no attachments. The 
 first and divided once. An edited message counts with its current text. A deleted message does not count.
 
 Buckets, by who the author is and how the message came in, never by what the text says:
-    human       author_kind human, meta.via "app" or "bridge", or no via at all (older than the mark)
-    unverified  author_kind human with any other via ("api", "cli"): another program on this machine posted it.
+    human       author_kind human (or person, where a host has other people), meta.via "app" or "bridge", or no
+                via at all (older than the mark)
+    unverified  the same author kinds with any other via ("api", "cli"): another program on this machine posted it.
                 That may be the person's own script or an agent's shell. It is NOT counted as human.
     agent       author_kind agent. A quote of a person inside an agent's message is agent text.
-    other       author_kind hook and system
+    other       every other author kind (hook, system, and a kind this plugin does not know)
 
 Percent human = human / (human + unverified + agent + other), a whole number. 0 and 100 are exact: a mixed thread
 shows 1 to 99. Last human = the newest `created` time of a message in the human bucket (not unverified).
@@ -61,8 +62,11 @@ MAX_IDS = 500
 
 _VIA = "json_extract(meta, '$.via')"
 _HUMAN_VIA_SQL = ", ".join(f"'{v}'" for v in HUMAN_VIA)
-BUCKET_SQL = (f"CASE WHEN author_kind = 'human' AND ({_VIA} IS NULL OR {_VIA} IN ({_HUMAN_VIA_SQL})) THEN 'human' "
-              "WHEN author_kind = 'human' THEN 'unverified' "
+PEOPLE = ("human", "person")            # author kinds of people; a host may have only the first
+_PEOPLE_SQL = ", ".join(f"'{k}'" for k in PEOPLE)
+BUCKET_SQL = (f"CASE WHEN author_kind IN ({_PEOPLE_SQL}) AND ({_VIA} IS NULL OR {_VIA} IN ({_HUMAN_VIA_SQL})) "
+              "THEN 'human' "
+              f"WHEN author_kind IN ({_PEOPLE_SQL}) THEN 'unverified' "
               "WHEN author_kind = 'agent' THEN 'agent' "
               "ELSE 'other' END")
 SUMS_SQL = (f"{BUCKET_SQL} AS bucket, SUM(length(text)) AS chars, COUNT(*) AS n, MAX(created) AS last, "
