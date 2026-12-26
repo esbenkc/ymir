@@ -48,6 +48,7 @@ class App:
         self.env = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "YMIR_HOME": str(home),
                     "YMIR_DESKTOP_TEST": "1", **extra}
         self.proc: Optional[subprocess.Popen] = None
+        self.steps: Dict[str, str] = {}              # the rows of the first-run screen after office() closed them
 
     def start(self) -> bool:
         cmd = ["env", "-i"] + [f"{k}={v}" for k, v in self.env.items()] + [str(self.bin)]
@@ -86,12 +87,25 @@ class App:
 
     def office(self) -> None:
         """Past the first-run screen (the notice is a line of the office), by its own Skip buttons."""
-        if str(self.js("location.pathname")).endswith("/welcome"):
-            for step in ("demo", "model", "you", "first"):
-                self.js(f"(function(){{var b=document.querySelector('[data-skip=\"{step}\"]');if(b)b.click();return 1}})()")
-                time.sleep(0.4)
-            self.js("location.href = './'")
-            wait(lambda: self.js("document.readyState + location.pathname") == "complete/", 20, 0.5)
+        if not str(self.js("location.pathname")).endswith("/welcome"):
+            return
+
+        def state(step: str) -> str:
+            try:
+                return str(self.api("/api/onboarding")["steps"][step]["state"])
+            except (OSError, KeyError, ValueError, TypeError):
+                return "?"
+        # The Skip button of a row is there only when the page has drawn it (the model row waits for its probe), and
+        # the office opens only when no row is open: click each Skip until the app itself says the row is closed.
+        for step in ("demo", "model", "you", "first"):
+            for _ in range(30):
+                if state(step) != "todo":
+                    break
+                self.js(f"(function(){{var b=document.querySelector('[data-skip=\"{step}\"]');if(b&&!b.disabled)b.click();return 1}})()")
+                time.sleep(1.0)
+        self.steps = {step: state(step) for step in ("demo", "model", "you", "first")}
+        self.js("location.href = './'")
+        wait(lambda: self.js("document.readyState + location.pathname") == "complete/", 20, 0.5)
 
     def quit(self) -> None:
         i = self.info()
@@ -125,7 +139,8 @@ def one_start(app: App, out: Path, name: str, expect: str) -> Dict[str, Any]:
     time.sleep(1.0)
     shot = out / f"{name}.png"
     subprocess.run(["screencapture", "-x", str(shot)], timeout=60)
-    seen = {"loaded": loaded, "bar": str(bar or ""), "link": app.js("(document.querySelector('#update-bar a')||{}).href||''"),
+    seen = {"loaded": loaded, "page": app.js("location.pathname"), "first_run_rows": app.steps,
+            "bar": str(bar or ""), "link": app.js("(document.querySelector('#update-bar a')||{}).href||''"),
             "api": app.api("/api/update") if loaded else {}, "shot": shot.name if shot.exists() else "none",
             "version": (app.log().split("Ymir ", 1)[-1].split(" ", 1)[0] if "Ymir " in app.log() else ""),
             "log": [ln for ln in app.log().splitlines() if "update" in ln.lower()][-4:]}
@@ -156,7 +171,13 @@ def main() -> int:
              "the app is started with `env -i` and HOME, PATH, YMIR_HOME, YMIR_DESKTOP_TEST" + (", YMIR_UPDATE_FEED" if a.feed == "local" else "")]
     srv = None
     if a.feed == "local":
-        with urllib.request.urlopen(urllib.request.Request(FEED, headers={"User-Agent": "ymir-update-notice-test"}), timeout=30) as r:
+        # This script's own read of the public feed carries the job's token when it has one: GitHub's runners share
+        # their addresses, and a read without a token is often refused there (403, rate limit). The app under test
+        # never gets the token: it is started with `env -i` and asks the server below.
+        head = {"User-Agent": "ymir-update-notice-test", "Accept": "application/vnd.github+json"}
+        if os.environ.get("GH_TOKEN"):
+            head["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+        with urllib.request.urlopen(urllib.request.Request(FEED, headers=head), timeout=30) as r:
             today = r.read()
         body = today.replace(a.from_version.encode(), a.expect.encode())
         lines.append(f"local feed: the public feed's JSON of today ({len(today)} bytes, tag {json.loads(today).get('tag_name')}) with "
@@ -180,6 +201,29 @@ def main() -> int:
         srv = Server(("127.0.0.1", 0), Feed)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         extra["YMIR_UPDATE_FEED"] = f"http://127.0.0.1:{srv.server_address[1]}/latest.json"
+    if a.feed == "real":
+        # The app asks GitHub without a token, as on a user's Mac. GitHub allows 60 such reads an hour per address,
+        # and the runners share their addresses: run 51980585251 got "HTTP 403" in the app's own log. So this
+        # script first asks the same way itself and waits until this address is allowed again, then starts the app.
+        deadline = time.time() + 55 * 60
+        while True:
+            code, left, reset = 0, "?", 0.0
+            try:
+                with urllib.request.urlopen(urllib.request.Request(FEED, headers={"User-Agent": "ymir-update-notice-test"}), timeout=30) as r:
+                    code, left, reset = r.status, r.headers.get("x-ratelimit-remaining", "?"), float(r.headers.get("x-ratelimit-reset") or 0)
+            except urllib.error.HTTPError as e:
+                code, left, reset = e.code, e.headers.get("x-ratelimit-remaining", "?"), float(e.headers.get("x-ratelimit-reset") or 0)
+            except OSError as e:
+                lines.append(f"this script's own read without a token: {type(e).__name__}")
+            lines.append(f"{time.strftime('%H:%M:%S', time.gmtime())}Z this script's own read without a token from this address: HTTP {code}, "
+                         f"reads left this hour {left}")
+            print(lines[-1], flush=True)
+            if code == 200 and str(left).isdigit() and int(left) >= 1:
+                break
+            if time.time() > deadline:
+                lines.append("this address was not allowed again within 55 minutes: the app is started all the same")
+                break
+            time.sleep(min(max(reset - time.time() + 3, 20), 600))
     app = App(Path(a.app), home, extra)
     s1 = one_start(app, out, "update-start1", a.expect)
     s2 = one_start(app, out, "update-start2", a.expect)

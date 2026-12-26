@@ -1056,14 +1056,22 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         big = (c.big_windows() or [{"bounds": [0, 0, 0, 0]}])[0]["bounds"]
         w0 = {(w["owner"], w["layer"], tuple(w["bounds"])) for w in windows()}
         click(big[0] + box[0], big[1] + big[3] - box[2] + box[1])
-        new = wait(lambda: sorted({w["owner"] for w in windows() if (w["owner"], w["layer"], tuple(w["bounds"])) not in w0 and w["bounds"][2] > 200}), 6) or []
+        def dialog() -> List[str]:
+            return sorted({w["owner"] for w in windows() if (w["owner"], w["layer"], tuple(w["bounds"])) not in w0 and w["bounds"][2] > 200})
+        new = wait(dialog, 6) or []
+        time.sleep(1.5)                                              # the dialog slides in and takes the keyboard
         during = bool(wait(prefs.exists, 8))                         # the preferences service writes a moment later
         off_windows = len(c.notch_windows())
         r.shot("dialog", alerts=False)
-        key(ESC)
-        time.sleep(1.5)
+        closed = False
+        for _ in range(6):                                           # Esc until the dialog's window is gone (an Esc that comes
+            key(ESC)                                                 # before the dialog has the keyboard closes nothing)
+            if wait(lambda: not dialog(), 2.5, 0.3):
+                closed = True
+                break
+        time.sleep(0.5)
         after = prefs.exists()
-        r.check("notch off: the big window's attach button opens the file dialog", [0, True], [off_windows, bool(new)], how="real")
+        r.check("notch off: the big window's attach button opens the file dialog, and Esc closes it", [0, True, True], [off_windows, bool(new), closed], how="real")
         r.check("the app's macOS preferences file is there after that dialog", True, during or after, how="read", carries=True,
                 control={"what": "the same file right before the dialog (no file dialog of the notch has run yet in this test)", "want": True, "got": before})
         r.log(f"new windows with the dialog: {new}; file before: {before}; while the dialog was open: {during}; after Cancel: {after}; "
