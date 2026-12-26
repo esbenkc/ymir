@@ -545,8 +545,13 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         r.check("this screen has no notch", 0.0, (s.get("screen") or {}).get("top"), how="self")
         bar = (s.get("screen") or {}).get("bar")
         ws = c.notch_windows()
+        c.setting(on=False)                                          # the control: the same reader with the switch off
+        wait(lambda: len(c.notch_windows()) == 0, 5)
+        off_n = len(c.notch_windows())
+        c.setting(on=True)
+        wait(lambda: len(c.notch_windows()) == 1 and c.mode() == "pill", 8)
         r.check("a window of the app above the menu bar (layer 101)", 1, len(ws), how="read", carries=True,
-                control={"what": "the same reader with the switch off (row P3)", "want": 0, "got": "see P3.none"})
+                control={"what": "the same reader with the switch off", "want": 1, "got": off_n})
         r.check("the closed tab: 150 pt and two ears wide, as high as the menu bar", [150 + 2 * 76, bar],
                 [round(s["shape"][2]), s["shape"][3] - 2], how="self")
         r.shot()
@@ -565,9 +570,13 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
     row(c, "N20", n20)
 
     def n16(r: NRow) -> None:
-        n = c.njs("performance.getEntriesByType('resource').filter(function(e){return /children\\?parent=\\d+/.test(e.name)}).length")
-        r.check("threads of the row were loaded before any was opened", True, isinstance(n, (int, float)) and n >= 1, how="self", carries=True)
-        r.log(f"thread loads so far: {n}")
+        def loads(tid: Any) -> float:
+            return c.njs("performance.getEntriesByType('resource').filter(function(e){return /children\\?parent=" + str(int(tid or 0))
+                         + "(\\D|$)/.test(e.name)}).length") or 0
+        n, off_row = loads(t["t1"]), loads(t["other"]) if t["other"] else 0
+        r.check("the thread on the row was loaded before it was opened", True, n >= 1, how="self", carries=True,
+                control={"what": "loads of a thread that is not on the row", "want": True, "got": off_row >= 1})
+        r.log(f"loads of the thread on the row: {n}; of a thread that is not on the row: {off_row}; the notch has opened no thread yet")
     row(c, "N16", n16)
 
     def n1(r: NRow) -> None:
@@ -607,9 +616,20 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
     row(c, "N3", n3)
 
     def n2(r: NRow) -> None:
-        got = c.njs("document.querySelector('#notchpill .ear.r b').textContent")
+        count = "document.querySelector('#notchpill .ear.r b').textContent"
+        front(BUNDLE)                                   # the control first: the thread open and read in the big window
+        c.h.js(f"location.hash = '#t{t['t1']}'")
+        wait(lambda: c.njs(count) == "", 6)
+        read = c.njs(count)
+        c.h.js("location.hash = '#general'")
+        calm()
+        time.sleep(0.8)
+        c.post(t["who"], t["t1"], t["line"])             # a new reply while you are in another app
+        c.until("peek", 8)
+        c.until("pill", 14)
+        got = c.njs(count)
         r.check("one thread holds a reply you have not opened: the right ear says 1", "1", got, how="self", carries=True,
-                control={"what": "after the thread was opened (row N2b)", "want": "", "got": "see N2b.none"})
+                control={"what": "the right ear while that thread stood open and read in the big window", "want": "1", "got": read})
         r.shot()
     row(c, "N2", n2)
 
@@ -673,7 +693,10 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         time.sleep(0.6)
         names = json.loads(c.njs("JSON.stringify([].map.call(document.querySelectorAll('.barrow .fx:not([hidden]) .fx-n'),function(e){return e.textContent}))") or "[]")
         s = c.st()
-        r.check("the row starts with #general, then the threads", ["#general", t["t1_name"]], names[:2], how="self", carries=True)
+        big_row = json.loads(c.h.js("JSON.stringify([].map.call(document.querySelectorAll('.barrow .fx'),function(e){"
+                                    "return getComputedStyle(e).display==='none'?'':e.querySelector('.fx-n').textContent}).filter(Boolean))") or "[]")
+        r.check("the row starts with #general, then the threads", ["#general", t["t1_name"]], names[:2], how="self", carries=True,
+                control={"what": "the same row in the big window (it has no #general)", "want": ["#general", t["t1_name"]], "got": big_row[:2]})
         r.check("one input line", True, c.njs("!!document.querySelector('#main-compose textarea')"), how="self")
         h = s["shape"][3] - 2 - s["screen"]["bar"]
         r.check("540 pt wide, 60 to 340 pt under the notch", [540.0, True], [s["shape"][2], 60 <= h <= 340], how="self")
@@ -987,6 +1010,38 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         key(ESC)
     row(c, "N24", n24)
 
+    def a1(r: NRow) -> None:
+        # Where the app's macOS preferences file comes from. This row runs BEFORE the first file dialog of the notch
+        # (row N17), with the notch switched off: the dialog here is the big window's own, as in 0.1.0.
+        prefs = Path.home() / "Library" / "Preferences" / f"{BUNDLE}.plist"
+        c.fold()
+        c.setting(on=False)
+        wait(lambda: len(c.notch_windows()) == 0, 5)
+        time.sleep(0.5)
+        before = prefs.exists()
+        front(BUNDLE)
+        box = json.loads(c.h.js("(function(){var b=document.querySelector('#main-compose .c-bar .cs-btn.icon').getBoundingClientRect();"
+                                "return JSON.stringify([b.x+b.width/2,b.y+b.height/2,window.innerHeight])})()") or "[0,0,0]")
+        big = (c.big_windows() or [{"bounds": [0, 0, 0, 0]}])[0]["bounds"]
+        w0 = {(w["owner"], w["layer"], tuple(w["bounds"])) for w in windows()}
+        click(big[0] + box[0], big[1] + big[3] - box[2] + box[1])
+        new = wait(lambda: sorted({w["owner"] for w in windows() if (w["owner"], w["layer"], tuple(w["bounds"])) not in w0 and w["bounds"][2] > 200}), 6) or []
+        during = bool(wait(prefs.exists, 8))                         # the preferences service writes a moment later
+        off_windows = len(c.notch_windows())
+        r.shot("dialog", alerts=False)
+        key(ESC)
+        time.sleep(1.5)
+        after = prefs.exists()
+        r.check("notch off: the big window's attach button opens the file dialog", [0, True], [off_windows, bool(new)], how="real")
+        r.check("the app's macOS preferences file is there after that dialog", True, during or after, how="read", carries=True,
+                control={"what": "the same file right before the dialog (no file dialog of the notch has run yet in this test)", "want": True, "got": before})
+        r.log(f"new windows with the dialog: {new}; file before: {before}; while the dialog was open: {during}; after Cancel: {after}; "
+              f"the app removes it at quit (rows B11 and uninstall read that)")
+        c.setting(on=True)
+        wait(lambda: len(c.notch_windows()) == 1 and c.mode() == "pill", 8)
+        calm()
+    row(c, "A1", a1)
+
     def n17(r: NRow) -> None:
         c.open_by_click()
         w0 = {(w["owner"], w["layer"], tuple(w["bounds"])) for w in windows()}
@@ -1088,8 +1143,14 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         key(SPACE, opt=True)
         time.sleep(1.0)
         off = c.mode()
+        c.away()
+        time.sleep(0.8)
+        mouse_to(*c.top_mid())                                       # the control: the same rest with the switch on again
+        c.until("strip", 3)
+        with_hover = c.mode()
+        c.fold()
         r.check("open on hover off: the pointer does not open the notch, a click does", ["pill", True], [rest, opened], how="real", carries=True,
-                control={"what": "the same pointer rest with the switch on (row N4)", "want": "pill", "got": "see N4.none"})
+                control={"what": "the same pointer rest with the switch on again", "want": "pill", "got": with_hover})
         r.check("keys from any app off: Option-Space does nothing", "pill", off, how="real")
     row(c, "S3", s3)
 
@@ -1176,31 +1237,6 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         r.shot()
     row(c, "P3", p3, also=["S5"])
 
-    def a1(r: NRow) -> None:
-        # Where the app's macOS preferences file comes from: the BIG window's file dialog, with the notch switched off.
-        prefs = Path.home() / "Library" / "Preferences" / f"{BUNDLE}.plist"
-        subprocess.run(["defaults", "delete", BUNDLE], capture_output=True, timeout=15)
-        time.sleep(1.5)
-        before = prefs.exists()
-        front(BUNDLE)
-        box = json.loads(c.h.js("(function(){var b=document.querySelector('#main-compose .c-bar .cs-btn.icon').getBoundingClientRect();"
-                                "return JSON.stringify([b.x+b.width/2,b.y+b.height/2,window.innerHeight])})()") or "[0,0,0]")
-        big = (c.big_windows() or [{"bounds": [0, 0, 0, 0]}])[0]["bounds"]
-        w0 = {(w["owner"], w["layer"], tuple(w["bounds"])) for w in windows()}
-        click(big[0] + box[0], big[1] + big[3] - box[2] + box[1])
-        new = wait(lambda: sorted({w["owner"] for w in windows() if (w["owner"], w["layer"], tuple(w["bounds"])) not in w0 and w["bounds"][2] > 200}), 6) or []
-        during = bool(wait(prefs.exists, 8))                         # the preferences service writes a moment later
-        r.shot("dialog", alerts=False)
-        key(ESC)
-        time.sleep(1.5)
-        after = prefs.exists()
-        r.check("notch off: the big window's attach button opens the file dialog", [0, True], [len(c.notch_windows()), bool(new)], how="real")
-        r.check("the app's macOS preferences file is there after that dialog", True, during or after, how="read", carries=True,
-                control={"what": "the same file before the dialog (after 'defaults delete')", "want": True, "got": before})
-        r.log(f"new windows with the dialog: {new}; file while the dialog was open: {during}; after Cancel: {after}; "
-              f"the app removes it at quit (rows B11 and uninstall read that)")
-        calm()
-    row(c, "A1", a1)
 
     def p4(r: NRow) -> None:
         c.quit()
@@ -1312,19 +1348,20 @@ def defaults(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
     def s4(r: NRow) -> None:
         text = str(c2.njs("document.querySelector('#notchpill .pk').innerText") or "")
         s = c2.st()
-        r.check("first start with the notch on by itself: the card shows", True, bool(card), how="self", carries=True,
-                control={"what": "the second start (below)", "want": True, "got": "see the next check"})
-        r.check("it holds its two texts and no slot id", [True, False], [len(text.strip().splitlines()) >= 2, "[" in text], how="self")
-        r.check("the card is 66 pt under the notch", 66.0, (s["shape"][3] - 2) / 2 - 32, how="self")
         r.log(f"card text: {text!r}")
         still(c2, r, "first")
-        r.check("the mark is in the settings file, and no choice", {"intro": True}, c2.prefs(), how="read")
+        mark = c2.prefs()
         c2.until("pill", 14)
         c2.quit()
         c2.start(office=False)
         wait(lambda: c2.mode() == "pill", 20, 0.3)
-        again = wait(lambda: c2.mode() == "peek", 7, 0.3)
-        r.check("second start: no card", False, bool(again), how="self")
+        again = bool(wait(lambda: c2.mode() == "peek", 7, 0.3))
+        r.check("first start with the notch on by itself: the card shows", True, bool(card), how="self", carries=True,
+                control={"what": "the second start of the same office: the card shows", "want": True, "got": again})
+        r.check("it holds its two texts and no slot id", [True, False], [len(text.strip().splitlines()) >= 2, "[" in text], how="self")
+        r.check("the card is 66 pt under the notch", 66.0, (s["shape"][3] - 2) / 2 - 32, how="self")
+        r.check("the mark is in the settings file, and no choice", {"intro": True}, mark, how="read")
+        r.check("second start: no card", False, again, how="self")
     row(c2, "S4", s4, also=["P6"])
 
     def s2(r: NRow) -> None:
@@ -1568,6 +1605,7 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         # The Settings pane for the page: the big window as large as the screen allows, its page zoomed 1.5 times.
         got = c.nx("big 1.5") or {}
         front(BUNDLE)
+        was = c.h.js("location.hash")
         key(COMMA, cmd=True)
         at = wait(lambda: c.h.js("location.hash") == "#settings", 4)
         wait(lambda: c.h.js("!!document.querySelector('#settings:not([hidden]) [data-set]')"), 4)
@@ -1575,7 +1613,8 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         box = json.loads(c.h.js("(function(){var b=document.querySelector('#settings').getBoundingClientRect();"
                                 "return JSON.stringify([b.x,b.y,b.width,b.height,window.innerWidth,window.innerHeight])})()") or "[]")
         big = (c.big_windows() or [{"bounds": [0, 0, 0, 0]}])[0]["bounds"]
-        r.check("Cmd-comma opens Settings in the big window (here zoomed 1.5 times for the picture)", True, bool(at) and bool(got.get("ok")), how="real")
+        r.check("Cmd-comma opens Settings in the big window (here zoomed 1.5 times for the picture)", True, bool(at) and bool(got.get("ok")),
+                how="real", carries=True, control={"what": "Settings was open before the key", "want": True, "got": was == "#settings"})
         name = r.shot("setting")
         if len(box) == 6 and box[4]:
             k = big[2] / box[4]                                     # screen points per page unit (the zoom)
