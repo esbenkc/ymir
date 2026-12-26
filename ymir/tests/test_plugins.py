@@ -312,24 +312,26 @@ class SwitchTest(PluginCase):
             plugins.switch(self.c, "zz_gone", True)
             self.assertEqual((plugins.watch(self.c), plugins.status(self.c)["running"]), ([], ["zz_gone"]))
             f.write_text("def tick(c):\n    pass\nthis line is not python\n")     # the agent's shell
-            plugins.forget()                                             # the worker starts again
-            plugins.reset()
-            sys.modules.pop("ymir.plugins.zz_gone", None)
-            got = plugins.watch(self.c)
-            self.assertEqual([(e["plugin"], e["op"], e["how"]) for e in got], [("zz_gone", "off", "unknown")])
-            self.assertIn("SyntaxError", got[0]["error"])
-            (m,) = store.children(self.c, None)
-            self.assertEqual((m["author_kind"], m["meta"]["plugin_off"]), ("system", "zz_gone"))
-            st = plugins.status(self.c)
-            self.assertEqual((st["running"], st["listed"], list(st["broken"])), ([], ["zz_gone"], ["zz_gone"]))
-            self.assertEqual([(x["plugin"], x["hook"]) for x in st["failures"]], [("zz_gone", "import")])
-            self.assertEqual(st["events"][0]["how"], "unknown")
-            self.assertEqual(plugins.watch(self.c), [])                  # said once per process
-            # the same when the row that says what ran was set to [] too: the list still names it
-            plugins.forget()
-            plugins.reset()
-            self.c.execute("UPDATE meta SET v='[]' WHERE k=?", (plugins.SEEN_KEY,))
-            self.assertEqual([e["plugin"] for e in plugins.watch(self.c)], ["zz_gone"])
+            with self.assertLogs(plugins.log, level="ERROR") as logged:      # the import error is in the log too
+                plugins.forget()                                             # the worker starts again
+                plugins.reset()
+                sys.modules.pop("ymir.plugins.zz_gone", None)
+                got = plugins.watch(self.c)
+                self.assertEqual([(e["plugin"], e["op"], e["how"]) for e in got], [("zz_gone", "off", "unknown")])
+                self.assertIn("SyntaxError", got[0]["error"])
+                (m,) = store.children(self.c, None)
+                self.assertEqual((m["author_kind"], m["meta"]["plugin_off"]), ("system", "zz_gone"))
+                st = plugins.status(self.c)
+                self.assertEqual((st["running"], st["listed"], list(st["broken"])), ([], ["zz_gone"], ["zz_gone"]))
+                self.assertEqual([(x["plugin"], x["hook"]) for x in st["failures"]], [("zz_gone", "import")])
+                self.assertEqual(st["events"][0]["how"], "unknown")
+                self.assertEqual(plugins.watch(self.c), [])                  # said once per process
+                # the same when the row that says what ran was set to [] too: the list still names it
+                plugins.forget()
+                plugins.reset()
+                self.c.execute("UPDATE meta SET v='[]' WHERE k=?", (plugins.SEEN_KEY,))
+                self.assertEqual([e["plugin"] for e in plugins.watch(self.c)], ["zz_gone"])
+            self.assertTrue(any("does not import" in x for x in logged.output))
         finally:
             f.unlink()
             sys.modules.pop("ymir.plugins.zz_gone", None)
@@ -614,7 +616,8 @@ class SwitchPageTest(RouteCase):
             (here / "zz_gone.py").write_text("ROUTES = []\n\ndef tick(c):\n    pass\nthis line is not python\n")
             plugins.forget()
             sys.modules.pop("ymir.plugins.zz_gone", None)
-            with mock.patch.dict(os.environ, {"YMIR_PLUGINS": "+" + PROBE}):     # the list of the window counts too
+            with mock.patch.dict(os.environ, {"YMIR_PLUGINS": "+" + PROBE}), \
+                    self.assertLogs(plugins.log, level="ERROR"):          # the list of the window counts too
                 plugins.reset()
                 st = await self.call("GET", "/api/plugins")
             plugins.reset()
