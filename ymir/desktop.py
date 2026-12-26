@@ -18,6 +18,11 @@ and GET /desktop/start puts back what is missing before the office loads: after 
 every start, because there the web view runs without a store of its own. That keeps every file of the app in
 YMIR_HOME; on quit the app also removes the two cache folders macOS makes for it.
 
+On macOS the office can also live in the notch (ymir/notch.py): a small black island at the top of the screen with
+the agents' faces, a peek at each new reply, and the narrow office when you open it. GET and POST /desktop/notch
+read and change its settings (YMIR_HOME/notch.json); the page's settings row calls them. Not chosen yet = shown on
+a screen with a notch, not shown on a screen without one. The island is there while the app runs.
+
 YMIR_DESKTOP_TEST=1 (the smoke test only): JavaScript written to YMIR_HOME/desktop-eval.js runs in the window and its
 result lands in desktop-eval.out, so a test can press the real buttons.
 """
@@ -85,8 +90,8 @@ def tell(what: str) -> bool:
 class Server:
     """The aiohttp app on its own thread and event loop (the web view owns the main thread)."""
 
-    def __init__(self, sock: Any, key: str, do: Dict[str, Any]) -> None:
-        self.sock, self.key, self.do = sock, key, do
+    def __init__(self, sock: Any, key: str, do: Dict[str, Any], notch: Any = None) -> None:
+        self.sock, self.key, self.do, self.notch = sock, key, do, notch
         self.loop = asyncio.new_event_loop()
         self.up = threading.Event()
         self.thread = threading.Thread(target=self._run, name="server", daemon=True)
@@ -106,6 +111,25 @@ class Server:
         return web.Response(text=START_PAGE % (json.dumps(saved).replace("</", "<\\/"), json.dumps(to)),
                             content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"})
 
+    async def _notch(self, req: Any) -> Any:
+        """The notch settings, for the page of this app only. {"available": false} where there is no notch code
+        (Windows, Linux)."""
+        from aiohttp import web
+
+        from . import server
+        if not (server.is_loopback(req) and server.is_local_page(req)):
+            raise web.HTTPNotFound()
+        if self.notch is None:
+            return web.json_response({"available": False})
+        if req.method == "POST":
+            try:
+                body = await req.json()
+            except ValueError:
+                raise web.HTTPBadRequest() from None
+            change = {k: body[k] for k in ("on", "hover", "key") if isinstance(body, dict) and isinstance(body.get(k), bool)}
+            return web.json_response(await asyncio.to_thread(self.notch.change, change))
+        return web.json_response(self.notch.view())
+
     async def _tell(self, req: Any) -> Any:
         from aiohttp import web
 
@@ -123,6 +147,8 @@ class Server:
         from . import server
         asyncio.set_event_loop(self.loop)
         app = server.make_app()
+        app.router.add_get("/desktop/notch", self._notch)
+        app.router.add_post("/desktop/notch", self._notch)
         app.router.add_post("/desktop/{what}", self._tell)
         app.router.add_get("/desktop/start", self._start)
         self.runner = web.AppRunner(app, access_log=None)
@@ -210,8 +236,15 @@ def main(argv: Optional[list] = None) -> int:
         window.restore()
         window.show()
 
+    island = None
+    if MAC:
+        try:
+            from . import notch
+            island = notch.Controller(f"{url}?notch=1", home)
+        except Exception:  # noqa: BLE001  (the office must open when the notch code cannot load)
+            log.exception("the notch is off")
     key = secrets.token_urlsafe(24)
-    srv = Server(sock, key, {"raise": show, "quit": window.destroy})
+    srv = Server(sock, key, {"raise": show, "quit": window.destroy}, island)
     srv.start()
     write_info({"pid": os.getpid(), "port": port, "url": url, "started": T0, "key": key})
     log.info("Ymir %s serving %s after %.2f s (pid %d, home %s, driver %s, worker %s, frozen %s, python %s)",
@@ -225,6 +258,23 @@ def main(argv: Optional[list] = None) -> int:
         threading.Thread(target=keep_storage, args=(window, port, stop), name="storage", daemon=True).start()
         if os.environ.get("YMIR_DESKTOP_TEST"):
             threading.Thread(target=test_driver, args=(window, home, stop), name="test", daemon=True).start()
+            if island:
+                threading.Thread(target=island.test_driver, args=(stop,), name="notch-test", daemon=True).start()
+        if island:
+            # After the window's first real page: the island shares the window's local storage, and the start
+            # page (GET /desktop/start) has to put the saved one back first.
+            def when_loaded() -> None:
+                for _ in range(150):
+                    if stop.wait(0.2):
+                        return
+                    try:
+                        at = window.get_current_url() or ""
+                    except Exception:  # noqa: BLE001  (between two loads)
+                        continue
+                    if at.startswith(url) and "/desktop/start" not in at:
+                        break
+                island.apply()
+            threading.Thread(target=when_loaded, name="notch-start", daemon=True).start()
 
     once = threading.Lock()
 
@@ -236,6 +286,8 @@ def main(argv: Optional[list] = None) -> int:
             return
         log.info("window closing: stopping")
         stop.set()
+        if island:
+            island.close()
         if w:
             w.stop.set()
         ended = stream.kill_running()

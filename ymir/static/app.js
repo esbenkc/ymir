@@ -1949,12 +1949,22 @@
     kapi(`opened/${id}`, { body: {} }).then((d) => { if (Array.isArray(d.recent)) S.recent = d.recent; }, () => { openedLast = null; });
   }
 
+  // Two pages of one office can be open on this Mac (the window and the notch) and share the seen marks: take what
+  // the other page stored when it is newer than what this page holds.
+  function fseenMerge() {
+    let d = null;
+    try { d = JSON.parse(localStorage.getItem(FSEEN) || "{}"); } catch (e) { return; }
+    for (const k in d || {}) if (typeof d[k] === "number" && d[k] > (fseen[k] || 0)) fseen[k] = d[k];
+  }
+
   function renderFocus() {
     const box = $("#focus");
     if (!box) return;
     const list = S.focus || [];
     const open = paneRoot();
-    const seenNow = !document.hidden;
+    // In the notch a thread counts as seen only while the column shows it (the closed island shows nothing of it).
+    const seenNow = !document.hidden && (!NOTCH || notchMode() === "full");
+    fseenMerge();
     let dirty = false;
     for (const f of list) {                                           // new in this browser: it starts as seen
       if (fseen[f.id] == null || (f.id === open && seenNow && fseen[f.id] !== f.last)) { fseen[f.id] = f.last; dirty = true; }
@@ -1965,6 +1975,7 @@
       fseen = keep;
       try { localStorage.setItem(FSEEN, JSON.stringify(fseen)); } catch (e) { /* private mode */ }
     }
+    notchSync(list, open);
     const show = list.length > 0 && (S.view.kind === "general" || S.view.kind === "channel");
     box.hidden = !show;
     if (!show) { box.dataset.sig = ""; return; }
@@ -1981,6 +1992,189 @@
           h("span", { class: "fx-d", "aria-hidden": "true" }), h("span", { class: "fx-n", text: f.name })),
         h("button", { class: "fx-x", type: "button", title: "Hide from focus", "aria-label": `Hide ${f.name} from focus`, onclick: (e) => { e.stopPropagation(); setFocus(f.id, "hide"); } }, "×"));
     }));
+  }
+
+  // ---- the notch on a Mac (ymir/notch.py): the office as a narrow island at the top of the screen (?notch=1) ----
+  // The app owns the window and the black shape, and says which of four states shows (html[data-notch]):
+  //   pill   the closed notch. Left ear: the faces of the agents that work now. Right ear: how many focus threads
+  //          hold a reply you have not opened, else a dim dot.
+  //   peek   a new reply shows under the notch for 8 s: the agent's face, who and where, and its first words.
+  //   strip  the focus row and the input line.          full   the whole column (#general or one thread).
+  // The page tells the app: {h} the strip's height, {open} a click on the closed notch, {peek} a new reply, {pane}
+  // a thread opened or closed, {full} show the column, and {ready, h} as the answer to a mode change.
+  // In a browser tab (no app) ?notch=pill|peek|strip|full shows one state, for work on the look.
+
+  const NOTCH = document.documentElement.classList.contains("notch");
+  const notchMode = () => document.documentElement.dataset.notch || "";
+  const notchApp = () => { try { return !!window.webkit.messageHandlers.ymirNotch; } catch (e) { return false; } };
+  function tellNotch(msg) {
+    try { window.webkit.messageHandlers.ymirNotch.postMessage(msg); } catch (e) { /* a browser tab */ }
+  }
+  let notchH = 0, notchSig = null, notchPane = null, notchPeekId = null, notchPeekAt = 0, notchKey = false;
+  const notchPeeked = new Set();
+  const notchFetched = new Map();
+  const notchFresh = (f, open) => !f.working && !f.mine && (fseen[f.id] || 0) < f.last && f.id !== open;
+
+  function notchMeasure() {
+    if (!NOTCH || notchMode() !== "strip") { notchH = 0; return 0; }
+    const row = document.querySelector(".barrow"), comp = $("#main-compose");
+    if (!comp) return 0;
+    const ac = comp.querySelector(".ac:not([hidden])");
+    const hh = Math.ceil((row ? row.offsetHeight : 0) + comp.offsetHeight + (ac ? ac.offsetHeight + 8 : 0));
+    if (hh > 20 && hh !== notchH) { notchH = hh; tellNotch({ h: hh }); }
+    return hh;
+  }
+
+  // The closed notch and the peek. Called on every change of the focus threads.
+  function notchSync(list, open) {
+    if (!NOTCH) return;
+    const paneOpen = !!(S.pane && S.pane.id != null);
+    if (paneOpen !== notchPane) { notchPane = paneOpen; tellNotch({ pane: paneOpen }); }
+    let p = $("#notchpill");
+    if (!p) {
+      p = h("button", { id: "notchpill", class: "notchpill", type: "button", "aria-label": "Ymir", onclick: () => tellNotch({ open: true }) },
+        h("span", { class: "ear l" }), h("span", { class: "ear r" }, h("b"), h("i")), h("span", { class: "pk" }));
+      document.body.append(p);
+    }
+    const fresh = list.filter((f) => notchFresh(f, open));
+    const wk = [...new Set(S.work.values())].filter((a) => S.agents.has(a)).slice(0, 3);
+    p.className = `notchpill${wk.length ? " w" : ""}${fresh.length ? " n" : ""}`;
+    const L = p.querySelector(".ear.l");
+    if (L.dataset.sig !== wk.join(",")) {
+      L.dataset.sig = wk.join(",");
+      L.replaceChildren(...wk.map((a) => { const e = agentAv(a, (S.agents.get(a) || {}).name || a); e.classList.add("ear-av"); return e; }));
+    }
+    p.querySelector(".ear.r b").textContent = fresh.length ? String(fresh.length) : "";
+    const sig = fresh.map((f) => `${f.id}:${f.last}`).join("|");
+    if (notchSig !== null && sig && sig !== notchSig) {
+      const top = fresh.slice().sort((a, b) => b.last - a.last)[0];
+      if (!notchPeeked.has(`${top.id}:${top.last}`)) {
+        notchPeeked.add(`${top.id}:${top.last}`);
+        notchPeekId = top.id; notchPeekAt = Date.now();
+        const av = top.who && S.agents.has(top.who) ? agentAv(top.who, top.who_name || top.who) : h("span");
+        av.classList.add("pk-av");
+        p.querySelector(".pk").replaceChildren(av, h("span", { class: "pk-t" },
+          h("span", { class: "pk-h" }, h("b", { text: top.who_name || top.name }), top.who_name ? h("span", { text: ` · ${top.name}` }) : null,
+            notchKey ? h("kbd", { text: "⌥Space" }) : null),
+          h("span", { class: "pk-s", text: top.snip || "" })));
+        tellNotch({ peek: top.id });
+      }
+    }
+    notchSig = sig;
+    // The threads in the row are fetched ahead, so a key or a click opens them from memory, not from the network.
+    let n = 0;
+    for (const f of list.slice(0, 6)) {
+      if (notchFetched.get(f.id) === f.last) continue;
+      notchFetched.set(f.id, f.last);
+      setTimeout(() => loadList(String(f.id)).then(() => { if (S.pane && S.pane.id === f.id) renderAll(); }, () => notchFetched.delete(f.id)), 150 * n++);
+    }
+  }
+
+  // A message sent from the input line of the strip: show its text for a moment in the empty field, as the sign
+  // that it went out. It never changes the height; typing hides it; a click opens the thread.
+  function notchSent(c, m, text, nAtt) {
+    const cb = c.ta.closest(".cbox");
+    if (!cb) return;
+    cb.querySelectorAll(".notchsent").forEach((x) => x.remove());
+    const one = (text || "").replace(/\s+/g, " ").trim() || "📎".repeat(Math.min(nAtt, 3));
+    const el = h("button", { class: "notchsent", type: "button",
+      onclick: () => { el.remove(); if (m && m.id != null) { tellNotch({ pane: true }); go(`#t${m.id}`); } } },
+      h("span", { class: "ns-ok", text: "✓" }), h("span", { class: "ns-t", text: one }));
+    cb.classList.add("sent");
+    cb.append(el);
+    const gone = () => { el.classList.add("out"); cb.classList.remove("sent");
+      setTimeout(() => el.remove(), 260); c.ta.removeEventListener("input", gone); };
+    c.ta.addEventListener("input", gone);
+    setTimeout(gone, 1400);
+  }
+
+  if (NOTCH) {
+    window.ymirNotch = {
+      // The app says how tall and wide the notch is (points of black at the top) and whether Option-Space is on.
+      island(top, width, key) {
+        const st = document.documentElement.style;
+        st.setProperty("--notch-top", `${Math.max(0, top || 0)}px`);
+        st.setProperty("--notch-w", `${Math.max(0, width || 0)}px`);
+        notchKey = !!key;
+      },
+      // A fold to the strip or to the closed notch also closes the open thread (notchPane = false first, so the
+      // page does not also send {pane: false}). Two frames later the page has drawn the state: say so.
+      mode(m, gen) {
+        if (m !== "full" && S.pane && S.pane.id != null) { notchPane = false; closePane(); }
+        document.documentElement.dataset.notch = m;
+        notchH = 0;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const hh = notchMeasure();
+          if (gen) tellNotch({ ready: gen, h: hh });
+          if (m === "full") renderFocus();
+        }));
+      },
+      focus() {
+        const t = document.querySelector(`${document.body.classList.contains("pane-open") ? "#pane-compose" : "#main-compose"} textarea`);
+        if (t) t.focus();
+      },
+      // Esc closes the top-most thing: a dialog or a menu of the page ("page"), else the whole island ("close").
+      esc() {
+        const over = !$("#lightbox").hidden || !$("#confirm").hidden || !$("#cmdk").hidden || !$("#profile").hidden ||
+          document.querySelector(".ac:not([hidden]), details.cs-menu[open]");
+        if (over) {
+          (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+          return "page";
+        }
+        return "close";
+      },
+      general() {
+        notchPane = false;
+        if (S.pane) closePane();
+        if (S.view.kind !== "general") go("#general");
+        tellNotch({ full: true });
+        return true;
+      },
+      back() { if (S.pane) { closePane(); return true; } return false; },
+      // Cmd-1 = #general in the column, Cmd-2..9 = the threads of the row. The key of the view you are in toggles
+      // it: the app folds the island on "close" and goes to the input line on "strip".
+      num(n) {
+        const b = [...document.querySelectorAll(".barrow .fx:not([hidden]) > .fx-b")][n - 1];
+        if (!b) return false;
+        if (b.closest(".fx.gen")) {
+          if (notchMode() === "full" && !S.pane && S.view.kind === "general") return "close";
+          window.ymirNotch.general();
+          return "general";
+        }
+        if (b.closest(".fx.on") && S.pane) { notchPane = false; closePane(); return "strip"; }
+        tellNotch({ pane: true });
+        b.click();
+        return true;
+      },
+      // Option-Space while a reply peeks (and 12 s after): open that reply's thread in the column.
+      peekOpen() {
+        if (notchPeekId == null || Date.now() - notchPeekAt > 12000) return false;
+        const id = notchPeekId;
+        notchPeekId = null;
+        tellNotch({ pane: true });
+        if (paneRoot() !== id) go(`#t${id}`);
+        return true;
+      },
+      // Option-Shift-Space: the newest thread with a reply you have not opened, else the newest focus thread.
+      latest() {
+        const list = (S.focus || []).filter((f) => f.id !== paneRoot());
+        const f = list.filter((x) => notchFresh(x, null)).sort((a, b) => b.last - a.last)[0] || list.slice().sort((a, b) => b.last - a.last)[0];
+        if (f) { tellNotch({ pane: true }); go(`#t${f.id}`); }
+        return !!f;
+      },
+    };
+    // #general is the first name in the row (Cmd-1); the threads follow.
+    const row = document.querySelector(".barrow");
+    if (row) {
+      row.prepend(h("span", { class: "fx gen" },
+        h("button", { class: "fx-b", type: "button", onclick: () => window.ymirNotch.general() }, h("span", { class: "fx-n", text: "#general" }))));
+    }
+    const forced = new URLSearchParams(location.search).get("notch");
+    if (!notchApp()) document.documentElement.dataset.notch = ["pill", "peek", "strip", "full"].includes(forced) ? forced : "full";
+    setInterval(notchMeasure, 250);
+    setInterval(() => { if (S.booted) renderFocus(); }, 2000);        // the window may have opened a thread: seen marks
+    window.addEventListener("storage", (e) => { if (e.key === FSEEN && S.booted) renderFocus(); });
+    window.addEventListener("resize", notchMeasure);
   }
 
   // ---- Cmd+K: find a thread. Empty: the threads with the newest activity. Typing: threads by title, focus name,
@@ -2387,6 +2581,7 @@
       this.sendBtn.disabled = true;
       try {
         const m = await kapi("messages", { body });
+        if (NOTCH && this === MAIN && notchMode() === "strip") notchSent(this, m, text, atts.length);
         if (this.key === key) this.clear();
         else if (key != null) { DRAFTS.delete(key); saveDrafts(); }       // sent from a thread the user has already left
         putMsg(m);
