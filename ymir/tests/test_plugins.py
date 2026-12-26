@@ -589,12 +589,14 @@ class SwitchPageTest(RouteCase):
         self.assertNotIn("innerHTML", js)
 
     async def test_the_list_shows_plugins_with_a_hook_only(self):
-        self.assertEqual(plugins.shipped(), [])               # the base ships no plugin; a card provider is none
+        mine = lambda names: [n for n in names if n.startswith("zz_")]     # noqa: E731  (other plugins may ship too)
+        self.assertNotIn("checklist", plugins.shipped())      # a card provider has no hook: it is no plugin
+        self.assertEqual(mine(plugins.shipped()), [])
         (Path(plugins.__file__).parent / "zz_probe.py").write_text("def tick(c):\n    pass\n")
         try:
-            self.assertEqual(plugins.shipped(), ["zz_probe"])
+            self.assertEqual(mine(plugins.shipped()), ["zz_probe"])
             st = await self.call("GET", "/api/plugins")
-            self.assertEqual((st["shipped"], st["running"]), (["zz_probe"], ["probe"]))
+            self.assertEqual((mine(st["shipped"]), st["running"]), (["zz_probe"], ["probe"]))
         finally:
             (Path(plugins.__file__).parent / "zz_probe.py").unlink()
             sys.modules.pop("ymir.plugins.zz_probe", None)
@@ -609,7 +611,8 @@ class SwitchPageTest(RouteCase):
         (here / "zz_gone.py").write_text("ROUTES = []\n\ndef tick(c):\n    pass\n")
         try:
             st = await self.call("GET", "/api/plugins")
-            self.assertEqual((st["shipped"], st["broken"]), (["zz_gone", "zz_quiet"], {}))
+            mine = lambda names: [n for n in names if n.startswith("zz_")]     # noqa: E731  (other plugins may ship too)
+            self.assertEqual((mine(st["shipped"]), st["broken"]), (["zz_gone", "zz_quiet"], {}))
             self.assertFalse(mark.exists())                              # the plugin that is off did not run
             c = store.connect()
             plugins.switch(c, "zz_gone", True)
@@ -621,7 +624,7 @@ class SwitchPageTest(RouteCase):
                 plugins.reset()
                 st = await self.call("GET", "/api/plugins")
             plugins.reset()
-            self.assertEqual((st["shipped"], st["running"], st["listed"]), (["zz_gone", "zz_quiet"], ["probe"], ["zz_gone"]))
+            self.assertEqual((mine(st["shipped"]), st["running"], st["listed"]), (["zz_gone", "zz_quiet"], ["probe"], ["zz_gone"]))
             self.assertIn("SyntaxError", st["broken"]["zz_gone"])
             js = (here / "switch.js").read_text(encoding="utf-8")
             self.assertIn('"data-broken"', js)
