@@ -342,6 +342,16 @@ class ShareCase(Office, unittest.TestCase):
         self.assertEqual((s["chars"]["human"], s["chars"]["agent"], s["percent"]), (300, 100, 75))
         self.assertEqual(self.listed()["by"][top["id"]], s)
 
+    def test_4_A9_a_report_in_an_attached_file_is_not_counted(self):
+        """The stated rule: message text only. An agent that puts its 50 pages into a file and writes two lines is
+        counted by the two lines, so the thread looks steered by the person. The hover text must say so (a fact)."""
+        top = self.you("z" * 200)
+        store.post(self.c, text="s" * 40, author="sol", author_kind="agent", parent_id=top["id"], route_jobs=False,
+                   attachments=[{"type": "file", "name": "report.pdf", "size": 2_000_000, "url": "/files/report.pdf"}])
+        s = self.one(top["id"])
+        self.assertEqual((s["chars"]["human"], s["chars"]["agent"]), (200, 40))
+        self.assertEqual(s["percent"], 83)
+
     def test_4_A6_no_human_text_is_0_and_no_messages_has_no_number(self):
         empty = share.r_channels(self.c, {})
         self.assertEqual((empty["general"]["state"], empty["general"]["percent"]), ("NO_MESSAGES", None))
