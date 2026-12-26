@@ -50,6 +50,7 @@
     if (r.op === "damaged") return ["LEDGER_DAMAGED", "bad"];
     if (r.op === "limit") return ["LIMIT", "warn"];
     if (r.op === "watch_added" || r.op === "watch_removed") return [r.op.toUpperCase(), r.op === "watch_removed" ? "warn" : "ok"];
+    if (r.op === "first_look") return ["FIRST_LOOK", "ok"];
     if (r.op === "restored") return ["RESTORED_BY_HUMAN", "ok"];
     if (r.op === "sealed") return ["SEALED", "ok"];
     if (r.op === "unsealed") return ["UNSEALED", "warn"];
@@ -108,6 +109,11 @@
         r.note.same_as ? el("span", { class: "xl-by", text: t("ledger.row.same_as", { path: r.note.same_as }) }) : null,
         r.op === "damaged" ? el("span", { class: "xl-by", text: t("ledger.damaged." + r.note.what, { paths: (r.note.paths || []).join(", ") }) }) : null,
         r.op === "limit" ? el("span", { class: "xl-by", text: t("ledger.limit", { n: r.note.left_out, max: r.note.max_files }) }) : null,
+        r.op === "first_look" ? el("span", { class: "xl-by", "data-first": "1", text: t("ledger.row.first_look", { files: r.note.files, size: size(r.note.bytes) || "0",
+          seconds: r.note.seconds, looks: r.note.looks }) }) : null,
+        r.note.from === "host" ? el("span", { class: "xl-by", "data-from": "host", text: t(r.note.again ? "ledger.row.from_host_again" : "ledger.row.from_host") }) : null,
+        r.note.from === "host" && r.note.keep === "hash" || r.op === "first_look" && r.note.keep === "hash"
+          ? el("span", { class: "cs-badge", "data-state": "KEEP_HASH", text: t("ledger.watch.keep_hash") }) : null,
         r.old.size != null || r.new.size != null ? el("span", { class: "xl-sz", text: [size(r.old.size), size(r.new.size)].filter(Boolean).join(" \u2192 ") }) : null,
         canDiff ? el("button", { type: "button", class: "cs-btn sm ghost xl-open", text: t("ledger.row.diff"), onclick: () => openDiff(r, box) }) : null,
         canDiff && r.old.sha && r.old.kept ? restoreBtn(r, "old") : null),
@@ -155,7 +161,12 @@
     box.replaceChildren(el("div", { class: "xl-wait", text: "\u2026" }));
     let d;
     try { d = await get("diff", { id: r.id }); } catch (e) { box.replaceChildren(el("div", { text: t("ledger.failed") })); return; }
-    if (d.kind !== "text") { box.replaceChildren(el("div", { class: "xl-none", "data-kind": d.kind, text: t("ledger.diff." + d.kind) })); return; }
+    if (d.kind !== "text") {
+      // d.old = where an old version is, in the host's own words (data, not a slot)
+      box.replaceChildren(el("div", { class: "xl-none", "data-kind": d.kind, text: t("ledger.diff." + d.kind) }),
+        d.old ? el("div", { class: "xl-none xl-old", "data-old": "1", text: t("ledger.diff.old_says", { text: d.old }) }) : "");
+      return;
+    }
     const pre = el("pre", { class: "xl-pre" });
     for (const [tag, text] of d.lines) {
       pre.append(el("div", { class: "xl-ln", "data-t": tag }, el("span", { class: "xl-tag", text: tag === "t" ? "\u2212" : tag === " " ? "" : tag === "@" ? "" : tag === "-" ? "\u2212" : tag }),
@@ -235,10 +246,16 @@
       ...d.paths.map((p) => el("div", { class: "xl-w", "data-always": p.always ? "1" : "0" },
         el("span", { class: "xl-name", title: p.path, text: p.name }),
         el("span", { class: "xl-sz", text: p.files ? `${p.files} \u00b7 ${size(p.bytes)}` : "" }),
-        p.no_copy ? el("span", { class: "cs-badge", "data-tone": "warn", text: t("ledger.watch.no_copy", { n: p.no_copy }) }) : null,
+        p.from === "host" ? el("span", { class: "cs-badge", "data-from": "host", text: t("ledger.watch.from_host") }) : null,
+        p.keep === "hash" ? el("span", { class: "cs-badge", "data-state": "KEEP_HASH", text: t("ledger.watch.keep_hash") })
+          : p.keep_days != null ? el("span", { class: "cs-badge", "data-state": "KEEP_DAYS", text: t("ledger.watch.keep_days", { n: p.keep_days }) }) : null,
+        p.first ? el("span", { class: "cs-badge", "data-tone": "warn", "data-state": "FIRST_LOOK_RUNS", text: t("ledger.watch.first_look", { done: p.first.done, total: p.first.total }) }) : null,
+        p.note ? el("span", { class: "xl-note", text: p.note }) : null,
+        p.no_copy && p.keep !== "hash" ? el("span", { class: "cs-badge", "data-tone": "warn", text: t("ledger.watch.no_copy", { n: p.no_copy }) }) : null,
         p.sealed_by ? el("span", { class: "cs-badge", "data-state": "SEALED", text: t("ledger.watch.sealed_by", { by: p.sealed_by, n: p.sealed }) }) : null,
         p.always ? el("span", { class: "cs-badge", text: t("ledger.watch.always") })
-          : el("button", { type: "button", class: "cs-btn sm ghost", text: t("ledger.watch.remove"), onclick: () => act("unwatch", { path: p.path }) }),
+          : p.from === "host" ? null
+            : el("button", { type: "button", class: "cs-btn sm ghost", text: t("ledger.watch.remove"), onclick: () => act("unwatch", { path: p.path }) }),
         el("button", { type: "button", class: "cs-btn sm ghost", text: t("ledger.watch.rows"), onclick: () => open({ path: p.path }) }))),
       d.not_followed.length ? el("div", { class: "xl-facts", text: t("ledger.watch.not_followed", { paths: d.not_followed.join(", ") }) }) : null,
       el("form", { class: "xl-add-f", onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) act("watch", { path: input.value.trim(), sealed_by: seal.value.trim() }); } },

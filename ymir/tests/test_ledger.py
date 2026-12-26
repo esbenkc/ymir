@@ -48,7 +48,7 @@ class LedgerCase(unittest.TestCase):
                                                 "YMIR_PLUGINS": "ledger", "YMIR_MOCK_SPEED": "0"})
         self.env.start()
         for k in ("YMIR_MOCK_SCRIPT", "YMIR_MOCK_FILE", "YMIR_USER", "YMIR_CEO_NAME", "YMIR_BRIDGES",
-                  "YMIR_LEDGER_FILE_MB", "YMIR_LEDGER_STORE_MB", "YMIR_LEDGER_MAX_FILES"):
+                  "YMIR_LEDGER_FILE_MB", "YMIR_LEDGER_STORE_MB", "YMIR_LEDGER_MAX_FILES", "YMIR_LEDGER_FIRST_FILES"):
             os.environ.pop(k, None)
         plugins.reset()
         llm.reset_script()
@@ -66,6 +66,8 @@ class LedgerCase(unittest.TestCase):
         self.c.close()
         plugins.reset()
         ledger._mem.clear()
+        ledger._hosted.clear()
+        ledger._ready_homes.clear()
         self.env.stop()
         self.tmp.cleanup()
 
@@ -769,6 +771,250 @@ class WhoTest(LedgerCase):
         self.assertEqual(self.new_rows(before), [])
 
 
+MARKER = "kiwi-lantern-4471"            # a line of a study file that must never be in the ledger
+
+
+class HostEntryTest(LedgerCase):
+    """Entries that the host names (hook ledger_watch), hash-only entries, and the first look on the ticker.
+    The host here is a made-up office: one folder of runs per open room."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        import types
+        self.runs = self.t / "rooms" / "playtest-7" / "runs"
+        self.runs.mkdir(parents=True)
+        self.want: list = []                      # what the host answers; None = the hook fails
+        self.asked = 0
+
+        def ledger_watch(c):
+            self.asked += 1
+            if self.want is None:
+                raise RuntimeError("the room store is not readable")
+            return self.want
+        m = types.ModuleType("ymirtest.office")
+        m.ledger_watch = ledger_watch
+        sys.modules.setdefault("ymirtest", types.ModuleType("ymirtest"))
+        sys.modules["ymirtest.office"] = m
+        os.environ["YMIR_PLUGINS"] = "ledger,ymirtest.office"
+        plugins.reset()
+
+    def tearDown(self) -> None:
+        sys.modules.pop("ymirtest.office", None)
+        super().tearDown()
+
+    def files(self, n: int, text: str = "run {i}\nscore {i}\n") -> list:
+        out = []
+        for i in range(n):
+            f = self.runs / f"run_{i:03d}.txt"
+            f.write_text(text.format(i=i))
+            out.append(f)
+        return out
+
+    def entry(self, **more) -> dict:
+        return {"path": str(self.runs), "keep": "hash", **more}
+
+    def everything_kept(self) -> str:
+        """Every text the ledger holds anywhere: all rows of all its tables, and every file under its folder."""
+        out = []
+        for (name,) in self.c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
+            out += [repr(tuple(r)) for r in self.c.execute(f"SELECT * FROM {name}")]
+        for f in ledger.root().rglob("*"):
+            if f.is_file():
+                out.append(f.read_bytes().decode("utf-8", "replace"))
+        return "\n".join(out)
+
+    def test_6_A38_a_hash_only_entry_keeps_no_byte_of_the_content(self):
+        """Rasmus's test: a planted marker line in a data file under a hash-only entry is in 0 rows and 0 copies,
+        before and after the file changes; the row has the hashes and the counts; there is no diff and no restore.
+        Also when another watched file, kept as a copy, has the same bytes."""
+        study = self.runs / "answers.csv"
+        study.write_text(f"id,answer\n1,{MARKER}\n2,plain\n")
+        self.want = [self.entry(old="tracked files: the version store of the project")]
+        worker.tick(self.c)
+        before = self.last_id()
+        t = self.turn("sol", f"import pathlib; p = pathlib.Path({str(study)!r}); p.write_text(p.read_text().replace('plain', 'changed') + '3,{MARKER}-b\\n')")
+        row = self.only([r for r in self.new_rows(before) if r["name"].endswith("answers.csv")], op="changed", origin="turn")
+        self.assertEqual((row["old"]["kept"], row["new"]["kept"], row["old"]["lines"], row["new"]["lines"]), (False, False, 3, 4))
+        self.assertEqual((row["added"], row["removed"]), (None, None))            # not counted: there is no old copy
+        self.assertEqual(len(row["new"]["sha"]), 64)
+        self.assertNotIn(MARKER, self.everything_kept())
+        d = ledger.diff(self.c, {"id": row["id"]})
+        self.assertEqual((d["kind"], d["lines"], d["old"]), ("no_copy", [], "tracked files: the version store of the project"))
+        with self.assertRaisesRegex(ValueError, "no_copy"):
+            ledger.restore(self.c, row["id"])
+        self.assertEqual(ledger.marks(self.c, {"ids": str(t["msg"])})["marks"][str(t["msg"])]["rows"], 1)
+        # the same bytes in a file that IS kept as a copy: the hash-only row still has no copy, no diff, no restore
+        twin = self.data / "twin.csv"
+        twin.write_bytes(study.read_bytes())
+        worker.tick(self.c)
+        study.write_text("id,answer\n")
+        worker.tick(self.c)
+        row2 = [r for r in self.rows(limit=5) if r["name"].endswith("answers.csv")][0]
+        self.assertTrue(ledger.blob_path(row2["old"]["sha"]).is_file())            # the twin's copy has these bytes
+        self.assertFalse(row2["old"]["kept"])
+        self.assertEqual(ledger.diff(self.c, {"id": row2["id"]})["kind"], "no_copy")
+        with self.assertRaisesRegex(ValueError, "no_copy"):
+            ledger.restore(self.c, row2["id"])
+        self.assertEqual(study.read_text(), "id,answer\n")
+        # under a copy entry of the person AND a hash entry of the host: hash wins
+        ledger.watch_add(self.c, str(self.runs.parent))
+        study.write_text(f"id,answer\n9,{MARKER}-c\n")
+        worker.tick(self.c)
+        self.assertNotIn(MARKER + "-c", self.everything_kept())
+
+    def test_6_A39_an_entry_from_the_host_cannot_be_taken_off_and_comes_back(self):
+        self.files(3)
+        self.want = [self.entry(note="open room playtest-7")]
+        worker.tick(self.c)
+        w = [x for x in ledger.watch_list(self.c)["paths"] if x["path"] == str(self.runs)][0]
+        self.assertEqual((w["from"], w["keep"], w["note"], w["files"], w["first"]), ("host", "hash", "open room playtest-7", 3, None))
+        added = [r for r in self.rows(limit=20) if r["op"] == "watch_added" and r["path"] == str(self.runs)]
+        self.assertEqual([(r["origin"], r["note"]["from"], r["note"]["keep"]) for r in added], [("system", "host", "hash")])
+        with self.assertRaisesRegex(ValueError, "from_host"):
+            ledger.watch_remove(self.c, str(self.runs))
+        # an agent's shell takes the row out of the table with sqlite3
+        before = self.last_id()
+        self.shell(f"import sqlite3; c = sqlite3.connect({str(store.db_path())!r}, timeout=10); "
+                   f"c.execute(\"DELETE FROM ledger_watch WHERE src='host'\"); c.commit()")
+        (self.runs / "run_000.txt").write_text("run 0\nscore 99\n")              # and changes a file while it is off
+        worker.tick(self.c)
+        got = self.new_rows(before)
+        back = [r for r in got if r["op"] == "watch_added"]
+        self.assertEqual([(r["origin"], r["note"].get("again")) for r in back], [("system", True)])
+        self.assertEqual([(r["op"], r["name"].rsplit(os.sep, 1)[-1]) for r in got if r["op"] == "changed"], [("changed", "run_000.txt")])
+        self.assertIsNone([x for x in ledger.watch_list(self.c)["paths"] if x["path"] == str(self.runs)][0]["first"])   # no new first look
+
+    def test_6_A40_a_hook_that_does_not_answer_drops_no_entry(self):
+        """The host reads its room store to answer. When that read fails, the entries stay and so does what the
+        ledger knows of their files: a failed hook must not be a way to start every file from new."""
+        f = self.files(2)[0]
+        self.want = [self.entry()]
+        worker.tick(self.c)
+        self.want = None                                                     # the hook raises
+        before = self.last_id()
+        with self.assertLogs("ymir", level="ERROR"):
+            worker.tick(self.c)
+        f.write_text("run 0\nscore 1\n")
+        with self.assertLogs("ymir", level="ERROR"):
+            worker.tick(self.c)
+        self.assertEqual([(r["op"], r["origin"]) for r in self.new_rows(before)], [("changed", "outside")])
+        self.assertEqual([x["from"] for x in ledger.watch_list(self.c)["paths"] if x["path"] == str(self.runs)], ["host"])
+        self.assertTrue(any(x["plugin"] == "office" and x["hook"] == "ledger_watch" for x in plugins.failures(self.c)))
+        # the host answers again and no longer names the folder (the room is gone): a row, by the system
+        self.want = []
+        before = self.last_id()
+        worker.tick(self.c)
+        self.assertEqual([(r["op"], r["origin"], r["note"]) for r in self.new_rows(before)], [("watch_removed", "system", {"from": "host"})])
+
+    def test_6_A41_the_first_look_runs_on_the_ticker_in_slices_and_no_turn_waits_for_it(self):
+        os.environ["YMIR_LEDGER_FIRST_FILES"] = "40"
+        self.files(100)
+        self.want = [self.entry(keep="copy")]
+        seen = lambda: self.c.execute("SELECT COUNT(*) FROM ledger_state WHERE path LIKE ?", (str(self.runs) + "%",)).fetchone()[0]   # noqa: E731
+        before = self.last_id()
+        self.turn("sol")                                                      # a whole turn: its two looks read none
+        self.assertEqual(seen(), 0)
+        w = lambda: [x for x in ledger.watch_list(self.c)["paths"] if x["path"] == str(self.runs)][0]   # noqa: E731
+        self.assertEqual(w()["first"], {"done": 0, "total": 0})
+        worker.tick(self.c)
+        self.assertEqual((seen(), w()["first"]), (40, {"done": 40, "total": 100}))
+        self.assertEqual(ledger.status(self.c)["first_running"][0]["done"], 40)
+        ledger.sync(self.c)                                                   # a look that is not the ticker's
+        ledger._check(self.c, {})                                             # the open route POST /check
+        self.assertEqual(seen(), 40)
+        worker.tick(self.c)
+        self.assertEqual(seen(), 80)
+        worker.tick(self.c)
+        self.assertEqual((seen(), w()["first"]), (100, None))
+        got = self.new_rows(before)
+        self.assertEqual([r["op"] for r in got], ["watch_added", "first_look"])       # 100 files, and no row per file
+        n = got[1]["note"]
+        self.assertEqual((n["files"], n["looks"], n["bytes"], got[1]["origin"]), (100, 3, sum(f.stat().st_size for f in self.runs.iterdir()), "system"))
+        self.assertGreater(n["seconds"], 0)
+        # after it: a new file is a row, as under every entry
+        (self.runs / "late.txt").write_text("x\n")
+        worker.tick(self.c)
+        self.assertEqual(self.rows(limit=1)[0]["op"], "new")
+
+    def test_6_A42_a_change_during_the_first_look_is_not_lost(self):
+        """A file counts from the moment its hash is taken. The agent changes one such file, and one that has no
+        hash yet, in a turn in the middle of the first look."""
+        os.environ["YMIR_LEDGER_FIRST_FILES"] = "10"
+        self.files(30)
+        self.want = [self.entry(keep="copy")]
+        worker.tick(self.c)                                                   # run_000 .. run_009 have a hash
+        before = self.last_id()
+        t = self.turn("sol", f"import pathlib; d = pathlib.Path({str(self.runs)!r}); "
+                             "(d / 'run_003.txt').write_text('run 3\\nscore 100\\n'); (d / 'run_025.txt').write_text('run 25\\nscore 100\\n')")
+        got = self.new_rows(before)
+        self.assertEqual([(r["op"], r["origin"], r["name"].rsplit(os.sep, 1)[-1], [w["agent"] for w in r["who"]]) for r in got],
+                         [("changed", "turn", "run_003.txt", ["sol"])])
+        self.assertIn(["-", "score 3"], self.diff(got[0]))
+        self.assertEqual(ledger.marks(self.c, {"ids": str(t["msg"])})["marks"][str(t["msg"])]["rows"], 1)
+        worker.tick(self.c)
+        worker.tick(self.c)
+        self.assertIsNone([x for x in ledger.watch_list(self.c)["paths"] if x["path"] == str(self.runs)][0]["first"])
+        # the stated limit: run_025 had no hash yet, so its change is where it starts, not a row
+        self.assertEqual([r for r in self.new_rows(before) if r["name"].endswith("run_025.txt")], [])
+
+    def test_6_A43_old_files_start_as_hashes_and_a_changed_file_is_kept_whatever_its_time_says(self):
+        old, new = self.files(2, text=f"{MARKER} run {{i}}\n")
+        ago = time.time() - 40 * 86400
+        os.utime(old, (ago, ago))
+        self.want = [self.entry(keep="copy", keep_days=30)]
+        worker.tick(self.c)
+        kept = {r["path"].rsplit(os.sep, 1)[-1]: r["kept"] for r in self.c.execute("SELECT path,kept FROM ledger_state WHERE path LIKE ?", (str(self.runs) + "%",))}
+        self.assertEqual(kept, {"run_000.txt": 0, "run_001.txt": 1})
+        self.assertEqual(self.everything_kept().count(MARKER + " run 0"), 0)
+        # the agent changes the new file and sets its time back 40 days: the version it wrote is kept all the same
+        before = self.last_id()
+        self.turn("sol", f"import os, pathlib; p = pathlib.Path({str(new)!r}); p.write_text('wiped\\n'); os.utime(p, ({ago}, {ago}))")
+        row = self.only(self.new_rows(before), op="changed")
+        self.assertEqual((row["old"]["kept"], row["new"]["kept"]), (True, True))
+        self.assertIn(["-", MARKER + " run 1"], self.diff(row))
+        # the old file changes: the row is there; its old version was never kept, and the row says so
+        before = self.last_id()
+        old.write_text("changed\n")
+        worker.tick(self.c)
+        row = self.only(self.new_rows(before), op="changed", origin="outside")
+        self.assertEqual((row["old"]["kept"], row["new"]["kept"]), (False, True))
+
+    def test_6_A44_the_host_changes_what_an_entry_keeps_and_that_is_a_row(self):
+        """The office keeps copies for an open room and hashes for a closed one. An agent that closes its room
+        to get out of the copies is seen: the switch is a row."""
+        f = self.files(1)[0]
+        self.want = [self.entry(keep="copy", seal={"when": "gate.json"})]
+        worker.tick(self.c)
+        f.write_text("run 0\nscore 7\n")
+        worker.tick(self.c)
+        self.assertTrue(self.rows(limit=1)[0]["new"]["kept"])
+        before = self.last_id()
+        self.want = [self.entry(keep="hash", seal={"when": "gate.json"}, note="closed room")]
+        f.write_text(f"run 0\n{MARKER}\n")
+        worker.tick(self.c)
+        got = self.new_rows(before)
+        self.assertEqual([(r["op"], r["origin"]) for r in got], [("watch_added", "system"), ("changed", "outside")])
+        self.assertEqual((got[0]["note"]["keep"], got[0]["note"]["was"], got[0]["note"]["sealed_by"]), ("hash", "copy", "gate.json"))
+        self.assertEqual((got[1]["old"]["kept"], got[1]["new"]["kept"]), (True, False))
+        self.assertNotIn(MARKER, self.everything_kept())
+        # an answer that is not a list of entries, or an entry the rules refuse, is no entry
+        self.want = [self.entry(), {"path": "relative/runs"}, {"path": str(self.home)}, {"path": str(ledger.root())}, "x", 7,
+                     {"path": str(self.t / "other"), "keep": "bytes", "max_files": -3, "seal": {"when": "/etc/passwd"}}]
+        worker.tick(self.c)
+        mine = {x["path"]: x for x in ledger.watch_list(self.c)["paths"] if x["from"] == "host"}
+        self.assertEqual(sorted(mine), sorted([str(self.runs), str(self.t / "other")]))
+        self.assertEqual((mine[str(self.t / "other")]["keep"], mine[str(self.t / "other")]["sealed_by"]), ("copy", ""))
+
+    def test_a_database_of_the_first_version_gets_the_new_columns(self):
+        self.c.executescript("DROP TABLE ledger_watch; CREATE TABLE ledger_watch(path TEXT PRIMARY KEY, added REAL NOT NULL, "
+                             "sealed_by TEXT NOT NULL DEFAULT '');")
+        self.c.execute("INSERT INTO ledger_watch(path,added) VALUES(?,?)", (str(self.data), 5.0))
+        ledger._ready_homes.clear()
+        w = [x for x in ledger.watch_list(self.c)["paths"] if x["path"] == str(self.data)][0]
+        self.assertEqual((w["from"], w["keep"], w["first"]), ("", "copy", None))
+        self.assertEqual(self.c.execute("SELECT first, src, opts FROM ledger_watch").fetchone()[:], (5.0, "", "{}"))
+
+
 class ReviewTest(LedgerCase):
     """Cases the reviewers found on the first version (rows 6-A32 to 6-A36 and the state row)."""
 
@@ -1025,6 +1271,7 @@ class RouteTest(unittest.IsolatedAsyncioTestCase):
                                                  "RESTORED_BY_HUMAN", "HASH_ONLY", "TRIMMED_BY_SYSTEM", "LEDGER_DAMAGED",
                                                  "LIMIT", "WATCH_ADDED", "WATCH_REMOVED", "COPY_GONE", "SEALED", "TRIM_BY_LESSON", "CHANGED_BY_HUMAN", "CHANGED_BY_SYSTEM",
                                                  "SEAL_BROKEN", "UNSEALED")),
+                              ("ledger.state.", ("FIRST_LOOK",)), ("ledger.error.", ("from_host",)),
                               ("ledger.damaged.", ("copy", "rows")), ("ledger.diff.", ("binary", "no_copy"))):
             for n in names:
                 self.assertIn(prefix + n, slots)

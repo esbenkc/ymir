@@ -34,6 +34,24 @@ off the list, with the hook ledger_always(c) -> [full paths]: the files that say
 devices, a logins file). The change is filed under that origin only when the content the ledger
 finds has that sha256; an edit by someone else in the same window is not.
 
+Entries from the host: hook ledger_watch(c) -> [{path (a file, a folder or a pattern), keep: "copy" | "hash",
+keep_days: N, seal: {when: pattern}, max_files: N, note: text, old: text}], asked at every look. Such an entry is a
+row of the watch list with src "host": no route takes it off, and one that a program deleted from the table comes
+back at the next look, with a row that says so. When the hook does not answer (it failed, or no plugin has it), the
+entries stay as they are.
+
+keep "hash": of every file under the entry the ledger keeps the sha256, the size and the line count, and NO bytes:
+no copy, no diff, no line of the content in any row. A restore says that no copy was kept. "old" is the host's own
+sentence about where an old version is (for example a version store); the ledger passes it on and does not check
+it. When a path is under a "copy" entry and under a "hash" entry, "hash" wins. keep_days N: at the first look, a
+file that was last changed more than N days ago is kept as a hash; every version seen later as a change is kept
+as a copy, whatever its file time says.
+
+The first look at an entry is where its files start (no rows for them). It runs on the worker's ticker only, in
+slices, never inside the start or the end of a turn: a turn does not wait for it. A file counts from the moment
+its hash is taken: a change after that is a row, also while the first look still runs; a change before that is
+not seen. The page shows "first look, N of M files", and a row says how long it took.
+
 Between turns the worker looks every 20 s. A file that is made and deleted between two looks is never seen.
 
 A watched folder is walked without its folders named .git, node_modules, __pycache__ and .venv: a file in one of
@@ -47,7 +65,7 @@ database between two looks of the same worker is a "damaged" row, and the change
 rewrites the database while no worker runs, or that rewrites it in every place at once, is not stopped.
 
 An error is a code, not a sentence (the page has the words): not_full_path, not_found, own_files,
-too_many_files, not_watched, bad_side, bad_seal, bad_pattern, not_sealed, changed_again, no_version, no_copy (never kept), copy_gone (kept and lost).
+too_many_files, not_watched, from_host, bad_side, bad_seal, bad_pattern, not_sealed, changed_again, no_version, no_copy (never kept), copy_gone (kept and lost).
 
 Tables: ledger_watch, ledger_state (the last seen version of each file), ledger_seals, ledger_turns, ledger_trims,
 ledger_announced, ledger_blobs, ledger_rows (the stream, hash-chained), ledger_meta. This plugin reads no other plugin's tables.
@@ -75,7 +93,10 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS ledger_watch(
   path TEXT PRIMARY KEY,                -- a file, a folder, or a pattern with * ? **
   added REAL NOT NULL,
-  sealed_by TEXT NOT NULL DEFAULT ''    -- a name or pattern next to each watched file; '' = no seal
+  sealed_by TEXT NOT NULL DEFAULT '',   -- a name or pattern next to each watched file; '' = no seal
+  src TEXT NOT NULL DEFAULT '',         -- '' = added in the app window; 'host' = named by the host (hook ledger_watch)
+  opts TEXT NOT NULL DEFAULT '{}',      -- keep (copy | hash), keep_days, max_files, note, old
+  first REAL                            -- when the first look at this entry was finished; NULL = it still runs
 );
 CREATE TABLE IF NOT EXISTS ledger_seals(
   path TEXT PRIMARY KEY, since REAL NOT NULL, by TEXT NOT NULL,
@@ -107,7 +128,7 @@ CREATE TABLE IF NOT EXISTS ledger_rows(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,
   path TEXT NOT NULL,
-  op TEXT NOT NULL,       -- new | changed | deleted | restored | sealed | unsealed | watch_added | watch_removed |
+  op TEXT NOT NULL,       -- new | changed | deleted | restored | sealed | unsealed | watch_added | watch_removed | first_look |
                           -- damaged | limit
   origin TEXT NOT NULL,   -- turn | outside | human | system
   since REAL,             -- the look before this one: the change happened between since and ts
@@ -139,10 +160,14 @@ VERIFY_BYTES = 32 * MB       # kept copies read back and compared with their has
 TICK_S = 20                  # the worker's ticker: the longest time between two looks while it runs
 TRIM_WORDS = 300             # a lesson with more words than this that pushes old lines out is a loss, not a trim
 ANNOUNCE_S = 600             # a write another plugin announced is waited for this long
+FIRST_BYTES = 256 * MB       # bytes hashed for first looks in one tick
+FIRST_S = 2.0                # seconds one tick gives to first looks (a file that was started is finished)
 
 # What this process itself wrote at its last look, per office folder: {"look": n, "state": {path: row}}. A shell
 # can edit the database; it cannot edit this.
 _mem: Dict[str, Dict[str, Any]] = {}
+_hosted: Dict[str, Dict[str, Any]] = {}  # home -> {path: first} of the host's entries at this process's last look
+_ready_homes: set = set()
 
 _lock = threading.Lock()
 
@@ -162,6 +187,26 @@ def file_cap() -> int:
 def store_cap() -> int:
     """Bytes of kept copies in total. When the folder is full, new versions are noted without a copy."""
     return _env_int("YMIR_LEDGER_STORE_MB", 2000) * MB
+
+
+def first_files() -> int:
+    """Files hashed for first looks in one tick."""
+    return max(1, _env_int("YMIR_LEDGER_FIRST_FILES", 400))
+
+
+def _ready(c) -> None:
+    """The tables, and the columns that a database made by an earlier version does not have."""
+    ensure(c, SCHEMA)
+    key = str(store.home())
+    if key in _ready_homes:
+        return
+    have = {r[1] for r in c.execute("PRAGMA table_info(ledger_watch)")}
+    for col, decl in (("src", "TEXT NOT NULL DEFAULT ''"), ("opts", "TEXT NOT NULL DEFAULT '{}'"), ("first", "REAL")):
+        if col not in have:
+            c.execute(f"ALTER TABLE ledger_watch ADD COLUMN {col} {decl}")
+            if col == "first":
+                c.execute("UPDATE ledger_watch SET first=added")      # they had their first look long ago
+    _ready_homes.add(key)
 
 
 def max_files() -> int:
@@ -217,6 +262,99 @@ def watched(c) -> List[str]:
     return [r[0] for r in c.execute("SELECT path FROM ledger_watch ORDER BY path")]
 
 
+def host_entries(c) -> Optional[List[Dict[str, Any]]]:
+    """What the host wants watched (hook ledger_watch), checked and in one form: [{path, sealed_by, opts}].
+    None = the hook did not answer: then the entries stay as they are."""
+    answers = call("ledger_watch", c)
+    if not answers:
+        return None
+    out: List[Dict[str, Any]] = []
+    have = set()
+    home, own = str(store.home()), str(root())
+    for got in answers:
+        for e in got if isinstance(got, (list, tuple)) else []:
+            p = (e.get("path") or e.get("pattern")) if isinstance(e, dict) else None
+            if not isinstance(p, str) or not os.path.isabs(p):
+                continue
+            p = os.path.normpath(p)
+            top = _fixed(p)
+            if p in have or (is_pattern(p) and ("[" in p or len(Path(top).parts) < 3)) \
+                    or _inside(top, own) or _inside(home, top):
+                continue                          # the same rules as for an entry of the person
+            seal = e.get("seal")
+            seal = seal.get("when") if isinstance(seal, dict) else seal
+            if not isinstance(seal, str) or os.path.isabs(seal) or ".." in Path(seal).parts:
+                seal = ""
+            opts: Dict[str, Any] = {"keep": "hash" if e.get("keep") == "hash" else "copy"}
+            for k, low, high in (("keep_days", 0, 36500), ("max_files", 1, 500000)):
+                v = e.get(k)
+                if isinstance(v, int) and not isinstance(v, bool) and low <= v <= high:
+                    opts[k] = v
+            for k in ("note", "old"):
+                if isinstance(e.get(k), str) and e[k].strip():
+                    opts[k] = " ".join(e[k].split())[:200]
+            have.add(p)
+            out.append({"path": p, "sealed_by": seal.strip(), "opts": opts})
+    return out
+
+
+def entries(c) -> List[Dict[str, Any]]:
+    """Every watch entry with what it asks for: the fixed ones, the person's and the host's."""
+    out = [{"path": p, "keep": "copy", "sealed_by": "", "first": 1.0, "src": "always", "opts": {}} for p in always(c)]
+    for r in c.execute("SELECT * FROM ledger_watch ORDER BY path"):
+        try:
+            o = json.loads(r["opts"] or "{}")
+        except ValueError:
+            o = {}
+        out.append({"path": r["path"], "keep": "hash" if o.get("keep") == "hash" else "copy", "sealed_by": r["sealed_by"],
+                    "first": r["first"], "src": r["src"], "opts": o})
+    return out
+
+
+def _reconcile(c, now: float) -> List[int]:
+    """Make the watch list say what the host says now. Each difference is a row of the stream."""
+    want = host_entries(c)
+    if want is None:
+        return []
+    home = str(store.home())
+    mem = _hosted.get(home) or {}
+    have = {r["path"]: r for r in c.execute("SELECT * FROM ledger_watch WHERE src='host'")}
+    ids: List[int] = []
+    with store.tx(c):
+        for e in want:
+            p, opts = e["path"], json.dumps(e["opts"], sort_keys=True)
+            r = have.pop(p, None)
+            if r is not None:
+                if r["opts"] != opts or r["sealed_by"] != e["sealed_by"]:
+                    was = json.loads(r["opts"] or "{}")
+                    c.execute("UPDATE ledger_watch SET opts=?, sealed_by=? WHERE path=?", (opts, e["sealed_by"], p))
+                    if (was.get("keep"), was.get("keep_days"), r["sealed_by"]) != \
+                            (e["opts"].get("keep"), e["opts"].get("keep_days"), e["sealed_by"]):
+                        ids.append(_add_row(c, ts=now, path=p, op="watch_added", origin="system", note={
+                            "from": "host", "keep": e["opts"]["keep"], "was": was.get("keep", "copy"),
+                            **({"sealed_by": e["sealed_by"]} if e["sealed_by"] else {})}))
+                continue
+            again = p in mem                      # this process saw it at its last look: the row was taken out
+            c.execute("INSERT INTO ledger_watch(path,added,sealed_by,src,opts,first) VALUES(?,?,?,'host',?,?) "
+                      "ON CONFLICT(path) DO UPDATE SET src='host', opts=excluded.opts, sealed_by=excluded.sealed_by",
+                      (p, now, e["sealed_by"], opts, mem.get(p) if again else None))
+            ids.append(_add_row(c, ts=now, path=p, op="watch_added", origin="system", note={
+                "from": "host", "keep": e["opts"]["keep"], **({"again": True} if again else {}),
+                **({"sealed_by": e["sealed_by"]} if e["sealed_by"] else {})}))
+        for p, r in have.items():                 # the host no longer names it
+            c.execute("DELETE FROM ledger_watch WHERE path=?", (p,))
+            keep = always(c) + watched(c)
+            for (sp,) in c.execute("SELECT path FROM ledger_state").fetchall():
+                if _covers(p, sp) and not any(_covers(k, sp) for k in keep):
+                    c.execute("DELETE FROM ledger_state WHERE path=?", (sp,))
+                    c.execute("DELETE FROM ledger_seals WHERE path=?", (sp,))
+            c.execute("DELETE FROM ledger_meta WHERE k=?", ("first:" + p,))
+            ids.append(_add_row(c, ts=now, path=p, op="watch_removed", origin="system", note={"from": "host"}))
+    if have:
+        _remember(c)                              # this process took those state rows out itself
+    return ids
+
+
 def _inside(path: str, parent: str) -> bool:
     return path == parent or path.startswith(parent.rstrip(os.sep) + os.sep)
 
@@ -245,7 +383,7 @@ def _covers(entry: str, path: str) -> bool:
     return bool(_pattern_rx(entry).fullmatch(path)) if is_pattern(entry) else _inside(path, entry)
 
 
-def _walk(top: str, known: Iterable[str]) -> Tuple[List[str], List[str], int]:
+def _walk(top: str, known: Iterable[str], most: Optional[int] = None) -> Tuple[List[str], List[str], int]:
     """Files of one watch entry: (files, folder links that are not followed, files left out by the limit).
     A folder is walked; a pattern is expanded now (a folder that matches is walked). A file that is a link is read
     through the link. Files the ledger already knows are never left out."""
@@ -265,7 +403,7 @@ def _walk(top: str, known: Iterable[str]) -> Tuple[List[str], List[str], int]:
             dirs[:] = sorted(n for n in dirs if n not in SKIP_DIRS)
             files += [os.path.join(d, n) for n in sorted(names)]
     files = list(dict.fromkeys(files))
-    cap = max_files()
+    cap = most or max_files()
     if len(files) <= cap:
         return files, links, 0
     keep = set(known)
@@ -289,10 +427,12 @@ def _count_lines(data: bytes) -> Optional[int]:
     return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
 
 
-def _read(c, path: str, old: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def _read(c, path: str, old: Optional[Dict[str, Any]], keep: bool = True,
+          aged: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """The version of one path now: {sha, size, lines, stat, data (bytes or None when over the cap)}. None = it is
     not there. A file whose size, times and inode are what they were at the last read is not read again (the
-    change time cannot be set back with touch)."""
+    change time cannot be set back with touch). keep=False, or a file last changed before `aged`: the bytes are
+    hashed as they are read and never held ("nokeep")."""
     if path.startswith(VIRTUAL):
         r = c.execute("SELECT charter FROM agents WHERE handle=?", (path[len(VIRTUAL):],)).fetchone()
         if r is None:
@@ -308,7 +448,9 @@ def _read(c, path: str, old: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
         if old and old["sha"] and old["stat"] == key and os.name != "nt":
             return {"sha": old["sha"], "size": old["size"], "lines": old["lines"], "stat": key, "data": None,
                     "same": True}
-        if st.st_size > file_cap():
+        if aged is not None and st.st_mtime < aged:
+            keep = False
+        if st.st_size > file_cap() or not keep:
             h, lines, text = hashlib.sha256(), 0, True
             with open(path, "rb") as f:
                 for chunk in iter(lambda: f.read(MB), b""):
@@ -316,7 +458,7 @@ def _read(c, path: str, old: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
                     lines += chunk.count(b"\n")
                     text = text and b"\x00" not in chunk
             return {"sha": h.hexdigest(), "size": st.st_size, "lines": lines if text else None, "stat": key,
-                    "data": None}
+                    "data": None, "nokeep": not keep}
         with open(path, "rb") as f:
             data = f.read()
         return {"sha": hashlib.sha256(data).hexdigest(), "size": len(data), "lines": _count_lines(data),
@@ -325,37 +467,75 @@ def _read(c, path: str, old: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any
         return None
 
 
-def scan(c, state: Dict[str, Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
+def scan(c, state: Dict[str, Dict[str, Any]], slices: bool = False) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
     """Every watched path that is there now -> its version. info: not_followed (folder links), left_out {entry: n},
-    gates {watched file: the file that seals it, when one is there now}."""
+    gates {watched file: the file that seals it, when one is there now}, first {entry: {total, done, left, bytes,
+    secs}} for the entries whose first look still runs.
+
+    An entry whose first look is not finished: the files that already have a hash are compared as always. Files
+    with no hash yet are read only when slices is true (the worker's ticker), and only as many as one tick allows."""
     seen: Dict[str, Dict[str, Any]] = {}
-    info: Dict[str, Any] = {"not_followed": [], "left_out": {}, "gates": {}}
+    info: Dict[str, Any] = {"not_followed": [], "left_out": {}, "gates": {}, "first": {}}
     own = str(root())
     held = 0
-    seals = {r[0]: r[1] for r in c.execute("SELECT path,sealed_by FROM ledger_watch WHERE sealed_by<>''")}
-    for top in always(c) + watched(c):
-        if not top.startswith(VIRTUAL) and (is_pattern(top) or os.path.isdir(top)):
-            files, links, left = _walk(top, state)
+    used_files = used_bytes = 0
+    t_end = 0.0                                       # set when the first file of a first look is read
+    for e in entries(c):
+        top = e["path"]
+        hash_only = e["keep"] == "hash"
+        pending = e["first"] is None
+        fresh: set = set()
+        t0 = time.monotonic()
+        folder = not top.startswith(VIRTUAL) and (is_pattern(top) or os.path.isdir(top))
+        if pending and not slices:
+            files = sorted(sp for sp in state if _covers(top, sp))       # the files that have a hash already
+        elif folder:
+            files, links, left = _walk(top, state, e["opts"].get("max_files"))
             info["not_followed"] += links
             if left:
                 info["left_out"][top] = left
+            if pending:
+                fresh = {f for f in files if f not in state}
         else:
             files = [top]
-        if top in seals:                              # also for a file that is gone now: its seal may start late
+            fresh = set(files) - set(state) if pending else set()
+        if e["sealed_by"]:                            # also for a file that is gone now: its seal may start late
             for p in set(files) | {sp for sp in state if _covers(top, sp)}:
-                gate = sorted(glob.glob(os.path.join(os.path.dirname(p), seals[top])))
+                gate = sorted(glob.glob(os.path.join(os.path.dirname(p), e["sealed_by"])))
                 gate = [g for g in gate if g != p]
                 if gate:
                     info["gates"][p] = gate[0]
+        aged = None
+        if pending and e["opts"].get("keep_days") is not None:
+            aged = time.time() - int(e["opts"]["keep_days"]) * 86400
+        left_first = did = did_bytes = 0
         for p in files:
-            if p in seen or _inside(p, own):
+            if _inside(p, own):
                 continue
-            v = _read(c, p, state.get(p))
+            if p in seen:
+                if hash_only and not seen[p].get("same"):         # under a copy entry and a hash entry: hash wins
+                    seen[p].update(data=None, nokeep=True)
+                continue
+            if p in fresh:                            # a file of a first look: within what one tick allows
+                if used_files >= first_files() or used_bytes >= FIRST_BYTES or (used_files and time.monotonic() > t_end):
+                    left_first += 1
+                    continue
+                t_end = t_end or time.monotonic() + FIRST_S
+            v = _read(c, p, state.get(p), keep=not hash_only, aged=aged if p in fresh else None)
             if v is not None:
+                if p in fresh:
+                    used_files += 1
+                    used_bytes += v["size"]
+                    did += 1
+                    did_bytes += v["size"]
                 held += len(v["data"] or b"")
                 if held > HOLD_BYTES:
                     v["data"] = None                  # _version reads it again and checks the hash
                 seen[p] = v
+        if pending and slices:
+            there = top.startswith(VIRTUAL) or os.path.exists(_fixed(top))
+            info["first"][top] = {"total": len(files), "done": len(files) - left_first, "left": left_first if there else -1,
+                                  "files": did, "bytes": did_bytes, "secs": time.monotonic() - t0}
     return seen, info
 
 
@@ -537,6 +717,8 @@ def _version(c, v: Optional[Dict[str, Any]], path: str = "") -> Dict[str, Any]:
         return {}
     if "data" not in v:                                   # a state row
         return {"sha": v["sha"], "size": v["size"], "lines": v["lines"], "kept": int(v["kept"])}
+    if v.get("nokeep"):                                   # a hash-only file: no bytes, also when the same content
+        return {"sha": v["sha"], "size": v["size"], "lines": v["lines"], "kept": 0}       # is kept for another file
     data = v["data"]
     if data is None and path and not path.startswith(VIRTUAL) and v["size"] <= file_cap():
         try:
@@ -565,15 +747,17 @@ def _state(c) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
     return state, sorted(odd)
 
 
-def sync(c, now: Optional[float] = None) -> Dict[str, Any]:
+def sync(c, now: Optional[float] = None, slices: bool = False) -> Dict[str, Any]:
     """Look at every watched path and write a row for each one that is not what it was at the last look.
-    Returns {"now", "rows": [ids]}."""
-    ensure(c, SCHEMA)
+    Returns {"now", "rows": [ids]}. slices: this look may also go on with the first look of new entries (the
+    worker's ticker and the route that adds an entry; never the start or the end of a turn)."""
+    _ready(c)
     with _lock:
         look0 = int(_meta(c, "look", "0"))            # looks are counted: a clock can stand still or jump
+        ids: List[int] = _reconcile(c, max(now or time.time(), float(_meta(c, "last_sync", "0")) + 1e-6))
         state, _odd = _state(c)
-        seen, info = scan(c, state)
-        ids: List[int] = []
+        starting = {e["path"]: e for e in entries(c) if e["first"] is None}
+        seen, info = scan(c, state, slices)
         with store.tx(c):
             now = max(now or time.time(), float(_meta(c, "last_sync", "0")) + 1e-6)
             last = float(_meta(c, "last_sync", "0"))
@@ -584,7 +768,7 @@ def sync(c, now: Optional[float] = None) -> Dict[str, Any]:
             if odd:                                   # the state rows were changed from outside between two looks
                 ids.append(_add_row(c, ts=now, path=odd[0], op="damaged", origin="system",
                                     note={"what": "state", "paths": odd[:50]}))
-            base = set(json.loads(_meta(c, "baseline", "[]")))        # folders added since the last look
+            base = set(json.loads(_meta(c, "baseline", "[]"))) | set(starting)   # entries in their first look
             jobs = [r[0] for r in c.execute(
                 "SELECT job FROM ledger_turns WHERE started<? AND (ended IS NULL OR ended>?) ORDER BY job",
                 (now, last))]
@@ -667,11 +851,32 @@ def sync(c, now: Optional[float] = None) -> Dict[str, Any]:
                     if not first and not any(_covers(b, p) for b in base):   # sealed at an entry's first look: no news
                         ids.append(_add_row(c, ts=now, since=last or None, path=p, op="sealed", origin="system",
                                             note={"by": gate}))
+            for top, f in sorted(info["first"].items()):      # the first look of an entry: how far, and when done
+                k = "first:" + top
+                try:
+                    acc = json.loads(_meta(c, k, "{}"))
+                except ValueError:
+                    acc = {}
+                acc = {"started": acc.get("started") or now, "looks": int(acc.get("looks") or 0) + 1,
+                       "secs": float(acc.get("secs") or 0) + f["secs"], "files": int(acc.get("files") or 0) + f["files"],
+                       "bytes": int(acc.get("bytes") or 0) + f["bytes"], "done": f["done"], "total": f["total"]}
+                if f["left"] != 0:                    # more files than one tick allows, or the folder is not there yet
+                    _set_meta(c, k, json.dumps(acc))
+                    continue
+                c.execute("UPDATE ledger_watch SET first=? WHERE path=?", (now, top))
+                c.execute("DELETE FROM ledger_meta WHERE k=?", (k,))
+                e = starting.get(top) or {}
+                if e.get("src") == "host" or acc["looks"] > 1:
+                    ids.append(_add_row(c, ts=now, path=top, op="first_look", origin="system", note={
+                        "files": acc["files"], "bytes": acc["bytes"], "seconds": round(acc["secs"], 3),
+                        "looks": acc["looks"], "from": acc["started"], "keep": e.get("keep", "copy")}))
             for top, left in info["left_out"].items():
                 if _meta(c, "limit:" + top) != str(left):
                     _set_meta(c, "limit:" + top, left)
                     ids.append(_add_row(c, ts=now, path=top, op="limit", origin="system",
                                         note={"left_out": left, "max_files": max_files()}))
+            _hosted[str(store.home())] = {r[0]: r[1] for r in c.execute(
+                "SELECT path, first FROM ledger_watch WHERE src='host'")}
             # a turn whose worker died never ends: stop naming it once its job is no longer running
             for job, started in c.execute("SELECT job,started FROM ledger_turns WHERE ended IS NULL").fetchall():
                 r = c.execute("SELECT status FROM jobs WHERE id=?", (job,)).fetchone()
@@ -698,7 +903,7 @@ def _remember(c) -> None:
 def file_written(c, path: str, by: str, why: str, sha256: str) -> None:
     """Hook for other plugins: "I am about to write these bytes to this watched file, for the human or the system".
     The ledger files the change under that origin only when the content it then finds has this sha256."""
-    ensure(c, SCHEMA)
+    _ready(c)
     c.execute("INSERT INTO ledger_announced(path,sha,by,why,ts) VALUES(?,?,?,?,?)",
               (norm(str(path)), str(sha256), str(by), str(why)[:60], time.time()))
 
@@ -715,7 +920,7 @@ def turn_start(c, turn: Dict[str, Any]) -> None:
 
 
 def turn_end(c, turn: Dict[str, Any]) -> None:
-    ensure(c, SCHEMA)
+    _ready(c)
     c.execute("UPDATE ledger_turns SET msg=COALESCE(?,msg), trace=? WHERE job=?",
               (turn.get("msg_id") or turn.get("reply_msg"), turn.get("trace"), turn["job"]))
     now = sync(c)["now"]
@@ -724,7 +929,7 @@ def turn_end(c, turn: Dict[str, Any]) -> None:
 
 def remembered(c, ctx: Dict[str, Any]) -> None:
     """Lines the core dropped from a memory file for size: noted, so the diff can say that the system did it."""
-    ensure(c, SCHEMA)
+    _ready(c)
     path = str(store.agent_dir(ctx["agent"]) / "memory.md")
     words = len(str(ctx.get("lesson") or ctx.get("line") or "").split())
     for line in ctx.get("dropped") or []:
@@ -732,7 +937,7 @@ def remembered(c, ctx: Dict[str, Any]) -> None:
 
 
 def tick(c) -> None:
-    sync(c)
+    sync(c, slices=True)          # the only look that goes on with a first look
 
 
 # ---------------------------------------------------------------- watch list
@@ -746,7 +951,7 @@ def _fixed(entry: str) -> str:
 
 
 def watch_add(c, path: str, sealed_by: str = "") -> Dict[str, Any]:
-    ensure(c, SCHEMA)
+    _ready(c)
     p = norm(path)
     home = str(store.home())
     top = _fixed(p)
@@ -774,19 +979,22 @@ def watch_add(c, path: str, sealed_by: str = "") -> Dict[str, Any]:
         _set_meta(c, "baseline", json.dumps(json.loads(_meta(c, "baseline", "[]")) + [p]))
         _add_row(c, ts=now, path=p, op="watch_added", origin="human", note={"sealed_by": sealed_by} if sealed_by else {})
     _write_head(c)
-    sync(c)                                   # the first look: where each file starts
+    sync(c, slices=True)                      # the first look: where each file starts (the ticker goes on with it)
     return watch_list(c)
 
 
 def watch_remove(c, path: str) -> Dict[str, Any]:
-    ensure(c, SCHEMA)
+    _ready(c)
     p = norm(path)
     sync(c)                                   # what changed up to now is still shown
     with store.tx(c):
-        was = c.execute("SELECT sealed_by FROM ledger_watch WHERE path=?", (p,)).fetchone()
+        was = c.execute("SELECT sealed_by, src FROM ledger_watch WHERE path=?", (p,)).fetchone()
         if was is None:
             raise ValueError("not_watched")
+        if was[1] == "host":
+            raise ValueError("from_host")     # the host names it at every look: it cannot be taken off here
         c.execute("DELETE FROM ledger_watch WHERE path=?", (p,))
+        c.execute("DELETE FROM ledger_meta WHERE k=?", ("first:" + p,))
         keep = always(c) + watched(c)
         for (sp,) in c.execute("SELECT path FROM ledger_state").fetchall():
             if _covers(p, sp) and not any(_covers(k, sp) for k in keep):
@@ -801,7 +1009,7 @@ def watch_remove(c, path: str) -> Dict[str, Any]:
 
 def unseal(c, path: str) -> Dict[str, Any]:
     """The human lifts the seal of one file, for a planned new run. A row says so."""
-    ensure(c, SCHEMA)
+    _ready(c)
     p = norm(path)
     sync(c)
     with store.tx(c):
@@ -816,10 +1024,24 @@ def unseal(c, path: str) -> Dict[str, Any]:
 
 
 def watch_list(c) -> Dict[str, Any]:
-    ensure(c, SCHEMA)
+    _ready(c)
     counts: Dict[str, Dict[str, int]] = {}
-    tops = [(p, True) for p in always(c)] + [(p, False) for p in watched(c)]
-    seal_of = {r[0]: r[1] for r in c.execute("SELECT path,sealed_by FROM ledger_watch")}
+    ents = entries(c)
+    tops = [(e["path"], e["src"] == "always") for e in ents]
+    seal_of = {e["path"]: e["sealed_by"] for e in ents}
+    more: Dict[str, Dict[str, Any]] = {}
+    for e in ents:
+        if e["src"] == "always":
+            continue
+        first = None
+        if e["first"] is None:                    # the first look still runs: how far it is
+            try:
+                acc = json.loads(_meta(c, "first:" + e["path"], "{}"))
+            except ValueError:
+                acc = {}
+            first = {"done": int(acc.get("done") or 0), "total": int(acc.get("total") or 0)}
+        more[e["path"]] = {"from": e["src"], "keep": e["keep"], "keep_days": e["opts"].get("keep_days"),
+                           "note": e["opts"].get("note", ""), "old": e["opts"].get("old", ""), "first": first}
     sealed = {r[0] for r in c.execute("SELECT path FROM ledger_seals WHERE lifted IS NULL")}
     for path, size, kept, sha in c.execute("SELECT path,size,kept,sha FROM ledger_state WHERE sha<>''"):
         for top, _ in tops:
@@ -837,6 +1059,7 @@ def watch_list(c) -> Dict[str, Any]:
     return {"paths": [{"path": p, "name": name(p), "always": a, "pattern": is_pattern(p),
                        "sealed_by": seal_of.get(p, ""),
                        "there": p.startswith(VIRTUAL) or os.path.exists(_fixed(p)),
+                       **more.get(p, {"from": "", "keep": "copy", "keep_days": None, "note": "", "old": "", "first": None}),
                        **counts.get(p, {"files": 0, "bytes": 0, "no_copy": 0, "sealed": 0})} for p, a in tops],
             "not_followed": json.loads(_meta(c, "not_followed", "[]")),
             "file_cap_mb": file_cap() // MB, "store_cap_mb": store_cap() // MB, "max_files": max_files(),
@@ -848,7 +1071,7 @@ def watch_list(c) -> Dict[str, Any]:
 def restore(c, row_id: int, side: str = "old") -> Dict[str, Any]:
     """Put the version a row names back at its path. The version that is there now stays in the ledger, so a
     restore can be undone. The file is replaced in one step."""
-    ensure(c, SCHEMA)
+    _ready(c)
     if side not in ("old", "new"):
         raise ValueError("bad_side")
     r = c.execute("SELECT * FROM ledger_rows WHERE id=?", (int(row_id),)).fetchone()
@@ -857,9 +1080,11 @@ def restore(c, row_id: int, side: str = "old") -> Dict[str, Any]:
     sha, path = r[f"{side}_sha"], r["path"]
     if not sha:
         raise ValueError("no_version")
-    data = blob(sha)
+    if not r[f"{side}_kept"]:
+        raise ValueError("no_copy")           # a hash-only entry, a file over the size cap, or the store was full:
+    data = blob(sha)                          # only the hash was kept (also when another file has the same bytes)
     if data is None and not c.execute("SELECT 1 FROM ledger_blobs WHERE sha=?", (sha,)).fetchone():
-        raise ValueError("no_copy")           # over the size cap, or the store was full: only the hash was kept
+        raise ValueError("no_copy")
     if data is None:
         with store.tx(c):
             if c.execute("UPDATE ledger_blobs SET gone=1 WHERE sha=? AND gone=0", (sha,)).rowcount:
@@ -948,7 +1173,7 @@ def _view(c, r, tops: Iterable[str] = ()) -> Dict[str, Any]:
 
 def rows(c, args: Dict[str, Any]) -> Dict[str, Any]:
     """The stream, newest first. args: before (row id), limit, path (a file or a folder), msg (a reply's id)."""
-    ensure(c, SCHEMA)
+    _ready(c)
     q, vals = "SELECT * FROM ledger_rows WHERE 1=1", []
     if args.get("before"):
         q += " AND id<?"
@@ -968,7 +1193,7 @@ def rows(c, args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def status(c, deep: bool = False) -> Dict[str, Any]:
-    ensure(c, SCHEMA)
+    _ready(c)
     n = c.execute("SELECT COUNT(*), COALESCE(SUM(size),0) FROM ledger_blobs WHERE gone=0").fetchone()
     dmg = c.execute("SELECT COUNT(*), MAX(ts) FROM ledger_rows WHERE op='damaged'").fetchone()
     return {"last_look": float(_meta(c, "last_sync", "0")), "files": c.execute(
@@ -977,6 +1202,8 @@ def status(c, deep: bool = False) -> Dict[str, Any]:
             "damaged": dmg[0], "damaged_last": dmg[1], "rows": c.execute(
                 "SELECT COUNT(*) FROM ledger_rows").fetchone()[0],
             "failed": _failed(c), "look_every_s": TICK_S,
+            "first_running": [{"path": p["path"], "name": p["name"], **p["first"]}
+                              for p in watch_list(c)["paths"] if p.get("first")],
             **({"chain_whole": chain_ok(c)} if deep else {})}
 
 
@@ -991,7 +1218,7 @@ def _failed(c) -> List[Dict[str, Any]]:
 
 def marks(c, args: Dict[str, Any]) -> Dict[str, Any]:
     """Per reply id: what its turn changed, for the small mark on an agent message. args: ids = "12,15"."""
-    ensure(c, SCHEMA)
+    _ready(c)
     out: Dict[str, Any] = {}
     for raw in str(args.get("ids") or "").split(",")[:200]:
         if not raw.strip().isdigit():
@@ -1021,7 +1248,7 @@ def _text(data: bytes, path: str) -> Optional[List[str]]:
 def diff(c, args: Dict[str, Any]) -> Dict[str, Any]:
     """One row's change as lines: [["-", text], ["+", text], [" ", text], ["@", range]]. kind: text | binary |
     no_copy (a version was over the cap, or its copy is gone)."""
-    ensure(c, SCHEMA)
+    _ready(c)
     r = c.execute("SELECT * FROM ledger_rows WHERE id=?", (int(args.get("id") or 0),)).fetchone()
     if r is None:
         raise store.NotFound()
@@ -1035,6 +1262,9 @@ def diff(c, args: Dict[str, Any]) -> Dict[str, Any]:
         data = b"" if not sha else blob(sha) if v[s]["kept"] else None
         if data is None:
             out["kind"] = "no_copy"
+            # where an old version is, in the host's own words (the ledger does not check them)
+            out["old"] = next((e["opts"]["old"] for e in entries(c)
+                               if e["opts"].get("old") and _covers(e["path"], r["path"])), "")
             return out
         sides.append(_text(data, r["path"]))
     if sides[0] is None or sides[1] is None:

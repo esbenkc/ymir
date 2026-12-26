@@ -44,3 +44,5 @@
 .xl-act.danger{color:var(--cs-bad)}
 .xl-seal-in{flex:0 1 220px}
 .xl-alert{color:var(--cs-bad);font-size:13px;font-weight:600}
+.xl-note{color:var(--moss);font-size:12px}
+.xl-old{margin-top:4px;color:var(--moss)}
