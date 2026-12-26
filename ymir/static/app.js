@@ -2180,7 +2180,8 @@
       // Cmd-1 = #general in the column, Cmd-2..9 = the threads of the row. The key of the view you are in toggles
       // it: the app folds the island on "close" and goes to the input line on "strip".
       num(n) {
-        const b = [...document.querySelectorAll(".barrow .fx:not([hidden]) > .fx-b")][n - 1];
+        // The names on the row as they are numbered: #general, the focus threads (when their row shows), the recent ones.
+        const b = [...document.querySelectorAll(".barrow > .fx.gen > .fx-b, .barrow .focus:not([hidden]) .fx > .fx-b, #notch-recent .fx > .fx-b")][n - 1];
         if (!b) return false;
         if (b.closest(".fx.gen")) {
           if (notchMode() === "full" && !S.pane && S.view.kind === "general") return "close";
@@ -2224,6 +2225,8 @@
         h("button", { class: "fx-b", type: "button", onclick: () => window.ymirNotch.general() }, h("span", { class: "fx-n", text: "#general" }))));
       row.append(h("span", { id: "notch-recent", class: "notch-recent" }));
     }
+    // No context menu in the notch (the system would add its own items, such as AutoFill, to a text field).
+    document.addEventListener("contextmenu", (e) => e.preventDefault(), true);
     fetch("static/strings.json").then((r) => r.json()).then((d) => {
       NT = d || {};
       const p = $("#notchpill");

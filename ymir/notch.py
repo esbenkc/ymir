@@ -26,8 +26,10 @@ runs on the main thread of the desktop app (ymir/desktop.py), next to its window
 
 YMIR_DESKTOP_TEST=1 (the smoke test only): YMIR_NOTCH_TEST="<width>x<height>" lays the island out as on a screen
 whose notch has that size (YMIR_NOTCH_TEST=throw makes the start fail, to prove that the office opens without the
-island), YMIR_NOTCH_SLOW=<n> makes every animation n times slower, and a line written to YMIR_HOME/notch-eval.txt
-(`state`, `mode strip`, `js <code>`, ...) is carried out; the answer lands in notch-eval.out.
+island), YMIR_NOTCH_SLOW=<n> makes every animation n times slower, YMIR_NOTCH_SCALE=<n> draws the island n times as
+large with its page zoomed n times (a test screen has 1 pixel per point; a picture of it then holds n pixels per
+point of the island), and a line written to YMIR_HOME/notch-eval.txt (`state`, `mode strip`, `js <code>`, ...) is
+carried out; the answer lands in notch-eval.out.
 """
 from __future__ import annotations
 
@@ -460,12 +462,14 @@ class Notch:
         self.monitors: List[Any] = []
         self.timer: Any = None
         self.slow = 1.0
+        self.z = 1.0                           # test only: the island n times as large (see the module text)
         self.fake: Optional[str] = None
         if test:
             try:
                 self.slow = max(1.0, float(os.environ.get("YMIR_NOTCH_SLOW") or 1))
+                self.z = min(3.0, max(1.0, float(os.environ.get("YMIR_NOTCH_SCALE") or 1)))
             except ValueError:
-                self.slow = 1.0
+                self.slow = self.z = 1.0
             self.fake = os.environ.get("YMIR_NOTCH_TEST") or None
         self.screen: Optional[Screen] = None
         self.events: List[str] = []            # the last state changes, for the test's `state`
@@ -474,6 +478,8 @@ class Notch:
 
     def read(self) -> Optional[Screen]:
         s = read_screen()
+        if s and self.z != 1:                  # the same screen in units of the enlarged island
+            s = Screen(*(v / self.z for v in (s.x, s.y, s.w, s.h, s.top, s.left, s.right)), s.bar)
         if s and self.fake:
             try:
                 s = test_screen(s, self.fake)
@@ -483,7 +489,13 @@ class Notch:
 
     def size(self, mode: str) -> Tuple[float, float]:
         assert self.screen
-        return self.screen.size(mode, self.strip_want, self.tall)
+        w, h = self.screen.size(mode, self.strip_want, self.tall)
+        return (w * self.z, h * self.z)
+
+    def frame(self) -> Tuple[float, float, float, float]:
+        assert self.screen
+        x, y, w, h = self.screen.window()
+        return (x * self.z, y * self.z, w * self.z, h * self.z)
 
     def bounds(self) -> Tuple[float, float]:
         f = self.panel.frame()
@@ -527,8 +539,10 @@ class Notch:
         except Exception:  # noqa: BLE001
             log.info("the web view keeps its own background")
         self.web.setWantsLayer_(True)
+        if self.z != 1:
+            self.web.setPageZoom_(self.z)
 
-        x, y, w, h = self.screen.window()
+        x, y, w, h = self.frame()
         style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
         p = C["panel"].alloc().initWithContentRect_styleMask_backing_defer_(((x, y), (w, h)), style,
                                                                            AppKit.NSBackingStoreBuffered, False)
@@ -837,6 +851,7 @@ class Notch:
         """Move the shape. Growing springs; shrinking eases, and the web view takes its new size at once and rides
         up with the bottom edge, so the row and the input line stay inside the shrinking mask."""
         import Quartz
+        s, r = s * self.z, r * self.z
         self.gen += 1
         my = self.gen
         shown = self.mask.presentationLayer()
@@ -925,7 +940,7 @@ class Notch:
         if s is None:
             return
         self.screen = s
-        x, y, w, h = s.window()
+        x, y, w, h = self.frame()
         self.panel.setFrame_display_animate_(((x, y), (w, h)), True, False)
         self.box.setFrame_(((0, 0), (w, h)))
         self.mask.setFrame_(((0, 0), (w, h)))
@@ -1314,7 +1329,7 @@ class Notch:
                 "web": [f.origin.x + w.origin.x, f.origin.y + w.origin.y, w.size.width, w.size.height],
                 "behavior": int(self.panel.collectionBehavior()), "can_hide": bool(self.panel.canHide()),
                 "front_app": str(front.bundleIdentifier() or front.localizedName() or "") if front is not None else "",
-                "picking": self.picking, "web_class": type(self.web).__name__,
+                "picking": self.picking, "web_class": type(self.web).__name__, "zoom": self.z,
                 "screen": self.screen.__dict__ if self.screen else None, "visible": bool(self.panel.isVisible()),
                 "key": bool(self.panel.isKeyWindow()), "ignores_mouse": bool(self.panel.ignoresMouseEvents()),
                 "level": int(self.panel.level()), "window": int(self.panel.windowNumber()),
@@ -1483,6 +1498,39 @@ class Controller:
                     Foundation.NSNotificationCenter.defaultCenter().postNotificationName_object_(
                         AppKit.NSApplicationDidChangeScreenParametersNotification, AppKit.NSApp)
                     write({"ok": True, "view": self.view()})
+                elif word == "park":                           # the big window small, in the bottom right corner
+                    import AppKit
+                    done = []
+                    for w in AppKit.NSApp.windows():
+                        if (self.notch is not None and w is self.notch.panel) or not w.isVisible() or w.frame().size.width < 300:
+                            continue
+                        vf = w.screen().visibleFrame()
+                        w.setFrame_display_(((vf.origin.x + vf.size.width - 660, vf.origin.y + 10), (640, 480)), True)
+                        done.append([w.frame().origin.x, w.frame().origin.y])
+                    write({"ok": bool(done), "windows": done})
+                elif word == "big":                            # the big window as large as the screen allows, its page zoomed
+                    import AppKit
+                    import WebKit
+
+                    def web_of(view: Any) -> Any:
+                        if view is None or isinstance(view, WebKit.WKWebView):
+                            return view
+                        for sub in view.subviews():
+                            got = web_of(sub)
+                            if got is not None:
+                                return got
+                        return None
+                    done = []
+                    for w in AppKit.NSApp.windows():
+                        if (self.notch is not None and w is self.notch.panel) or not w.isVisible() or w.frame().size.width < 300:
+                            continue
+                        vf = w.screen().visibleFrame()
+                        w.setFrame_display_(((vf.origin.x + 24, vf.origin.y + 24), (vf.size.width - 48, vf.size.height - 48)), True)
+                        web = web_of(w.contentView())
+                        if web is not None:
+                            web.setPageZoom_(float(rest or 1))
+                            done.append([w.frame().size.width, w.frame().size.height])
+                    write({"ok": bool(done), "windows": done})
                 elif word == "gone":                           # what the last island left behind after stop()
                     n = self.last
                     write({"stopped": n is not None, "panel": n is not None and n.panel is not None,

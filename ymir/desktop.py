@@ -314,8 +314,11 @@ def main(argv: Optional[list] = None) -> int:
             gone = [str(lib / name / BUNDLE_ID) for name in ("Caches", "WebKit", "HTTPStorages")]
             for d in (tmp, tmp.parent / "C"):                     # the web view's helpers: com.apple.WebKit.X+<id>
                 gone += [str(d / BUNDLE_ID)] + [str(p) for p in d.glob(f"*+{BUNDLE_ID}")]
-            # ~/Library/WebKit itself goes too when the app's folder was the only thing in it (rmdir: only if empty)
-            subprocess.Popen(["/bin/sh", "-c", 'sleep 3; rm -rf "$@"; rmdir "$0" 2>/dev/null', str(lib / "WebKit"), *gone],
+            # ~/Library/WebKit itself goes too when the app's folder was the only thing in it (rmdir: only if empty).
+            # A file dialog (attach a file) makes macOS keep a preferences file for the app: `defaults delete` takes
+            # it out through the preferences service; nothing of the app's own is kept there.
+            subprocess.Popen(["/bin/sh", "-c", f'sleep 3; /usr/bin/defaults delete {BUNDLE_ID} >/dev/null 2>&1; rm -rf "$@"; '
+                              'rmdir "$0" 2>/dev/null', str(lib / "WebKit"), *gone, str(lib / "Preferences" / f"{BUNDLE_ID}.plist")],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
         info_file().unlink(missing_ok=True)

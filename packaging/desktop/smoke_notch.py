@@ -38,7 +38,7 @@ except ImportError:                                    # the rows then fail with
 SIM = "185x32"
 ESC, SPACE, COMMA, RETURN = 0x35, 0x31, 0x2B, 0x24
 K = {"j": 0x26, "q": 0x0C, "w": 0x0D, "h": 0x04, "m": 0x2E, "v": 0x09, "a": 0x00, "x": 0x07, "[": 0x21,
-     "1": 0x12, "2": 0x13, "3": 0x14}
+     "1": 0x12, "2": 0x13, "3": 0x14, "s": 0x01}
 BUNDLE = "com.useymir.desktop"
 
 
@@ -101,9 +101,17 @@ def osa(script: str) -> str:
         return ""
 
 
-def front(bundle: str) -> None:
-    osa(f'tell application id "{bundle}" to activate')
+def finder() -> None:
+    """Finder in front (it has no window in these tests): a clean screen for a picture."""
+    osa('tell application "Finder" to activate')
     time.sleep(0.7)
+
+
+def front(bundle: str) -> None:
+    """Bring a running app to the front, as a click on its Dock icon does (LaunchServices, no Apple event)."""
+    subprocess.run(["open", "-b", bundle], capture_output=True, timeout=30)
+    wait(lambda: front_app() == bundle, 6, 0.3)
+    time.sleep(0.4)
 
 
 def display_modes() -> List[List[Any]]:
@@ -114,20 +122,21 @@ def display_modes() -> List[List[Any]]:
                     int(Quartz.CGDisplayModeGetPixelWidth(m)), int(Quartz.CGDisplayModeGetPixelHeight(m))) for m in modes})
 
 
-def sharp_screen() -> Any:
-    """Switch the main screen to a mode with 2 pixels per point (the sharpest pictures a runner can give), if it
-    offers one of 1024 to 1728 points. Returns the mode to go back to, or None when nothing was switched."""
+def big_screen() -> Any:
+    """Switch the main screen to its largest mode up to 1920 points wide: room for the island drawn twice as large
+    (the runner's screens have 1 pixel per point, in every mode). Returns the mode to go back to, or None."""
     main = Quartz.CGMainDisplayID()
     old = Quartz.CGDisplayCopyDisplayMode(main)
     best = None
-    for m in Quartz.CGDisplayCopyAllDisplayModes(main, {Quartz.kCGDisplayShowDuplicateLowResolutionModes: True}) or []:
-        w, pw = Quartz.CGDisplayModeGetWidth(m), Quartz.CGDisplayModeGetPixelWidth(m)
-        if pw >= 2 * w and 1024 <= w <= 1728 and Quartz.CGDisplayModeIsUsableForDesktopGUI(m) \
-                and (best is None or w > Quartz.CGDisplayModeGetWidth(best)):
+    for m in Quartz.CGDisplayCopyAllDisplayModes(main, None) or []:
+        w, h = Quartz.CGDisplayModeGetWidth(m), Quartz.CGDisplayModeGetHeight(m)
+        if w <= 1920 and Quartz.CGDisplayModeIsUsableForDesktopGUI(m) and (
+                best is None or (w, h) > (Quartz.CGDisplayModeGetWidth(best), Quartz.CGDisplayModeGetHeight(best))):
             best = m
-    if best is None or Quartz.CGDisplaySetDisplayMode(main, best, None) != 0:
+    if best is None or Quartz.CGDisplayModeGetWidth(best) <= Quartz.CGDisplayModeGetWidth(old) \
+            or Quartz.CGDisplaySetDisplayMode(main, best, None) != 0:
         return None
-    time.sleep(3)
+    time.sleep(4)
     return old
 
 
@@ -139,23 +148,54 @@ def screen_now() -> List[float]:
     return [float(b.size.width), float(b.size.height), round(Quartz.CGDisplayModeGetPixelWidth(m) / max(1.0, b.size.width), 2)]
 
 
-OTHER = "com.apple.TextEdit"       # the "other app" of the rows about the keyboard and the front: it can hold typed text
+# The "other app" of the rows about the front and the keyboard: TextEdit with one plain text file. It is started and
+# brought to the front through LaunchServices (`open`), a key lands in its document, Cmd-S writes the document to
+# the file, and this script reads the file. No Apple event goes to it (the system would ask for a permission, and
+# that question would sit on every later picture).
+OTHER = "com.apple.TextEdit"
+OTHER_FILE = Path(os.environ.get("RUNNER_TEMP") or "/tmp") / "ymir-other-app.txt"
 
 
-def other_app() -> None:
-    """TextEdit in front with one empty document (and no open-file panel at its start)."""
-    subprocess.run(["defaults", "write", OTHER, "NSShowAppCentricOpenPanelInsteadOfUntitledFile", "-bool", "false"], timeout=15)
-    osa('tell application "TextEdit"\nactivate\nif (count of documents) is 0 then make new document\nset text of document 1 to ""\n'
-        'set bounds of window 1 to {60, 300, 700, 640}\nend tell')
+def calm() -> None:
+    """The other app in front (its document has the keyboard)."""
+    if not OTHER_FILE.exists():
+        OTHER_FILE.write_text("", encoding="utf-8")
+    subprocess.run(["open", "-a", "TextEdit", str(OTHER_FILE)], timeout=30)
+    wait(lambda: front_app() == OTHER, 8, 0.3)
+    time.sleep(0.5)
+
+
+def other_window() -> List[float]:
+    """The other app's document window: [x, y from the top, w, h]."""
+    ws = [w for w in windows() if w["owner"] == "TextEdit" and w["layer"] == 0 and w["bounds"][2] > 200]
+    return ws[0]["bounds"] if ws else [0.0, 0.0, 0.0, 0.0]
+
+
+def other_text(empty_after: bool = True) -> str:
+    """What the other app's document holds now (Cmd-S, then the file). Then the document is emptied again."""
+    calm()
+    key(K["s"], cmd=True)
     time.sleep(1.0)
-
-
-def other_text() -> str:
-    return osa('tell application "TextEdit" to get text of document 1')
+    try:
+        text = OTHER_FILE.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = "?"
+    if empty_after and text:
+        key(K["a"], cmd=True)
+        key(0x33)                                         # delete
+        key(K["s"], cmd=True)
+        time.sleep(0.6)
+    return text.strip().lower()
 
 
 def front_app() -> str:
-    return osa('tell application "System Events" to get bundle identifier of first process whose frontmost is true')
+    """The bundle id of the app in front, from LaunchServices (no Apple event)."""
+    try:
+        asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True, timeout=15).stdout.strip()
+        out = subprocess.run(["lsappinfo", "info", "-only", "bundleid", asn], capture_output=True, text=True, timeout=15).stdout
+        return out.split("=", 1)[1].strip().strip('"') if "=" in out else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def usage_keys(plist: Dict[str, Any]) -> List[str]:
@@ -219,8 +259,8 @@ class NRow:
 class Ctx:
     """One launch of the app on one home, with the hands the rows use."""
 
-    def __init__(self, smoke: Any, module: Any, name: str, notch: str, template: Optional[Path]) -> None:
-        self.s, self.m, self.notch = smoke, module, notch
+    def __init__(self, smoke: Any, module: Any, name: str, notch: str, template: Optional[Path], zoom: int = 1) -> None:
+        self.s, self.m, self.notch, self.zoom = smoke, module, notch, zoom
         self.h = module.Home(smoke, name)
         if template is not None:
             shutil.rmtree(self.h.dir)
@@ -228,6 +268,8 @@ class Ctx:
         (self.h.dir / "flags").mkdir(exist_ok=True)
         (self.h.dir / "flags" / "stop").write_text("")          # no agent turn: no stand-in text in a picture
         self.env: Dict[str, Optional[str]] = {"YMIR_NOTCH_TEST": SIM} if notch != "none" else {}
+        if zoom != 1:
+            self.env["YMIR_NOTCH_SCALE"] = str(zoom)       # the island drawn larger: more pixels per point in the picture
         self.W, self.H, self.scale = screen_now()
         self.pid = 0
 
@@ -326,7 +368,7 @@ class Ctx:
         if not r or not web:
             return None
         x, y, w = json.loads(r)
-        return [web[0] + x, self.H - (web[1] + web[3]) + y] if w > 0 else None
+        return [web[0] + x * self.zoom, self.H - (web[1] + web[3]) + y * self.zoom] if w > 0 else None
 
     def nclick(self, selector: str, right: bool = False) -> bool:
         p = self.spot(selector)
@@ -474,7 +516,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
     wait(lambda: c.mode() == "pill", 30, 0.5)
     t = c.threads()
     c.away()
-    front("com.apple.finder")
+    calm()
 
     def p1(r: NRow) -> None:
         plist = plistlib.loads((smoke.app / "Contents" / "Info.plist").read_bytes())
@@ -580,7 +622,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         mid = c.post(t["who"], t["t1"], t["line"])
         time.sleep(4)
         seen = [c.mode(), c.njs("document.querySelector('#notchpill .ear.r b').textContent")]
-        front("com.apple.finder")                       # the same thread still open there, but another app is in front
+        calm()                       # the same thread still open there, but another app is in front
         time.sleep(1.0)
         mid2 = c.post(t["who"], t["t1"], t["line"])
         card = c.until("peek", 8)
@@ -592,7 +634,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         front(BUNDLE)
         c.h.js("location.hash = '#general'")
         wait(lambda: c.njs("document.querySelector('#notchpill .ear.r b').textContent") == "", 5)
-        front("com.apple.finder")
+        calm()
     row(c, "N3b", n3b)
 
     def n4(r: NRow) -> None:
@@ -671,7 +713,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         key(K["j"], cmd=True)
         b = c.until("strip", 3)
         c.fold()
-        front("com.apple.finder")
+        calm()
         mouse_to(*c.top_mid())
         c.until("strip", 3)
         key(K["j"], cmd=True)
@@ -701,40 +743,52 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         r.log(f"panel frame={f} click at ({px}, {py}) office window={big}")
         c.h.js("location.hash = '#general'")
         c.fold()
-        # The same with another app: its window lies under the panel's frame; Finder is in front.
-        other_app()
-        front("com.apple.finder")
-        click(px, 400.0)                                             # beside the shape, on the other app's window
-        time.sleep(0.8)
+        # The same with another app: its window lies under the panel's frame; Ymir is in front, its big window
+        # parked in a corner (test hook) so that the other app's window shows.
+        calm()
+        ow = other_window()
+        c.nx("park")
+        front(BUNDLE)
+        f = c.st()["frame"]
+        ox, oy = max(f[0] + 30, ow[0] + 30), ow[1] + 150             # on the other app's window AND inside the panel's frame
+        before = front_app()
+        click(ox, oy)                                                # beside the shape
+        time.sleep(1.0)
         went = front_app()
-        front("com.apple.finder")
         p = c.top_mid()
-        click(p[0], p[1])                                            # on the shape
-        time.sleep(0.8)
-        r.check("a click beside the shape on another app's window brings that app to the front", OTHER, went, how="real")
-        r.check("a click ON the shape leaves the front app as it was (the notch never takes the front)", "com.apple.finder", front_app(), how="real")
+        click(p[0], p[1])                                            # ON the shape
+        time.sleep(1.0)
+        stayed = front_app()
+        r.check("a click beside the shape on another app's window brings that app to the front", [BUNDLE, OTHER], [before, went], how="real")
+        r.check("a click ON the shape leaves that app in front (the notch never takes the front)", [OTHER, True],
+                [stayed, c.mode() in ("strip", "full")], how="real")
+        r.log(f"other app's window={ow} click at ({ox}, {oy}) panel frame={f}")
+        r.shot("other-app")
+        c.fold()
+        c.nx("big 1")
     row(c, "N9", n9)
 
     def n10(r: NRow) -> None:
-        front("com.apple.finder")
+        calm()
         opened = c.open_by_click()
         click(*c.calm_spot())                                        # the office window's title bar
         folded = c.until("pill", 3)
         s = c.st()
         r.check("a click outside the open notch folds it", True, opened and folded, how="real", carries=True,
                 control={"what": "the mode before the click outside", "want": "pill", "got": "strip" if opened else "not opened"})
-        r.check("the app you clicked has the keyboard, not the notch", [False, BUNDLE], [s.get("key"), s.get("front_app")], how="self")
-        other_app()
+        r.check("the app you clicked has the keyboard, not the notch", [False, BUNDLE], [s.get("key"), front_app()], how="read")
+        calm()
+        ow = other_window()
         c.open_by_click()
-        click(380.0, 500.0)                                          # the other app's document
+        click(ow[0] + ow[2] / 2, ow[1] + ow[3] - 60)                 # the other app's document
         folded2 = c.until("pill", 3)
         key(K["x"])
         time.sleep(0.6)
-        r.check("the same on another app: the notch folds and the next key lands in that app", [True, "x"], [folded2, other_text().strip()], how="real")
+        r.check("the same on another app: the notch folds and the next key lands in that app", [True, "x"], [folded2, other_text()], how="real")
     row(c, "N10", n10)
 
     def n11(r: NRow) -> None:
-        front("com.apple.finder")
+        calm()
         opened = c.open_by_click()
         keys_held = c.st().get("hot_keys")
         key(ESC)
@@ -743,12 +797,12 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         s = c.st()
         r.check("Esc folds the notch", True, opened and a, how="real", carries=True,
                 control={"what": "Esc while the notch is open by the pointer only (row N12)", "want": "pill", "got": "see N12.none"})
-        r.check("the keyboard is back with the app you came from", [False, "com.apple.finder"], [s.get("key"), s.get("front_app")], how="self")
+        r.check("the keyboard is back with the app you came from", [False, OTHER], [s.get("key"), front_app()], how="read")
         r.check("the notch's keys are free again", [True, []], [bool(keys_held), s.get("hot_keys")], how="self")
         time.sleep(1.2)
         r.check("it stays closed while the pointer still rests on it", "pill", c.mode(), how="real")
         c.away()
-        other_app()                                                  # the proof with text: type before, in, and after
+        calm()                                                       # the proof with text: a key after Esc lands in the other app
         c.open_by_click()
         typed_in = c.st().get("key")
         key(ESC)
@@ -756,8 +810,8 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         time.sleep(0.6)
         key(K["x"])
         time.sleep(0.6)
-        r.check("after Esc the next key lands in the app you came from", [True, "x", OTHER], [typed_in, other_text().strip(), front_app()], how="real")
-        front("com.apple.finder")
+        was_front = front_app()
+        r.check("after Esc the next key lands in the app you came from", [True, OTHER, "x"], [typed_in, was_front, other_text()], how="real")
         time.sleep(0.4)
         c.open_by_click()
         c.nclick(".barrow .focus .fx .fx-b")
@@ -772,7 +826,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
     row(c, "N11", n11)
 
     def n12(r: NRow) -> None:
-        front("com.apple.finder")
+        calm()
         c.open_by_click()
         key(K["1"], cmd=True)
         a = c.until("full", 3) and c.njs("document.body.classList.contains('pane-open')") is False
@@ -804,16 +858,23 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
     row(c, "N12", n12)
 
     def n13(r: NRow) -> None:
+        on_row = "document.querySelectorAll('.barrow .focus:not([hidden]) .fx').length"
         c.open_by_click()
-        n0 = c.njs("document.querySelectorAll('.barrow .focus .fx').length")
+        n0 = c.njs(on_row)
+        ok = c.nclick(".barrow .focus .fx")                          # the pointer on the thread: its cross shows
+        time.sleep(0.4)
+        c.away()
+        c.open_by_click() if c.mode() == "pill" else None
         c.njs("(function(){var b=document.querySelector('.barrow .focus .fx .fx-x');b.click();return 1})()")
-        gone = wait(lambda: c.njs("document.querySelectorAll('.barrow .focus .fx').length") == n0 - 1, 4)
-        r.check("the row's own button takes a thread off the row", n0 - 1, c.njs("document.querySelectorAll('.barrow .focus .fx').length"),
-                how="self", carries=True, control={"what": "threads on the row before", "want": n0 - 1, "got": n0})
-        r.log(f"gone={bool(gone)}")
+        gone = wait(lambda: c.njs(on_row) == n0 - 1, 4)
+        r.check("the cross on a thread takes it off the row", n0 - 1, c.njs(on_row), how="self", carries=True,
+                control={"what": "threads on the row before", "want": n0 - 1, "got": n0})
+        r.log(f"gone={bool(gone)} hovered={ok}")
         c.http(f"/api/focus/{t['t1']}", {"state": ""})              # the Undo of the office: back on the row
-        r.check("and Undo puts it back", n0, wait(lambda: c.njs("document.querySelectorAll('.barrow .focus .fx').length") == n0, 4)
-                and c.njs("document.querySelectorAll('.barrow .focus .fx').length"), how="self")
+        back = wait(lambda: c.njs(on_row) == n0, 4)
+        r.check("and Undo puts it back", n0, c.njs(on_row) if back else -1, how="self")
+        if c.njs("location.hash") != "#general":
+            c.njs("location.hash = '#general'")
     row(c, "N13", n13)
 
     def n14(r: NRow) -> None:
@@ -964,7 +1025,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         time.sleep(0.8)
         key(ESC)
         r.check("Esc closes Settings", True, bool(wait(lambda: c.h.js("location.hash") != "#settings", 3)), how="real")
-        front("com.apple.finder")
+        calm()
     row(c, "S1", s1)
 
     def s3(r: NRow) -> None:
@@ -985,7 +1046,7 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
     row(c, "S3", s3)
 
     def n22(r: NRow) -> None:
-        front("com.apple.finder")
+        calm()
         c.setting(key=True)
         time.sleep(0.8)
         held = c.st().get("hot_keys")
@@ -1025,11 +1086,11 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
                 control={"what": "big windows on screen before Cmd-H", "want": 0, "got": big0})
         r.check("minimised: the notch stays", [0, 1], mini, how="real")
         r.log(f"big windows back after reopen: {len(wait(c.big_windows, 5) or [])}")
-        front("com.apple.finder")
+        calm()
     row(c, "H1", h1)
 
     def k1(r: NRow) -> None:
-        front("com.apple.finder")
+        calm()
         got = []
         for name in ("q", "w", "h"):
             c.open_by_click()
@@ -1082,17 +1143,24 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
 
     def n18(r: NRow) -> None:
         wait(lambda: c.mode() == "pill", 15, 0.5)
-        safari0 = "Safari" in osa('tell application "System Events" to get name of every process whose background only is false')
+
+        def browser() -> bool:
+            out = subprocess.run(["pgrep", "-x", "Safari"], capture_output=True, text=True, timeout=15).stdout.strip()
+            return bool(out)
+        before = browser()
+        c.open_by_click()                                            # the link is clicked in the open notch (the shape is at rest)
         c.njs("(function(){var a=document.createElement('a');a.id='x1';a.href='https://example.com/';a.textContent='example.com';"
-              "a.style.cssText='position:fixed;left:40px;top:6px;z-index:999;color:#fff;font-size:11px';document.body.appendChild(a);return 1})()")
+              "a.style.cssText='position:fixed;left:40px;top:calc(var(--notch-top) + 8px);z-index:999;color:#fff;font-size:11px';"
+              "document.body.appendChild(a);return 1})()")
+        time.sleep(0.4)
         ok = c.nclick("#x1")
-        opened = wait(lambda: any(b in osa('tell application "System Events" to get name of every process whose background only is false')
-                                  for b in ("Safari", "Chrome", "Firefox")), 10, 0.5)
+        opened = wait(browser, 12, 0.5)
         r.check("a link clicked in the notch opens the browser", True, ok and bool(opened), how="real", carries=True,
-                control={"what": "a browser was running before the click", "want": True, "got": safari0})
-        r.check("the notch still shows the office", True, str(c.njs("location.href")).endswith("/?notch=1"), how="self")
+                control={"what": "the browser was running before the click", "want": True, "got": before})
+        r.check("the notch still shows the office", True, str(c.njs("location.href")).split("#")[0].endswith("/?notch=1"), how="self")
         r.shot(alerts=False)
-        osa('tell application "Safari" to quit')
+        for pid in subprocess.run(["pgrep", "-x", "Safari"], capture_output=True, text=True, timeout=15).stdout.split():
+            subprocess.run(["kill", pid], timeout=15)
         c.njs("(function(){var a=document.querySelector('#x1');if(a)a.remove();return 1})()")
     row(c, "N18", n18, also=["X1"])
 
@@ -1112,7 +1180,8 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
               "0 processes 5 s after quit)")
         r.check("gone within 5 s, as without the notch", True, bool(gone) and dt <= 5.0, how="read")
     row(c, "Q1", q1)
-    osa('tell application "TextEdit" to quit saving no')
+    for pid in subprocess.run(["pgrep", "-x", "TextEdit"], capture_output=True, text=True, timeout=15).stdout.split():
+        subprocess.run(["kill", pid], timeout=15)
     smoke.sweep()
 
 
@@ -1142,7 +1211,7 @@ def defaults(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
     c.quit()
     (c.h.dir / "notch.json").unlink(missing_ok=True)   # the card mark of S2b goes: row S4 starts as a first start
 
-    c2 = Ctx(smoke, module, "notch-default", "sim-" + SIM, None)       # the same home, now a screen with a notch
+    c2 = Ctx(smoke, module, "notch-default", "sim-" + SIM, None, zoom=2)   # the same home, now a screen with a notch (drawn at twice its size)
     c2.h.dir = c.h.dir
     c2.start(office=False)
     card = wait(lambda: c2.mode() == "peek", 25, 0.3)
@@ -1154,9 +1223,9 @@ def defaults(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         r.check("first start with the notch on by itself: the card shows", True, bool(card), how="self", carries=True,
                 control={"what": "the second start (below)", "want": True, "got": "see the next check"})
         r.check("it holds its two texts and no slot id", [True, False], [len(text.strip().splitlines()) >= 2, "[" in text], how="self")
-        r.check("the card is 66 pt under the notch", 66.0, s["shape"][3] - 2 - 32, how="self")
+        r.check("the card is 66 pt under the notch", 66.0, (s["shape"][3] - 2) / 2 - 32, how="self")
         r.log(f"card text: {text!r}")
-        r.shot()
+        still(c2, r, "first")
         r.check("the mark is in the settings file, and no choice", {"intro": True}, c2.prefs(), how="read")
         c2.until("pill", 14)
         c2.quit()
@@ -1179,30 +1248,83 @@ def defaults(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
 
 # ---------------------------------------------------------------- launch 3: the layout of a screen with a notch
 
+STILLS: List[Dict[str, Any]] = []       # the pictures for the web page: which part of which screenshot is the black shape
+
+
+def still(c: Ctx, r: NRow, state: str, tag: str = "") -> None:
+    """A screenshot, and a note of where the black shape is in it (the page shows only that part). Written to
+    notch-stills.json: per state the file, the box in pixels (x, y from the top, w, h) and its size in points."""
+    name = r.shot(tag)
+    s = c.st()
+    z = float(s.get("zoom") or 1)
+    x, _y, w, h = s["shape"]
+    STILLS.append({"state": state, "file": name, "box": [round(x), 0, round(w), round(h - 2)], "w": round(w / z), "h": round((h - 2) / z),
+                   "zoom": z, "notch": c.notch, "row": r.name, "screen": screen_now(), "notch_h": (s.get("screen") or {}).get("top") or (s.get("screen") or {}).get("bar")})
+    (c.s.out / "notch-stills.json").write_text(json.dumps(STILLS, indent=1), encoding="utf-8")
+
+
 def sim(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> None:
-    back = sharp_screen()              # 2 pixels per point for these pictures, when the runner's screen can
+    back = big_screen()                # room for the island at twice its size
     try:
         sim_rows(smoke, module, template, row)
+        tab_still(smoke, module, template)
     finally:
         if back is not None:
             Quartz.CGDisplaySetDisplayMode(Quartz.CGMainDisplayID(), back, None)
-            time.sleep(3)
+            time.sleep(4)
+
+
+def tab_still(smoke: Any, module: Any, template: Optional[Path]) -> None:
+    """The picture of the tab (a screen without a notch) at twice its size, for the web page. No row: rows P1 and N2
+    prove the tab at its own size."""
+    c = Ctx(smoke, module, "notch-tab", "none", template, zoom=2)
+    (c.h.dir / "notch.json").write_text(json.dumps({"on": True, "intro": True}), encoding="utf-8")
+    try:
+        c.start()
+        wait(lambda: c.mode() == "pill", 30, 0.5)
+        t = c.threads()
+        c.away()
+        finder()
+        c.post(t["who"], t["other"] or t["t1"], t["line"], "working")
+        c.post(t["who"], t["t1"], t["line"])
+        c.until("peek", 8)
+        c.until("pill", 14)
+        time.sleep(1.0)
+        s = c.st()
+        name = smoke.shot("tab-2x")
+        x, _y, w, h = s["shape"]
+        STILLS.append({"state": "tab", "file": name, "box": [round(x), 0, round(w), round(h - 2)], "w": round(w / 2), "h": round((h - 2) / 2),
+                       "zoom": 2.0, "notch": "none", "row": "P1", "screen": screen_now(), "notch_h": (s.get("screen") or {}).get("bar")})
+        (smoke.out / "notch-stills.json").write_text(json.dumps(STILLS, indent=1), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001  (a picture for the page; no row depends on it)
+        print(f"tab still: {type(e).__name__}: {e}", flush=True)
+    finally:
+        c.quit()
+        smoke.sweep()
 
 
 def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> None:
-    c = Ctx(smoke, module, "notch-sim", "sim-" + SIM, template)
+    # The island twice as large, its page zoomed twice (YMIR_NOTCH_SCALE): the pictures of this launch hold 2
+    # pixels per point of the island. The sizes below are the island's own points (pixels / 2).
+    Z = 2
+    c = Ctx(smoke, module, "notch-sim", "sim-" + SIM, template, zoom=Z)
     (c.h.dir / "notch.json").write_text(json.dumps({"intro": True}), encoding="utf-8")     # the card is row S4's
     c.start()
     wait(lambda: c.mode() == "pill", 30, 0.5)
     t = c.threads()
     c.away()
-    front("com.apple.finder")
+    finder()
     held: Dict[str, Any] = {}
+
+    def pt(s: Dict[str, Any]) -> List[float]:
+        """The shape's width and height in the island's own points."""
+        return [s["shape"][2] / Z, (s["shape"][3] - 2) / Z]
 
     def n1(r: NRow) -> None:
         s = c.st()
-        r.log(f"screen for the pictures of this launch [points wide, points high, pixels per point]: {screen_now()}")
-        r.check("the closed notch: the notch's width and two ears, as high as the notch", [185.0 + 2 * 76, 32.0], [s["shape"][2], s["shape"][3] - 2], how="self")
+        r.log(f"screen of this launch [wide, high, pixels per point]: {screen_now()}; the island is drawn {Z} times as large "
+              f"(test setting), so its pictures hold {Z} pixels per point")
+        r.check("the closed notch: the notch's width and two ears, as high as the notch", [185.0 + 2 * 76, 32.0], pt(s), how="self")
         before = c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length")
         held["work"] = c.post(t["who"], t["other"] or t["t1"], t["line"], "working")
         wait(lambda: c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length") == 1, 8)
@@ -1218,8 +1340,8 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         s = c.st()
         r.check("a new reply shows the card under the notch", True, came, how="self", carries=True,
                 control={"what": "the mode before the reply", "want": "peek", "got": "pill"})
-        r.check("the card: 48 pt under the notch, 440 pt wide", [440.0, 48.0], [s["shape"][2], s["shape"][3] - 2 - 32], how="self")
-        r.shot()
+        r.check("the card: 48 pt under the notch, 440 pt wide", [440.0, 48.0], [pt(s)[0], pt(s)[1] - 32], how="self")
+        still(c, r, "peek")
         c.until("pill", 14)
     row(c, "N3", n3)
 
@@ -1227,7 +1349,7 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         r.check("the right ear says 1, the left ear holds the face", ["1", 1],
                 [c.njs("document.querySelector('#notchpill .ear.r b').textContent"), c.njs("document.querySelectorAll('#notchpill .ear.l .ear-av').length")],
                 how="self", carries=True, control={"what": "the count before the reply (row N1's picture)", "want": "1", "got": ""})
-        r.shot()
+        still(c, r, "closed")
     row(c, "N2", n2)
 
     def n5(r: NRow) -> None:
@@ -1240,9 +1362,9 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         s = c.st()
         r.check("the line under the notch: the row and one input line", True, opened, how="real", carries=True,
                 control={"what": "the mode with the pointer away", "want": "strip", "got": "pill"})
-        r.check("540 pt wide", 540.0, s["shape"][2], how="self")
+        r.check("540 pt wide", 540.0, pt(s)[0], how="self")
         r.check("a recent thread from the big window is on the row", 1, c.njs("document.querySelectorAll('#notch-recent .fx').length"), how="self")
-        r.shot()
+        still(c, r, "line")
     row(c, "N5", n5, also=["N15"])
 
     def n14(r: NRow) -> None:
@@ -1252,7 +1374,7 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
               + ";t.dispatchEvent(new Event('input',{bubbles:true}));return 1})()")
         key(RETURN)
         came = wait(lambda: c.njs("(document.querySelector('.notchsent')||{}).innerText||''"), 3)
-        r.shot()
+        still(c, r, "sent")
         later = not wait(lambda: c.njs("!!document.querySelector('.notchsent')") is False, 4)
         r.check("after a send: the mark and your text in the line", True, "Sent" in str(came or ""), how="real", carries=True,
                 control={"what": "the mark 4 s later", "want": True, "got": later})
@@ -1265,12 +1387,39 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         time.sleep(1.2)
         s = c.st()
         r.check("the column with a thread", True, full, how="real", carries=True, control={"what": "the mode before the click", "want": "full", "got": "strip"})
-        r.check("540 pt wide, as tall as the screen allows (at most 900)", [540.0, min(c.H - 60, 900.0)], [s["shape"][2], s["shape"][3] - 2], how="self")
-        r.shot()
+        r.check("540 pt wide, as tall as the screen allows (at most 900)", [540.0, min(c.H / Z - 60, 900.0)], pt(s), how="self")
+        still(c, r, "column")
         key(K["1"], cmd=True)
         time.sleep(1.2)
-        r.shot("general")
+        still(c, r, "general", "general")
+        key(ESC)
+        c.until("pill", 3)
     row(c, "N7", n7)
+
+    def s1(r: NRow) -> None:
+        # The Settings pane for the page: the big window as large as the screen allows, its page zoomed 1.5 times.
+        got = c.nx("big 1.5") or {}
+        front(BUNDLE)
+        key(COMMA, cmd=True)
+        at = wait(lambda: c.h.js("location.hash") == "#settings", 4)
+        wait(lambda: c.h.js("!!document.querySelector('#settings:not([hidden]) [data-set]')"), 4)
+        time.sleep(0.8)
+        box = json.loads(c.h.js("(function(){var b=document.querySelector('#settings').getBoundingClientRect();"
+                                "return JSON.stringify([b.x,b.y,b.width,b.height,window.innerWidth,window.innerHeight])})()") or "[]")
+        big = (c.big_windows() or [{"bounds": [0, 0, 0, 0]}])[0]["bounds"]
+        r.check("Cmd-comma opens Settings in the big window (here zoomed 1.5 times for the picture)", True, bool(at) and bool(got.get("ok")), how="real")
+        name = r.shot("setting")
+        if len(box) == 6 and box[4]:
+            k = big[2] / box[4]                                     # screen points per page unit (the zoom)
+            top = big[1] + big[3] - box[5] * k                     # the page starts under the title bar
+            STILLS.append({"state": "setting", "file": name, "box": [round(big[0] + box[0] * k), round(top + box[1] * k), round(box[2] * k), round(box[3] * k)],
+                           "w": round(box[2]), "h": round(box[3]), "zoom": round(k, 3), "notch": c.notch, "row": r.name, "screen": screen_now()})
+            (c.s.out / "notch-stills.json").write_text(json.dumps(STILLS, indent=1), encoding="utf-8")
+        r.log(f"pane box in the page={box} big window={big}")
+        key(ESC)
+        c.nx("big 1")
+        finder()
+    row(c, "S1", s1)
 
     def m2(r: NRow) -> None:
         front(BUNDLE)
@@ -1283,7 +1432,7 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         r.check("with the notch on, typing in the big window lands in the big window", t["my_line"][:30], big, how="real", carries=True,
                 control={"what": "the notch's own input line", "want": t["my_line"][:30], "got": in_notch})
         c.h.js("(function(){var t=document.querySelector('#main-compose textarea');t.value='';t.dispatchEvent(new Event('input',{bubbles:true}));return 1})()")
-        front("com.apple.finder")
+        finder()
     row(c, "M2", m2)
 
     def c1(r: NRow) -> None:
@@ -1335,7 +1484,7 @@ def sim_rows(smoke: Any, module: Any, template: Optional[Path], row: Callable) -
         b = c.st()
         r.check("the shape is on its way between two states (slowed 6 times for the pictures)", True, any(mid), how="driver", carries=True,
                 control={"what": "at rest, 5 s later", "want": True, "got": bool(b.get("busy"))})
-        r.check("it ends at the column's size", [540.0, min(c.H - 60, 900.0)], [b["shape"][2], b["shape"][3] - 2], how="self")
+        r.check("it ends at the column's size", [540.0, min(c.H / Z - 60, 900.0)], pt(b), how="self")
         r.log(f"line shape {a}, column shape {b['shape']}, moving at the three pictures: {mid}")
         c.nx("mode pill")
         c.nx("scripted off")
