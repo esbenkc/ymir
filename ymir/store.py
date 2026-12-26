@@ -276,9 +276,21 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
     c.execute("PRAGMA busy_timeout=10000")
     c.execute("PRAGMA foreign_keys=ON")
     c.executescript(SCHEMA)
+    # The mark time: from here on every message of the user says how it came in (meta.via). Written once, at the
+    # first connect of a version that has the mark; a message with no mark is "older" only when made before it.
+    c.execute("INSERT OR IGNORE INTO meta(k,v) VALUES('via_since',?)", (repr(time.time()),))
     _seed(c)
     _migrate_members(c)
     return c
+
+
+def via_since(c: sqlite3.Connection) -> float:
+    """When this office began to mark how a message of the user came in (0.0 = unknown)."""
+    r = c.execute("SELECT v FROM meta WHERE k='via_since'").fetchone()
+    try:
+        return float(r[0]) if r else 0.0
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _migrate_members(c: sqlite3.Connection) -> None:
@@ -516,9 +528,15 @@ def search(c: sqlite3.Connection, q: str, limit: int = 30) -> List[Dict[str, Any
         "ORDER BY m.id DESC LIMIT ?", (q, limit))]
 
 
-def click(c: sqlite3.Connection, mid: int, action_id: str, by: str = USER, note: str = "") -> Dict[str, Any]:
+VIA = ("app", "bridge", "api", "cli")   # how a human message came in (meta.via): the user's own window; a chat the
+# office owner linked, which checks the sender itself; another local program over HTTP; the ymir command. Only the
+# first two are known to be the user. No value: the message is older than this mark.
+
+
+def click(c: sqlite3.Connection, mid: int, action_id: str, by: str = USER, note: str = "",
+          via: str = "") -> Dict[str, Any]:
     """The user pressed a button on message mid. Records the choice on mid, posts the choice next to it and queues an
-    'action' job for the message's author (agent). Returns the posted message."""
+    'action' job for the message's author (agent). Returns the posted message. via: see VIA."""
     with tx(c):
         m = get(c, mid)
         act = next((a for a in m["actions"] if a.get("id") == action_id), None)
@@ -526,10 +544,11 @@ def click(c: sqlite3.Connection, mid: int, action_id: str, by: str = USER, note:
             raise NotFound(action_id)
         if m["meta"].get("chosen"):
             raise ValueError("already chosen")
-        edit(c, mid, meta={"chosen": {"action_id": action_id, "label": act.get("label"), "at": time.time()}})
+        how = {"via": via} if via else {}
+        edit(c, mid, meta={"chosen": {"action_id": action_id, "label": act.get("label"), "at": time.time(), **how}})
         text = f"▸ {act.get('label', action_id)}" + (f"\n{note}" if note else "")
         posted = post(c, text=text, author=by, author_kind="human", parent_id=reply_parent(m),
-                      meta={"action": {"msg_id": mid, "id": action_id, "payload": act.get("payload")}},
+                      meta={"action": {"msg_id": mid, "id": action_id, "payload": act.get("payload")}, **how},
                       route_jobs=False)
         if m["author_kind"] == "agent":
             enqueue(c, m["author"], posted["id"], "action",

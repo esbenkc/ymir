@@ -32,6 +32,7 @@ class ServerCase(unittest.IsolatedAsyncioTestCase):
         self.env.start()
         for k in ("YMIR_TOKEN", "YMIR_USER", "YMIR_CEO_NAME", "YMIR_WHISPER_URL"):
             os.environ.pop(k, None)
+        server.window_reset()
         self.c = store.connect()
         self.client = TestClient(TestServer(server.make_app()))
         await self.client.start_server()
