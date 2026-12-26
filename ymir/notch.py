@@ -299,7 +299,10 @@ def _cocoa() -> Dict[str, Any]:
 
     class YmirNotchPanel(AppKit.NSPanel):
         def canBecomeKeyWindow(self) -> bool:
-            return True
+            # Only the open island takes the keyboard. The closed one must not get it back when Ymir comes to the
+            # front again (the system gives the keyboard to the window that had it last): it would swallow Cmd-Q.
+            owner = getattr(self, "owner", None)
+            return owner is None or owner.may_key()
 
         def canBecomeMainWindow(self) -> bool:
             return False
@@ -319,7 +322,8 @@ def _cocoa() -> Dict[str, Any]:
             # Both readings of the key: with Command held, `characters` is the Latin letter also on a keyboard
             # that types Cyrillic, Greek or Hebrew; `charactersIgnoringModifiers` is the letter on Dvorak.
             typed = {str(event.characters() or "").lower(), str(event.charactersIgnoringModifiers() or "").lower()}
-            if owner is not None and flags == AppKit.NSEventModifierFlagCommand and typed & {"q", "h", "w"}:
+            if owner is not None and owner.mode in ("strip", "full") and flags == AppKit.NSEventModifierFlagCommand \
+                    and typed & {"q", "h", "w"}:
                 owner.guard(owner.collapse)
                 return True
             return objc.super(YmirNotchPanel, self).performKeyEquivalent_(event)
@@ -328,8 +332,7 @@ def _cocoa() -> Dict[str, Any]:
             # A click on the island always gives it the keyboard, so Esc and Cmd-J work after any click.
             owner = getattr(self, "owner", None)
             if owner is not None and event.type() == AppKit.NSEventTypeLeftMouseDown and not self.isKeyWindow():
-                owner.remember_front()
-                self.makeKeyWindow()
+                owner.take_key()
             objc.super(YmirNotchPanel, self).sendEvent_(event)
 
     class YmirNotchDelegate(AppKit.NSObject):
@@ -442,6 +445,7 @@ class Notch:
         self.far_y: Optional[float] = None     # under this height the mouse is far from the closed island (set by place)
         self.ignoring = False                  # what the panel was last told about clicks (True = they fall through)
         self.far_n = 0
+        self.key_until = 0.0                   # until then the closed island may take the keyboard (it is about to open)
         self.last_in = False
         self.strip_want = 86.0
         self.wait_exit = False
@@ -589,7 +593,7 @@ class Notch:
             nc.addObserverForName_object_queue_usingBlock_(AppKit.NSApplicationDidChangeScreenParametersNotification,
                                                            None, main_q, lambda n: self.guard(self.place)),
             nc.addObserverForName_object_queue_usingBlock_(AppKit.NSWindowDidBecomeKeyNotification, p, main_q,
-                                                           lambda n: self.guard(self.sync_keys)),
+                                                           lambda n: self.guard(self.became_key)),
             nc.addObserverForName_object_queue_usingBlock_(AppKit.NSWindowDidResignKeyNotification, p, main_q,
                                                            lambda n: self.guard(self.sync_keys)),
         ]
@@ -1067,10 +1071,28 @@ class Notch:
             if k is not None and k is not self.panel:
                 self.prev_app, self.prev_win = None, k
 
+    def may_key(self) -> bool:
+        """The island may have the keyboard: it is open, or it was just asked to take it (a click or a key opens it)."""
+        return self.mode in ("strip", "full") or time.time() < self.key_until
+
     def take_key(self) -> None:
         if not self.panel.isKeyWindow():
             self.remember_front()
+        self.key_until = time.time() + 1.5
         self.panel.makeKeyWindow()
+
+    def drop_key(self) -> None:
+        """The closed island got the keyboard (it must not have it): hand it to the office window, else reorder."""
+        import AppKit
+        if self.panel is None or self.may_key() or not self.panel.isKeyWindow():
+            return
+        self.note("the closed island had the keyboard: handed on")
+        self.panel.makeFirstResponder_(None)
+        for w in AppKit.NSApp.orderedWindows():
+            if w is not self.panel and w.isVisible() and w.canBecomeKeyWindow():
+                w.makeKeyWindow()
+                return
+        self.ghost_reorder()
 
     def collapse(self, hand_back: bool = True) -> None:
         was_key = bool(self.panel.isKeyWindow())
@@ -1321,6 +1343,10 @@ class Notch:
         else:
             self.keys.drop(HK_TOGGLE)
             self.keys.drop(HK_LATEST)
+
+    def became_key(self) -> None:
+        self.sync_keys()
+        self.later(1.6, self.drop_key)         # still closed then: it must not keep the keyboard
 
     def sync_keys(self) -> None:
         """The island's own keys are held only while it has the keyboard. Then they work whatever the page has
