@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ymir import update
+from ymir import osdep, update
 
 
 class Feed:
@@ -252,8 +252,6 @@ class NoticeTest(Case):
         self.assertIn("https", update.fetch("file:///etc/passwd")["error"])
 
     def test_the_request_uses_the_checked_tls_settings(self) -> None:
-        from unittest import mock
-        from ymir import osdep
         seen = {}
 
         def fake(req, timeout=None, context=None):
