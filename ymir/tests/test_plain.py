@@ -101,10 +101,16 @@ class RewriteTest(PlainCase):
                          ["https://studio.example/run/7"])
         self.assertEqual(plain.dropped("26/50 pass and/or 3.5 s, e.g. now", "26/50 pass and/or 3.5 s, e.g. now"), [])
 
-    def test_3_A1d_a_lost_negation_is_seen_in_english_and_danish(self):
+    def test_3_A1d_a_lost_negation_is_seen_also_in_a_language_another_plugin_names(self):
         self.assertEqual(plain.dropped("The build did NOT pass.", "The build passed."), ["negation"])
         self.assertEqual(plain.dropped("It doesn't load.", "It loads."), ["negation"])
-        self.assertEqual(plain.dropped("Banen blev ikke godkendt.", "Banen blev godkendt."), ["negation"])
+        german = ("Die Strecke wurde nicht freigegeben.", "Die Strecke wurde freigegeben.")
+        self.assertEqual(plain.dropped(*german), [])                    # no plugin names the word: not seen
+        with mock.patch.object(plain, "call", lambda hook, *a: [["nicht", "kein", "NIE"], "odd", [""]]
+                               if hook == "plain_negations" else []):
+            self.assertEqual(plain.negation_words()[-3:], ("nicht", "kein", "nie"))
+            self.assertEqual(plain.dropped(*german), ["negation"])
+            self.assertEqual(plain.dropped("The build did NOT pass.", "The build passed."), ["negation"])
         self.assertEqual(plain.dropped("The build did NOT pass.", "The build failed."), [])
         self.assertEqual(plain.dropped("It doesn't load.", "It does not load."), [])
 

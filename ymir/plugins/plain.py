@@ -164,7 +164,16 @@ def rewrite_prompt(text: str) -> str:
 
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
-NEGATION = re.compile(r"\b(?:not|no|never|without|cannot|failed|rejected|ikke|aldrig|ingen|uden)\b|n['\u2019]t\b", re.I)
+NEGATION_WORDS = ("not", "no", "never", "without", "cannot", "failed", "rejected")
+NEGATION_TAIL = r"|n['\u2019]t\b"      # doesn't, isn't
+
+
+def negation_words() -> Tuple[str, ...]:
+    """The words that make a statement negative: the English ones, and the words that another plugin gives for the
+    other languages an office writes in (hook plain_negations() -> [words])."""
+    more = [str(w).casefold() for ws in call("plain_negations") if isinstance(ws, (list, tuple)) for w in ws
+            if str(w).strip() and len(str(w)) <= 24]
+    return NEGATION_WORDS + tuple(w for w in dict.fromkeys(more) if w not in NEGATION_WORDS)
 FILE = re.compile(r"[\w-]{2,}(?:\.[\w-]+)*\.[a-z][a-z0-9]{0,4}")
 REF = re.compile(r"#[\w-]*\w")
 WRAP = "`'\"()[]<>{},;:!?*\u201c\u201d\u2018\u2019"
@@ -201,7 +210,8 @@ def numbers(text: str) -> List[str]:
 
 
 def negations(text: str) -> int:
-    return len(NEGATION.findall(text))
+    words = "|".join(re.escape(w) for w in negation_words())
+    return len(re.findall(r"\b(?:" + words + r")\b" + NEGATION_TAIL, text, re.I))
 
 
 def dropped(original: str, rewrite: str) -> List[str]:
