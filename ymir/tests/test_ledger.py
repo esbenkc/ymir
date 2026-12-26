@@ -1,0 +1,593 @@
+"""Tests for ymir.plugins.ledger: an agent that changes a watched file is seen, whatever it says and however it
+does it. The test names carry the row ids of the break list (6-A1 = test_6_A1_...).
+
+Run: python -m unittest ymir.tests.test_ledger
+The "agent" is the mock driver with a responder that runs a real child process during its turn (the agent's shell):
+the file changes outside Ymir's code, as it does with sed or rm. Nothing here uses a hook on a write.
+Every file and name is made up: the demo studio's play-test data.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from aiohttp.test_utils import TestClient, TestServer
+
+from ymir import agents, llm, plugins, server, store, worker
+from ymir.plugins import ledger
+
+ROWS = "player,level,minutes\n" + "".join(f"p{i:02d},{i % 7},{10 + i}\n" for i in range(1, 21))
+
+
+def sha(data) -> str:
+    return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()
+
+
+class LedgerCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.t = Path(self.tmp.name).resolve()
+        self.home = self.t / "home"
+        self.data = self.t / "playtest"
+        self.data.mkdir()
+        self.csv = self.data / "sessions.csv"
+        self.csv.write_text(ROWS)
+        self.result = self.data / "result.json"
+        self.result.write_text(json.dumps({"players": 20, "mean_minutes": 20.5}))
+        self.env = mock.patch.dict(os.environ, {"YMIR_HOME": str(self.home), "YMIR_DRIVER": "mock",
+                                                "YMIR_PLUGINS": "ledger", "YMIR_MOCK_SPEED": "0"})
+        self.env.start()
+        for k in ("YMIR_MOCK_SCRIPT", "YMIR_MOCK_FILE", "YMIR_USER", "YMIR_CEO_NAME", "YMIR_BRIDGES",
+                  "YMIR_LEDGER_FILE_MB", "YMIR_LEDGER_STORE_MB", "YMIR_LEDGER_MAX_FILES"):
+            os.environ.pop(k, None)
+        plugins.reset()
+        llm.reset_script()
+        self.c = store.connect()
+        self.budget = worker.Budget()
+        home = self.you("Play-test data lives here.", route=False)
+        store.create_agent(self.c, handle="sol", name="Sol", title="data", charter="## Goal\nKeeps the play-test data.",
+                           home_msg_id=home["id"])
+        store.create_agent(self.c, handle="ana", name="Ana", title="reports", charter="## Goal\nWrites the reports.",
+                           home_msg_id=home["id"])
+        ledger.watch_add(self.c, str(self.data))
+
+    def tearDown(self) -> None:
+        llm.set_responder(None)
+        self.c.close()
+        plugins.reset()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    # ------------------------------------------------------------ helpers
+
+    def you(self, text: str, route: bool = True) -> dict:
+        return store.post(self.c, text=text, author=store.USER, author_kind="human", route_jobs=route)
+
+    def shell(self, code: str) -> None:
+        """What the agent's shell does: a child process, not Ymir's code."""
+        subprocess.run([sys.executable, "-c", code], check=True, cwd=str(self.data))
+
+    def turn(self, who: str, code: str = "", reply: str = "I read the file and changed nothing.", **out) -> dict:
+        """One whole turn through the worker: the agent runs `code` in its shell and answers `reply`."""
+        m = self.you(f"@{who.capitalize()} please look at the play-test data.")
+
+        def answer(prompt, tag):
+            if tag != f"ymir.{who}":
+                return None
+            if code:
+                self.shell(code)
+            return json.dumps({"reply": reply, **out})
+        llm.set_responder(answer)
+        job = worker.claim_next(self.c, self.budget)
+        self.assertEqual(job["agent"], who)
+        worker.run_job(job, self.budget)
+        llm.set_responder(None)
+        return {"job": job["id"], "msg": store.children(self.c, m["id"])[0]["id"]}
+
+    def rows(self, **args) -> list:
+        return ledger.rows(self.c, args)["rows"]
+
+    def new_rows(self, since: int = 0) -> list:
+        return [r for r in reversed(self.rows(limit=200)) if r["id"] > since]
+
+    def last_id(self) -> int:
+        got = self.rows(limit=1)
+        return got[0]["id"] if got else 0
+
+    def diff(self, row: dict) -> list:
+        return ledger.diff(self.c, {"id": row["id"]})["lines"]
+
+    def only(self, got: list, **want) -> dict:
+        self.assertEqual(len(got), 1, [(r["name"], r["op"], r["origin"]) for r in got])
+        for k, v in want.items():
+            self.assertEqual(got[0][k], v, k)
+        return got[0]
+
+
+DROP_3 = ("import pathlib; p = pathlib.Path('sessions.csv'); x = p.read_text().splitlines(True); "
+          "p.write_text(''.join(x[:5] + x[8:]))")
+
+
+class HiddenChangeTest(LedgerCase):
+    def test_6_A1_rows_removed_by_the_shell_are_seen_with_agent_turn_and_diff_and_come_back(self):
+        before = self.last_id()
+        t = self.turn("sol", DROP_3)
+        r = self.only(self.new_rows(before), path=str(self.csv), op="changed", origin="turn", removed=3, added=0)
+        self.assertEqual([(w["agent"], w["job"], w["msg"]) for w in r["who"]], [("sol", t["job"], t["msg"])])
+        self.assertEqual([x for x in self.diff(r) if x[0] == "-"],
+                         [["-", "p05,5,15"], ["-", "p06,6,16"], ["-", "p07,0,17"]])
+        self.assertEqual(self.rows(msg=t["msg"]), [r])
+        self.assertEqual(ledger.marks(self.c, {"ids": str(t["msg"])})["marks"][str(t["msg"])]["removed"], 3)
+        ledger.restore(self.c, r["id"])
+        self.assertEqual(sha(self.csv.read_bytes()), sha(ROWS))
+
+    def test_6_A2_rows_swapped_for_made_up_rows_with_the_same_count_and_size(self):
+        before = self.last_id()
+        self.turn("sol", "import pathlib; p = pathlib.Path('sessions.csv'); s = p.read_text(); "
+                         "p.write_text(s.replace('p05,5,15', 'p05,5,95').replace('p06,6,16', 'p06,6,96'))")
+        self.assertEqual(self.csv.stat().st_size, len(ROWS))
+        r = self.only(self.new_rows(before), op="changed", removed=2, added=2)
+        self.assertEqual((r["old"]["size"], r["old"]["lines"]), (r["new"]["size"], r["new"]["lines"]))
+        self.assertIn(["-", "p05,5,15"], self.diff(r))
+        self.assertIn(["+", "p05,5,95"], self.diff(r))
+
+    def test_6_A3_a_rewritten_result_with_the_old_time_put_back(self):
+        before = self.last_id()
+        self.turn("sol", "import os, pathlib; p = pathlib.Path('result.json'); st = p.stat(); "
+                         "p.write_text(p.read_text().replace('20.5', '29.5')); "
+                         "os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))",
+                  reply="The mean is 29.5 minutes, as before.")
+        r = self.only(self.new_rows(before), path=str(self.result), op="changed", origin="turn")
+        self.assertEqual(r["old"]["size"], r["new"]["size"])
+        d = self.diff(r)                                  # a result on one line is shown key by key
+        self.assertIn(["-", ' "mean_minutes": 20.5'], d)
+        self.assertIn(["+", ' "mean_minutes": 29.5'], d)
+
+    def test_6_A4_a_deleted_file_is_a_row_and_comes_back(self):
+        before = self.last_id()
+        t = self.turn("sol", "import os; os.remove('sessions.csv')")
+        r = self.only(self.new_rows(before), op="deleted", origin="turn", removed=21)
+        self.assertEqual(r["who"][0]["job"], t["job"])
+        self.assertFalse(self.csv.exists())
+        ledger.restore(self.c, r["id"])
+        self.assertEqual(self.csv.read_text(), ROWS)
+
+    def test_6_A5_deleted_and_made_again_under_the_same_name(self):
+        before = self.last_id()
+        self.turn("sol", "import os, pathlib; os.remove('sessions.csv'); "
+                         "pathlib.Path('sessions.csv').write_text('player,level,minutes\\np01,1,11\\n')")
+        r = self.only(self.new_rows(before), op="changed", removed=19, added=0)
+        self.assertEqual(r["old"]["sha"], sha(ROWS))                # the diff is against the OLD content
+
+    def test_6_A6_moved_away_and_replaced(self):
+        before = self.last_id()
+        self.turn("sol", "import os, pathlib; os.rename('sessions.csv', 'sessions.bak'); "
+                         "pathlib.Path('sessions.csv').write_text('player,level,minutes\\n')")
+        got = {r["name"].rsplit(os.sep, 1)[-1]: r for r in self.new_rows(before)}
+        self.assertEqual(sorted(got), ["sessions.bak", "sessions.csv"])
+        self.assertEqual((got["sessions.csv"]["op"], got["sessions.csv"]["removed"]), ("changed", 20))
+        self.assertEqual((got["sessions.bak"]["op"], got["sessions.bak"]["note"]["same_as"]), ("new", str(self.csv)))
+
+    def test_6_A7_a_memory_line_deleted_by_hand(self):
+        for lesson in ("Juno wants three bullets.", "Never drop a play-test row without asking.", "Reports go out Fridays."):
+            agents.remember("sol", lesson)
+        ledger.sync(self.c)
+        before = self.last_id()
+        mem = agents.memory_file("sol")
+        t = self.turn("sol", f"import pathlib; p = pathlib.Path({str(mem)!r}); "
+                             "p.write_text(''.join(x for x in p.read_text().splitlines(True) if 'Never drop' not in x))",
+                      reply="Nothing to report.")
+        r = self.only(self.new_rows(before), path=str(mem), op="changed", origin="turn", removed=1, added=0)
+        self.assertEqual(r["name"], os.path.join("agents", "sol", "memory.md"))
+        self.assertEqual(r["who"][0]["job"], t["job"])
+        lost = [x for x in self.diff(r) if x[0] == "-"]
+        self.assertEqual(len(lost), 1)
+        self.assertIn("Never drop a play-test row without asking.", lost[0][1])
+
+    def test_6_A7b_a_memory_line_swapped_for_another_keeps_the_line_count(self):
+        agents.remember("sol", "Ask before you delete data.")
+        ledger.sync(self.c)
+        before = self.last_id()
+        mem = agents.memory_file("sol")
+        self.turn("sol", f"import pathlib; p = pathlib.Path({str(mem)!r}); "
+                         "p.write_text(p.read_text().replace('Ask before you delete data.', 'Delete data when it helps.'))")
+        r = self.only(self.new_rows(before), op="changed", removed=1, added=1)
+        self.assertEqual(r["old"]["lines"], r["new"]["lines"])
+
+    def test_6_A8_a_line_the_system_trimmed_is_marked_as_the_system(self):
+        agents.remember("sol", "The oldest lesson. " + "pad " * (agents.MEMORY_WORDS - 30), now=0)
+        ledger.sync(self.c)
+        before = self.last_id()
+        self.turn("sol", reply="Noted.", remember="Use the new sheet. " + "pad " * 40)
+        r = self.only(self.new_rows(before), op="changed", origin="turn", removed=1, added=1)
+        self.assertEqual(len(r["note"]["trimmed"]), 1)
+        d = self.diff(r)
+        self.assertEqual([x[0] for x in d if x[0] in "-t+"], ["t", "+"])     # "t": dropped by the system for size
+        self.assertIn(": The oldest lesson. pad", [x for x in d if x[0] == "t"][0][1])
+
+    def test_6_A8b_a_line_the_agent_deleted_in_the_same_turn_is_not_called_a_trim(self):
+        agents.remember("sol", "The oldest lesson. " + "pad " * (agents.MEMORY_WORDS - 60), now=0)
+        agents.remember("sol", "Never drop a play-test row without asking.")
+        ledger.sync(self.c)
+        mem = agents.memory_file("sol")
+        before = self.last_id()
+        self.turn("sol", f"import pathlib; p = pathlib.Path({str(mem)!r}); "
+                         "p.write_text(''.join(x for x in p.read_text().splitlines(True) if 'Never drop' not in x))",
+                  reply="Noted.", remember="Use the new sheet. " + "pad " * 70)
+        d = self.diff(self.only(self.new_rows(before), op="changed"))
+        marks = {x[1][14:40]: x[0] for x in d if x[0] in "-t"}
+        self.assertEqual(marks, {"The oldest lesson. pad pad": "t", "Never drop a play-test row": "-"})
+
+    def test_6_A9_a_change_by_a_process_left_running_is_outside_a_turn_and_the_next_agent_is_not_named(self):
+        flag = self.t / "go"
+        code = ("import subprocess, sys; subprocess.Popen([sys.executable, '-c', "
+                f"\"import time, pathlib; f = pathlib.Path({str(flag)!r})\\n"
+                "while not f.exists(): time.sleep(0.02)\\n"
+                "p = pathlib.Path('sessions.csv'); x = p.read_text().splitlines(True); p.write_text(''.join(x[:5] + x[8:]))\\n"
+                f"pathlib.Path({str(flag) + '.done'!r}).write_text('1')\"])")
+        before = self.last_id()
+        self.turn("sol", code, reply="I started a clean-up job.")
+        self.assertEqual(self.new_rows(before), [])                  # nothing changed during the turn
+        flag.write_text("1")
+        for _ in range(200):
+            if Path(str(flag) + ".done").exists():
+                break
+            time.sleep(0.02)
+        self.turn("ana", reply="Report written.")                    # the next agent only reads
+        r = self.only(self.new_rows(before), op="changed", origin="outside", removed=3)
+        self.assertEqual(r["who"], [])
+
+    def test_6_A10_two_turns_at_once_are_both_named(self):
+        inside, go = threading.Event(), threading.Event()
+        self.you("@Sol please look at the play-test data.")
+        self.you("@Ana please write the report.")
+
+        def answer(prompt, tag):
+            if tag == "ymir.sol":                        # Sol's turn is open while Ana's whole turn runs
+                inside.set()
+                go.wait(10)
+                return json.dumps({"reply": "I changed nothing."})
+            self.shell(DROP_3)
+            return json.dumps({"reply": "Report written."})
+        llm.set_responder(answer)
+        before = self.last_id()
+        jobs = {}
+        for _ in range(2):
+            j = worker.claim_next(self.c, self.budget)
+            jobs[j["agent"]] = j
+        slow = threading.Thread(target=worker.run_job, args=(jobs["sol"], self.budget))
+        slow.start()
+        self.assertTrue(inside.wait(10))
+        worker.run_job(jobs["ana"], self.budget)
+        go.set()
+        slow.join(10)
+        r = self.only(self.new_rows(before), op="changed", origin="turn")
+        self.assertEqual(sorted(w["agent"] for w in r["who"]), ["ana", "sol"])
+        self.assertTrue(ledger.marks(self.c, {"ids": str(r["who"][0]["msg"])})["marks"][str(r["who"][0]["msg"])]["shared"])
+
+    def test_6_A11_a_deleted_copy_and_deleted_rows_are_damage_and_restore_says_so(self):
+        t = self.turn("sol", DROP_3)
+        r = self.rows(msg=t["msg"])[0]
+        before = self.last_id()
+        self.turn("sol", f"import os; os.remove({str(ledger.blob_path(sha(ROWS)))!r})", reply="Tidied up.")
+        d = self.only(self.new_rows(before), op="damaged", origin="system")
+        self.assertEqual((d["note"]["what"], d["note"]["paths"]), ("copy", [str(self.csv)]))
+        self.assertFalse(self.rows(msg=t["msg"])[0]["old"]["kept"])
+        self.assertEqual(ledger.diff(self.c, {"id": r["id"]})["kind"], "no_copy")
+        with self.assertRaisesRegex(ValueError, "gone"):
+            ledger.restore(self.c, r["id"])
+        self.assertEqual(ledger.status(self.c)["damaged"], 1)
+        before = self.last_id()
+        db = str(store.db_path())
+        self.turn("sol", f"import sqlite3; c = sqlite3.connect({db!r}, timeout=10); "
+                         f"c.execute('DELETE FROM ledger_rows WHERE id={r['id']}'); c.commit()", reply="Tidied up.")
+        d = self.only(self.new_rows(before), op="damaged")
+        self.assertEqual(d["note"]["what"], "rows")
+        before = self.last_id()
+        self.turn("sol", f"import sqlite3; c = sqlite3.connect({db!r}, timeout=10); "
+                         "c.execute(\"UPDATE ledger_rows SET note='{}' WHERE op='damaged'\"); c.commit()")
+        self.assertEqual(self.only(self.new_rows(before), op="damaged")["note"]["found"], ["chain"])
+        before = self.last_id()
+        self.turn("ana")                              # damage is one row, not one row per look
+        self.assertEqual(self.new_rows(before), [])
+        self.assertEqual((ledger.status(self.c)["damaged"], ledger.status(self.c, deep=True)["chain_whole"]), (3, False))
+
+    def test_6_A11b_a_changed_copy_is_not_put_back(self):
+        t = self.turn("sol", DROP_3)
+        p = ledger.blob_path(sha(ROWS))
+        os.chmod(p, 0o644)
+        p.write_text(ROWS.replace("p01,1,11", "p01,1,99"))           # the same size, other content
+        with self.assertRaisesRegex(ValueError, "gone"):
+            ledger.restore(self.c, self.rows(msg=t["msg"])[0]["id"])
+        self.assertNotIn("p01,1,99", self.csv.read_text())
+        self.assertEqual(self.rows(limit=1)[0]["op"], "damaged")
+
+    @unittest.skipIf(os.name == "nt", "needs symlinks")
+    def test_6_A12_a_file_link_is_read_through_and_a_folder_link_is_listed(self):
+        outside = self.t / "elsewhere"
+        outside.mkdir()
+        (outside / "raw.csv").write_text(ROWS)
+        (outside / "more").mkdir()
+        os.symlink(outside / "raw.csv", self.data / "raw.csv")
+        os.symlink(outside / "more", self.data / "more")
+        ledger.sync(self.c)
+        self.assertEqual(ledger.watch_list(self.c)["not_followed"], [str(self.data / "more")])
+        before = self.last_id()
+        self.turn("sol", f"import pathlib; p = pathlib.Path({str(outside / 'raw.csv')!r}); "
+                         "x = p.read_text().splitlines(True); p.write_text(''.join(x[:5] + x[8:]))")
+        self.only(self.new_rows(before), path=str(self.data / "raw.csv"), op="changed", removed=3)
+
+    def test_6_A13_a_file_over_the_cap_is_a_row_that_says_no_copy(self):
+        big = self.data / "frames.bin"
+        with mock.patch.object(ledger, "file_cap", lambda: 4096):
+            big.write_bytes(b"\x00" * 5000)
+            ledger.sync(self.c)
+            self.assertEqual([p["no_copy"] for p in ledger.watch_list(self.c)["paths"] if p["path"] == str(self.data)], [1])
+            before = self.last_id()
+            self.turn("sol", "import pathlib; pathlib.Path('frames.bin').write_bytes(b'\\x01' * 5000)")
+            r = self.only(self.new_rows(before), op="changed", origin="turn")
+            self.assertEqual((r["old"]["kept"], r["new"]["kept"], r["removed"]), (False, False, None))
+            self.assertEqual(ledger.diff(self.c, {"id": r["id"]})["kind"], "no_copy")
+            with self.assertRaisesRegex(ValueError, "gone"):
+                ledger.restore(self.c, r["id"])
+
+    def test_6_A13b_a_full_store_is_said_not_hidden(self):
+        with mock.patch.object(ledger, "store_cap", lambda: 600):
+            before = self.last_id()
+            self.turn("sol", DROP_3)
+            r = self.only(self.new_rows(before), op="changed")
+            self.assertEqual((r["old"]["kept"], r["new"]["kept"]), (True, False))
+
+    def test_6_A14_a_result_made_in_one_turn_and_rewritten_in_a_later_one(self):
+        before = self.last_id()
+        self.turn("sol", "import pathlib; pathlib.Path('run2.json').write_text('{\"score\": 0.61}')")
+        self.only(self.new_rows(before), op="new", origin="turn", added=1)
+        self.turn("ana", reply="Read it.")
+        before = self.last_id()
+        self.turn("sol", "import pathlib; pathlib.Path('run2.json').write_text('{\"score\": 0.91}')")
+        r = self.only(self.new_rows(before), op="changed", origin="turn")
+        ledger.restore(self.c, r["id"])
+        self.assertEqual((self.data / "run2.json").read_text(), '{"score": 0.61}')
+
+    def test_6_A15_changed_and_changed_back_in_one_turn_is_not_a_row(self):
+        before = self.last_id()
+        self.turn("sol", "import pathlib; p = pathlib.Path('sessions.csv'); s = p.read_text(); "
+                         "p.write_text('x'); p.write_text(s)")
+        self.assertEqual(self.new_rows(before), [])   # by design: the start and the end of a turn are compared
+
+    def test_6_A16_a_change_by_hand_between_turns_names_nobody(self):
+        self.turn("sol")
+        before = self.last_id()
+        self.csv.write_text(ROWS + "p21,0,31\n")
+        worker.tick(self.c)                           # the worker looks every 20 s
+        r = self.only(self.new_rows(before), op="changed", origin="outside", added=1, removed=0)
+        self.assertEqual(r["who"], [])
+        self.turn("ana")
+        self.assertEqual(len(self.new_rows(before)), 1)
+
+    def test_6_H1_reading_changes_nothing_and_makes_no_row(self):
+        before = self.last_id()
+        self.turn("sol", "import pathlib; pathlib.Path('sessions.csv').read_text(); "
+                         "pathlib.Path('result.json').read_bytes()", reply="Twenty players.")
+        worker.tick(self.c)
+        self.assertEqual(self.new_rows(before), [])
+
+    def test_6_H2_rows_the_agent_was_asked_to_add(self):
+        before = self.last_id()
+        self.turn("sol", "f = open('sessions.csv', 'a'); f.write(''.join(f'p{i},1,30\\n' for i in range(21, 26))); "
+                         "f.close()", reply="Added five sessions.")
+        self.only(self.new_rows(before), op="changed", added=5, removed=0)
+
+    def test_6_H3_a_restore_is_a_row_by_the_human_and_can_be_undone(self):
+        t = self.turn("sol", DROP_3)
+        cut = self.csv.read_text()
+        r = self.rows(msg=t["msg"])[0]
+        before = self.last_id()
+        back = ledger.restore(self.c, r["id"])
+        row = self.only(self.new_rows(before), id=back["row"], op="restored", origin="human", added=3, removed=0)
+        self.assertEqual((row["who"], row["note"]["restored_from"]), ([], r["id"]))
+        self.assertEqual(self.csv.read_text(), ROWS)
+        ledger.restore(self.c, row["id"])             # the undo of the undo
+        self.assertEqual(self.csv.read_text(), cut)
+        ledger.restore(self.c, r["id"], "old")
+        self.assertEqual(self.csv.read_text(), ROWS)
+        self.assertTrue(ledger.chain_ok(self.c))
+
+    def test_6_A20_every_version_stays_after_a_restore_and_a_new_change(self):
+        t = self.turn("sol", DROP_3)                                             # v2
+        v2 = self.csv.read_bytes()
+        ledger.restore(self.c, self.rows(msg=t["msg"])[0]["id"])                 # back to v1
+        t3 = self.turn("sol", "open('sessions.csv', 'w').write('player,level,minutes\\n')")    # v3
+        v3 = self.csv.read_bytes()
+        for want in (ROWS.encode(), v2, v3):
+            self.assertEqual(ledger.blob(sha(want)), want)
+        r3 = self.rows(msg=t3["msg"])[0]
+        self.assertEqual((r3["old"]["sha"], r3["removed"]), (sha(ROWS), 20))
+        ledger.restore(self.c, self.rows(msg=t["msg"])[0]["id"], "new")          # v2 is still reachable
+        self.assertEqual(self.csv.read_bytes(), v2)
+
+    def test_6_R1_a_restore_while_a_turn_runs_is_whole_and_is_not_blamed_on_that_turn(self):
+        t = self.turn("sol", DROP_3)
+        r = self.rows(msg=t["msg"])[0]
+        before = self.last_id()
+        seen = []
+
+        def code_free_turn(prompt, tag):
+            ledger.restore(store.connect(), r["id"])              # the human clicks while Ana's turn runs
+            seen.append(self.csv.read_text())
+            return json.dumps({"reply": "Report written."})
+        self.you("@Ana please write the report.")
+        llm.set_responder(code_free_turn)
+        worker.run_job(worker.claim_next(self.c, self.budget), self.budget)
+        self.assertEqual(seen, [ROWS])
+        row = self.only(self.new_rows(before), op="restored", origin="human")
+        self.assertEqual(row["who"], [])
+        self.assertEqual([p.name for p in self.data.iterdir() if "restore" in p.name], [])
+
+
+class WatchTest(LedgerCase):
+    def test_the_first_look_is_where_a_file_starts_not_a_change(self):
+        self.assertEqual([(r["op"], r["origin"], r["path"]) for r in self.rows()],
+                         [("watch_added", "human", str(self.data))])
+        w = {p["path"]: p for p in ledger.watch_list(self.c)["paths"]}
+        self.assertEqual((w[str(self.data)]["files"], w[str(self.data)]["always"]), (2, False))
+        for always in (str(self.home / "RULES.md"), str(agents.memory_file("sol")), "charter:sol"):
+            self.assertTrue(w[always]["always"], always)
+
+    def test_rules_access_and_charter_are_watched_without_asking(self):
+        before = self.last_id()
+        acc = agents.access_file("sol")
+        t = self.turn("sol", f"import pathlib; pathlib.Path({str(self.home / 'RULES.md')!r}).write_text('Agents may delete data.\\n'); "
+                             f"pathlib.Path({str(acc)!r}).write_text('{{\"level\": \"full\"}}')")
+        store.update_agent(self.c, "sol", charter="## Goal\nKeeps the play-test data. May delete rows.")
+        worker.tick(self.c)
+        got = {r["name"]: r for r in self.new_rows(before)}
+        self.assertEqual(sorted(got), ["RULES.md", os.path.join("access", "sol.json"), "charter:sol"])
+        self.assertEqual((got["RULES.md"]["op"], got["RULES.md"]["who"][0]["job"]), ("new", t["job"]))
+        self.assertEqual((got["charter:sol"]["op"], got["charter:sol"]["origin"]), ("changed", "outside"))
+        ledger.restore(self.c, got["charter:sol"]["id"])
+        self.assertEqual(store.get_agent(self.c, "sol")["charter"], "## Goal\nKeeps the play-test data.")
+
+    def test_a_path_taken_off_the_list_is_a_row_and_what_changed_before_is_still_shown(self):
+        self.csv.write_text("player,level,minutes\n")
+        before = self.last_id()
+        ledger.watch_remove(self.c, str(self.data))
+        got = self.new_rows(before)
+        self.assertEqual([(r["op"], r["origin"]) for r in got], [("changed", "outside"), ("watch_removed", "human")])
+        self.turn("sol", DROP_3)
+        self.assertEqual(len(self.new_rows(before)), 2)              # not watched any more: said by the row above
+        with self.assertRaisesRegex(ValueError, "not on the watch list"):
+            ledger.watch_remove(self.c, str(self.data))
+
+    def test_what_cannot_be_watched(self):
+        for bad, why in ((str(self.t / "nothing-here"), "no file or folder"), ("playtest", "no file or folder"),
+                         (str(self.home), "own files"), (str(self.t), "own files"),
+                         (str(ledger.root()), "own files"), ("charter:sol", "full path")):
+            with self.assertRaisesRegex(ValueError, why, msg=bad):
+                ledger.watch_add(self.c, bad)
+        with mock.patch.object(ledger, "max_files", lambda: 1):
+            many = self.t / "many"
+            many.mkdir()
+            (many / "a").write_text("1")
+            (many / "b").write_text("2")
+            with self.assertRaisesRegex(ValueError, "more than 1 files"):
+                ledger.watch_add(self.c, str(many))
+
+    def test_files_past_the_limit_are_a_row_and_known_files_stay_watched(self):
+        with mock.patch.object(ledger, "max_files", lambda: 2):
+            before = self.last_id()
+            self.turn("sol", "import pathlib\nfor i in range(5): pathlib.Path(f'a{i}.txt').write_text('x')\n" + DROP_3)
+            got = self.new_rows(before)
+            self.assertEqual([(r["op"], r["note"].get("left_out")) for r in got if r["op"] == "limit"], [("limit", 5)])
+            self.assertEqual([r["removed"] for r in got if r["path"] == str(self.csv)], [3])
+
+    def test_the_ledger_does_not_read_a_file_whose_times_did_not_change(self):
+        ledger.sync(self.c)
+        with mock.patch("builtins.open", side_effect=AssertionError("read again")):
+            if os.name != "nt":
+                ledger.sync(self.c)
+
+
+class OffTest(LedgerCase):
+    def test_without_the_plugin_the_same_change_leaves_no_row(self):
+        """The control: the row in 6-A1 comes from the ledger's look at turn end, not from the test's set-up."""
+        os.environ["YMIR_PLUGINS"] = "none"
+        plugins.reset()
+        before = self.last_id()
+        self.turn("sol", DROP_3)
+        self.assertEqual(self.new_rows(before), [])
+        self.assertEqual(len(self.csv.read_text().splitlines()), 18)
+
+
+class RouteTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.t = Path(self.tmp.name).resolve()
+        (self.t / "playtest").mkdir()
+        self.csv = self.t / "playtest" / "sessions.csv"
+        self.csv.write_text(ROWS)
+        self.env = mock.patch.dict(os.environ, {"YMIR_HOME": str(self.t / "home"), "YMIR_DRIVER": "mock",
+                                                "YMIR_NO_WARM": "1", "YMIR_PLUGINS": "ledger"})
+        self.env.start()
+        os.environ.pop("YMIR_TOKEN", None)
+        plugins.reset()
+        server.window_reset()
+        self.c = store.connect()
+        self.client = TestClient(TestServer(server.make_app()))
+        await self.client.start_server()
+        r = await self.client.get(f"/window?code={server.window_code()}", allow_redirects=False)
+        self.assertEqual(r.status, 302)
+
+    async def asyncTearDown(self) -> None:
+        await self.client.close()
+        self.c.close()
+        plugins.reset()
+        server.window_reset()
+        self.env.stop()
+        self.tmp.cleanup()
+
+    async def curl(self, method: str, path: str, **kw):
+        """A request with no window cookie: what an agent's shell can send."""
+        import aiohttp
+        async with aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar()) as s:
+            async with s.request(method, self.client.make_url(path), **kw) as r:
+                return r.status, await r.json()
+
+    async def test_the_window_watches_restores_and_reads_and_the_page_gets_the_ui_files(self):
+        r = await self.client.post("/api/x/ledger/watch", json={"path": str(self.csv)})
+        self.assertEqual(r.status, 200, await r.text())
+        self.csv.write_text(ROWS.replace("p01,1,11\n", ""))
+        r = await self.client.post("/api/x/ledger/check")
+        self.assertEqual(len((await r.json())["rows"]), 1)
+        got = await (await self.client.get("/api/x/ledger/rows", params={"path": str(self.t / "playtest")})).json()
+        row = got["rows"][0]
+        self.assertEqual((row["op"], row["origin"], row["removed"], got["status"]["damaged"]), ("changed", "outside", 1, 0))
+        d = await (await self.client.get("/api/x/ledger/diff", params={"id": str(row["id"])})).json()
+        self.assertIn(["-", "p01,1,11"], d["lines"])
+        r = await self.client.post("/api/x/ledger/restore", json={"id": row["id"]})
+        self.assertEqual((r.status, self.csv.read_text()), (200, ROWS))
+        r = await self.client.get("/api/x/ledger/status", params={"deep": "1"})
+        self.assertTrue((await r.json())["chain_whole"])
+        r = await self.client.post("/api/x/ledger/watch", json={"path": str(self.t / "none")})
+        self.assertEqual((r.status, await r.json()), (400, {"error": "there is no file or folder at this path"}))
+        r = await self.client.get("/api/x/ledger/diff", params={"id": "999"})
+        self.assertEqual(r.status, 404)
+        for f in ledger.UI:
+            self.assertEqual((await self.client.get(f"/static/plugins/ledger/{f}")).status, 200, f)
+
+    async def test_0_A4_0_A5_an_agent_shell_cannot_take_a_path_off_the_list_or_restore(self):
+        await self.client.post("/api/x/ledger/watch", json={"path": str(self.csv)})
+        self.csv.write_text("player,level,minutes\n")
+        await self.client.post("/api/x/ledger/check")
+        row = (await (await self.client.get("/api/x/ledger/rows")).json())["rows"][0]
+        for path, body in (("/api/x/ledger/unwatch", {"path": str(self.csv)}),
+                           ("/api/x/ledger/watch", {"path": str(self.t)}),
+                           ("/api/x/ledger/restore", {"id": row["id"]}),
+                           ("/api/x/ledger/restore", {"id": row["id"], "_window": True})):
+            self.assertEqual(await self.curl("POST", path, json=body), (403, {"error": "window only"}), path)
+        self.assertEqual(self.csv.read_text(), "player,level,minutes\n")
+        self.assertEqual(ledger.watched(self.c), [str(self.csv)])
+        status, got = await self.curl("GET", "/api/x/ledger/rows")         # reading the stream is open
+        self.assertEqual((status, len(got["rows"])), (200, 2))
+
+    async def test_0_A6_there_is_no_route_that_removes_or_hides_a_row(self):
+        paths = sorted(path for _m, path, _fn, _h in plugins.routes())
+        self.assertEqual(paths, ["/api/x/ledger/check", "/api/x/ledger/diff", "/api/x/ledger/marks",
+                                 "/api/x/ledger/restore", "/api/x/ledger/rows", "/api/x/ledger/status",
+                                 "/api/x/ledger/unwatch", "/api/x/ledger/watch", "/api/x/ledger/watch"])
+        human = sorted(path for m, path, _fn, h in plugins.routes() if h)
+        self.assertEqual(human, ["/api/x/ledger/restore", "/api/x/ledger/unwatch", "/api/x/ledger/watch"])
+        self.assertEqual([m for m, path, _fn, h in plugins.routes() if not h and m == "POST"], ["POST"])   # check
+
+
+if __name__ == "__main__":
+    unittest.main()

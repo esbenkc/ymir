@@ -1,0 +1,776 @@
+"""Ledger: a change to a watched file is a row a person can read, with who and which turn, and the old version
+can be put back.
+
+How it sees a change: it does not listen to tool calls. An agent with a shell changes a file with sed, python or rm,
+and none of that passes a hook. So the worker (outside the agent) compares every watched file at the start and at
+the end of each turn, and every 20 s between turns, by content (sha256). The bytes of each version it has seen are
+kept under YMIR_HOME/ledger/blobs/<sha256>, so an old version can be restored.
+
+What it compares: each file at the start and the end of a turn. A change that is made and undone inside one turn
+is not seen. A path that was never watched has no old copy.
+
+Always watched: each agent's memory.md and charter, ABOUT_ME.md, RULES.md and the access profiles. The human adds
+files and folders (POST /api/x/ledger/watch, app window only).
+
+Who: the turns that ran between the last look and this one. No turn ran = "outside" (nobody is named). Two turns
+ran = both are named. A memory line that the core dropped for size is marked as trimmed by the system.
+
+Limits, stated: a file over the size cap keeps its hash and line count only (the row says that no old copy was
+kept). The ledger's own files sit under the same OS user as the agents: when a kept copy or a row is gone, the next
+look writes a "damaged" row; an agent that rewrites the database file itself is not stopped.
+
+Tables: ledger_watch, ledger_state (the last seen version of each file), ledger_turns, ledger_trims, ledger_blobs,
+ledger_rows (the stream, hash-chained), ledger_meta. This plugin reads no other plugin's tables.
+"""
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import os
+import threading
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from .. import store
+from . import ensure
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS ledger_watch(path TEXT PRIMARY KEY, added REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS ledger_state(
+  path TEXT PRIMARY KEY,
+  sha TEXT NOT NULL,                    -- '' = the file is not there
+  size INTEGER NOT NULL DEFAULT 0,
+  lines INTEGER,                        -- NULL = not text
+  kept INTEGER NOT NULL DEFAULT 0,      -- 1 = the bytes of this version are in the blob folder
+  stat TEXT NOT NULL DEFAULT '',        -- size:mtime:ctime:inode at the last read (same = not read again)
+  seen REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ledger_turns(
+  job INTEGER PRIMARY KEY, agent TEXT NOT NULL, kind TEXT NOT NULL DEFAULT '', trigger_msg INTEGER, msg INTEGER,
+  started REAL NOT NULL, ended REAL, trace TEXT
+);
+CREATE TABLE IF NOT EXISTS ledger_trims(job INTEGER NOT NULL, path TEXT NOT NULL, line TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ledger_blobs(sha TEXT PRIMARY KEY, size INTEGER NOT NULL, gone INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS ledger_rows(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  path TEXT NOT NULL,
+  op TEXT NOT NULL,       -- new | changed | deleted | restored | watch_added | watch_removed | damaged | limit
+  origin TEXT NOT NULL,   -- turn | outside | human | system
+  jobs TEXT NOT NULL DEFAULT '[]',      -- the turns that ran in the window of this change (job ids)
+  old_sha TEXT NOT NULL DEFAULT '', new_sha TEXT NOT NULL DEFAULT '',
+  old_size INTEGER, new_size INTEGER, old_lines INTEGER, new_lines INTEGER,
+  added INTEGER, removed INTEGER,       -- lines; NULL = not counted (not text, or no old copy)
+  old_kept INTEGER NOT NULL DEFAULT 0, new_kept INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '{}',
+  prev TEXT NOT NULL DEFAULT '', hash TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ledger_rows_path ON ledger_rows(path, id);
+CREATE TABLE IF NOT EXISTS ledger_meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+"""
+
+STATIC = Path(__file__).parent / "ledger_ui"
+UI = ["ledger.css", "ledger.js"]
+
+MB = 1024 * 1024
+SKIP_DIRS = (".git", "node_modules", "__pycache__", ".venv")
+TEXT_MAX = 8 * MB            # larger files are not line-counted against their old version
+DIFF_LINES = 20000           # above this many lines the diff lists lost and new lines without their order
+VIEW_LINES = 400             # lines of one diff sent to the page
+VIRTUAL = "charter:"         # charter:<handle> is the charter text of an agent, kept in the database
+STALE_TURN_S = 6 * 3600
+HOLD_BYTES = 256 * MB        # bytes of changed files held in memory during one look; above it they are read again
+CHAIN_TAIL = 500             # rows whose hashes each look checks (status with deep=1 checks all)
+
+_lock = threading.Lock()
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name) or default)
+    except ValueError:
+        return default
+
+
+def file_cap() -> int:
+    """Bytes. The old copy of a larger file is not kept: its rows carry the hash and the line count only."""
+    return _env_int("YMIR_LEDGER_FILE_MB", 20) * MB
+
+
+def store_cap() -> int:
+    """Bytes of kept copies in total. When the folder is full, new versions are noted without a copy."""
+    return _env_int("YMIR_LEDGER_STORE_MB", 2000) * MB
+
+
+def max_files() -> int:
+    """Files looked at under one watched folder."""
+    return _env_int("YMIR_LEDGER_MAX_FILES", 5000)
+
+
+def root() -> Path:
+    return store.home() / "ledger"
+
+
+def blob_path(sha: str) -> Path:
+    return root() / "blobs" / sha[:2] / sha
+
+
+def head_file() -> Path:
+    return root() / "head.json"
+
+
+def _meta(c, k: str, default: str = "") -> str:
+    r = c.execute("SELECT v FROM ledger_meta WHERE k=?", (k,)).fetchone()
+    return r[0] if r else default
+
+
+def _set_meta(c, k: str, v: Any) -> None:
+    c.execute("INSERT INTO ledger_meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", (k, str(v)))
+
+
+# ---------------------------------------------------------------- what is watched
+
+def norm(path: str) -> str:
+    if str(path).startswith(VIRTUAL):
+        return str(path)
+    return os.path.abspath(os.path.expanduser(str(path)))
+
+
+def always(c) -> List[str]:
+    """Watched without asking: what steers the agents (rules, access, charters) and what they keep (memory)."""
+    home = store.home()
+    out = [str(home / "ABOUT_ME.md"), str(home / "RULES.md"), str(home / "access")]
+    for (h,) in c.execute("SELECT handle FROM agents ORDER BY handle"):
+        out.append(str(store.agent_dir(h) / "memory.md"))
+        out.append(VIRTUAL + h)
+    return out
+
+
+def watched(c) -> List[str]:
+    return [r[0] for r in c.execute("SELECT path FROM ledger_watch ORDER BY path")]
+
+
+def _inside(path: str, parent: str) -> bool:
+    return path == parent or path.startswith(parent.rstrip(os.sep) + os.sep)
+
+
+def _walk(top: str, known: Iterable[str]) -> Tuple[List[str], List[str], int]:
+    """Files under a watched folder: (files, folder links that are not followed, files left out by the limit).
+    A file that is a link is read through the link. Files the ledger already knows are never left out."""
+    files: List[str] = []
+    links: List[str] = []
+    for d, dirs, names in os.walk(top, followlinks=False):
+        for n in list(dirs):
+            if os.path.islink(os.path.join(d, n)):
+                links.append(os.path.join(d, n))
+        dirs[:] = sorted(n for n in dirs if n not in SKIP_DIRS)
+        files += [os.path.join(d, n) for n in sorted(names)]
+    cap = max_files()
+    if len(files) <= cap:
+        return files, links, 0
+    keep = set(known)
+    first = [f for f in files if f in keep]
+    rest = [f for f in files if f not in keep]
+    room = max(0, cap - len(first))
+    return first + rest[:room], links, len(rest) - room
+
+
+def _stat_key(st: os.stat_result) -> str:
+    return f"{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_ino}"
+
+
+def _count_lines(data: bytes) -> Optional[int]:
+    if len(data) > TEXT_MAX or b"\x00" in data[:8192]:
+        return None
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+
+
+def _read(c, path: str, old: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The version of one path now: {sha, size, lines, stat, data (bytes or None when over the cap)}. None = it is
+    not there. A file whose size, times and inode are what they were at the last read is not read again (the
+    change time cannot be set back with touch)."""
+    if path.startswith(VIRTUAL):
+        r = c.execute("SELECT charter FROM agents WHERE handle=?", (path[len(VIRTUAL):],)).fetchone()
+        if r is None:
+            return None
+        data = str(r[0] or "").encode("utf-8")
+        return {"sha": hashlib.sha256(data).hexdigest(), "size": len(data), "lines": _count_lines(data),
+                "stat": "", "data": data}
+    try:
+        st = os.stat(path)
+        if not os.path.isfile(path):
+            return None
+        key = _stat_key(st)
+        if old and old["sha"] and old["stat"] == key and os.name != "nt":
+            return {"sha": old["sha"], "size": old["size"], "lines": old["lines"], "stat": key, "data": None,
+                    "same": True}
+        if st.st_size > file_cap():
+            h, lines, text = hashlib.sha256(), 0, True
+            with open(path, "rb") as f:
+                for chunk in iter(lambda: f.read(MB), b""):
+                    h.update(chunk)
+                    lines += chunk.count(b"\n")
+                    text = text and b"\x00" not in chunk
+            return {"sha": h.hexdigest(), "size": st.st_size, "lines": lines if text else None, "stat": key,
+                    "data": None}
+        with open(path, "rb") as f:
+            data = f.read()
+        return {"sha": hashlib.sha256(data).hexdigest(), "size": len(data), "lines": _count_lines(data),
+                "stat": key, "data": data}
+    except OSError:
+        return None
+
+
+def scan(c, state: Dict[str, Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Any]]:
+    """Every watched path that is there now -> its version. info: not_followed (folder links), left_out {folder: n}."""
+    seen: Dict[str, Dict[str, Any]] = {}
+    info: Dict[str, Any] = {"not_followed": [], "left_out": {}}
+    own = str(root())
+    held = 0
+    for top in always(c) + watched(c):
+        if not top.startswith(VIRTUAL) and os.path.isdir(top):
+            files, links, left = _walk(top, state)
+            info["not_followed"] += links
+            if left:
+                info["left_out"][top] = left
+        else:
+            files = [top]
+        for p in files:
+            if p in seen or _inside(p, own):
+                continue
+            v = _read(c, p, state.get(p))
+            if v is not None:
+                held += len(v["data"] or b"")
+                if held > HOLD_BYTES:
+                    v["data"] = None                  # _version reads it again and checks the hash
+                seen[p] = v
+    return seen, info
+
+
+# ---------------------------------------------------------------- kept copies
+
+def _keep(c, sha: str, data: Optional[bytes]) -> int:
+    """Put one version's bytes in the blob folder (once per content). Returns 1 when a copy is there."""
+    r = c.execute("SELECT gone FROM ledger_blobs WHERE sha=?", (sha,)).fetchone()
+    if r is not None and not r[0] and blob_path(sha).is_file():
+        return 1
+    if data is None:
+        return 0
+    total = c.execute("SELECT COALESCE(SUM(size),0) FROM ledger_blobs WHERE gone=0").fetchone()[0]
+    if total + len(data) > store_cap():
+        return 0
+    p = blob_path(sha)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, p)
+    except OSError:
+        return 0
+    c.execute("INSERT INTO ledger_blobs(sha,size,gone) VALUES(?,?,0) ON CONFLICT(sha) DO UPDATE SET gone=0, size=?",
+              (sha, len(data), len(data)))
+    return 1
+
+
+def blob(sha: str) -> Optional[bytes]:
+    """The kept bytes of one version; None when the copy is gone or is not what its name says."""
+    try:
+        data = blob_path(sha).read_bytes()
+    except OSError:
+        return None
+    return data if hashlib.sha256(data).hexdigest() == sha else None
+
+
+# ---------------------------------------------------------------- the stream
+
+def _row_hash(prev: str, r: Dict[str, Any]) -> str:
+    body = json.dumps([r["ts"], r["path"], r["op"], r["origin"], r["jobs"], r["old_sha"], r["new_sha"], r["note"]],
+                      ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256((prev + body).encode("utf-8")).hexdigest()
+
+
+def _add_row(c, *, ts: float, path: str, op: str, origin: str, jobs: List[int] = (), old: Optional[Dict] = None,
+             new: Optional[Dict] = None, added: Optional[int] = None, removed: Optional[int] = None,
+             note: Optional[Dict[str, Any]] = None) -> int:
+    old, new = old or {}, new or {}
+    r = {"ts": ts, "path": path, "op": op, "origin": origin, "jobs": json.dumps(list(jobs)),
+         "old_sha": old.get("sha") or "", "new_sha": new.get("sha") or "",
+         "note": json.dumps(note or {}, ensure_ascii=False, sort_keys=True)}
+    prev = _meta(c, "head")
+    h = _row_hash(prev, r)
+    cur = c.execute(
+        "INSERT INTO ledger_rows(ts,path,op,origin,jobs,old_sha,new_sha,old_size,new_size,old_lines,new_lines,added,"
+        "removed,old_kept,new_kept,note,prev,hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (ts, path, op, origin, r["jobs"], r["old_sha"], r["new_sha"], old.get("size"), new.get("size"),
+         old.get("lines"), new.get("lines"), added, removed, int(old.get("kept") or 0), int(new.get("kept") or 0),
+         r["note"], prev, h))
+    _set_meta(c, "head", h)
+    _set_meta(c, "count", int(_meta(c, "count", "0")) + 1)
+    return int(cur.lastrowid)
+
+
+def _write_head(c) -> None:
+    """The newest row's hash and the row count, in a file next to the copies: a second place to compare with."""
+    try:
+        root().mkdir(parents=True, exist_ok=True)
+        tmp = head_file().with_suffix(".tmp")
+        tmp.write_text(json.dumps({"head": _meta(c, "head"), "count": int(_meta(c, "count", "0"))}))
+        os.replace(tmp, head_file())
+    except OSError:
+        pass
+
+
+def _damage(c, now: float) -> List[int]:
+    """Rows for what is missing in the ledger itself: a kept copy that is gone, rows that are gone or changed."""
+    out: List[int] = []
+    for sha, size in c.execute("SELECT sha,size FROM ledger_blobs WHERE gone=0").fetchall():
+        p = blob_path(sha)
+        try:
+            ok = p.stat().st_size == size
+        except OSError:
+            ok = False
+        if ok:
+            continue
+        c.execute("UPDATE ledger_blobs SET gone=1 WHERE sha=?", (sha,))
+        c.execute("UPDATE ledger_state SET kept=0 WHERE sha=?", (sha,))
+        paths = sorted({r[0] for r in c.execute(
+            "SELECT path FROM ledger_rows WHERE old_sha=? OR new_sha=? UNION SELECT path FROM ledger_state WHERE sha=?",
+            (sha, sha, sha))})
+        out.append(_add_row(c, ts=now, path=paths[0] if paths else str(p), op="damaged", origin="system",
+                            note={"what": "copy", "sha": sha, "paths": paths}))
+    n = c.execute("SELECT COUNT(*) FROM ledger_rows").fetchone()[0]
+    last = c.execute("SELECT hash FROM ledger_rows ORDER BY id DESC LIMIT 1").fetchone()
+    want_n, want_head = int(_meta(c, "count", "0")), _meta(c, "head")
+    try:
+        f = json.loads(head_file().read_text())
+        file_n, file_head = int(f.get("count", 0)), str(f.get("head", ""))
+    except (OSError, ValueError, AttributeError):
+        file_n, file_head = (want_n, want_head) if not want_n else (-1, "")
+    bad = []
+    if n != want_n or (last[0] if last else "") != want_head:
+        bad.append("rows")
+    if file_n > want_n or file_n < 0 or (file_n == want_n and file_head != want_head):
+        bad.append("head file")       # the file is written after the rows: behind them = a stop between the two
+    if not bad and not chain_ok(c, CHAIN_TAIL, int(_meta(c, "chain_from", "0"))):
+        bad.append("chain")
+    if bad:
+        # start again from what is there, so the damage is one row and not one row per look
+        _set_meta(c, "head", last[0] if last else "")
+        _set_meta(c, "count", n)
+        rid = _add_row(c, ts=now, path=str(root()), op="damaged", origin="system",
+                       note={"what": "rows", "found": bad, "rows_now": n, "rows_noted": want_n})
+        _set_meta(c, "chain_from", rid)
+        out.append(rid)
+    return out
+
+
+def chain_ok(c, last: int = 0, start: int = 0) -> bool:
+    """Every row's hash is the hash of the row before it plus its own content. last = only the newest N rows;
+    start = only rows from this id on (the row that noted the last damage)."""
+    prev = None
+    got = c.execute("SELECT * FROM (SELECT * FROM ledger_rows WHERE id>=? ORDER BY id DESC LIMIT ?) ORDER BY id",
+                    (start, last or -1)).fetchall()
+    for r in got:
+        r = dict(r)
+        if prev is not None and r["prev"] != prev:
+            return False
+        if _row_hash(r["prev"], r) != r["hash"]:
+            return False
+        prev = r["hash"]
+    return True
+
+
+def _line_counts(old: bytes, new: bytes) -> Tuple[int, int]:
+    """(lines added, lines removed) as a multiset difference: fast, and right for rows that moved."""
+    a, b = Counter(old.splitlines()), Counter(new.splitlines())
+    return sum((b - a).values()), sum((a - b).values())
+
+
+def _version(c, v: Optional[Dict[str, Any]], path: str = "") -> Dict[str, Any]:
+    """A scanned version or a state row as {sha, size, lines, kept}; the bytes go to the blob folder."""
+    if not v or not v.get("sha"):
+        return {}
+    if "data" not in v:                                   # a state row
+        return {"sha": v["sha"], "size": v["size"], "lines": v["lines"], "kept": int(v["kept"])}
+    data = v["data"]
+    if data is None and path and not path.startswith(VIRTUAL) and v["size"] <= file_cap():
+        try:
+            again = Path(path).read_bytes()
+            data = again if hashlib.sha256(again).hexdigest() == v["sha"] else None
+        except OSError:
+            data = None
+    return {"sha": v["sha"], "size": v["size"], "lines": v["lines"], "kept": _keep(c, v["sha"], data)}
+
+
+def sync(c, now: Optional[float] = None, restored: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Look at every watched path and write a row for each one that is not what it was at the last look.
+    Returns {"now", "rows": [ids]}. restored = {"path", "note"}: the change at that path is the human's restore."""
+    ensure(c, SCHEMA)
+    with _lock:
+        t0 = time.time()
+        state = {r["path"]: dict(r) for r in c.execute("SELECT * FROM ledger_state")}
+        seen, info = scan(c, state)
+        ids: List[int] = []
+        with store.tx(c):
+            now = max(now or time.time(), float(_meta(c, "last_sync", "0")) + 1e-6)
+            last = float(_meta(c, "last_sync", "0"))
+            first = not _meta(c, "installed")
+            ids += _damage(c, now)
+            state = {r["path"]: dict(r) for r in c.execute("SELECT * FROM ledger_state")}
+            base = set(json.loads(_meta(c, "baseline", "[]")))        # folders added since the last look
+            jobs = [r[0] for r in c.execute(
+                "SELECT job FROM ledger_turns WHERE started<? AND (ended IS NULL OR ended>?) ORDER BY job",
+                (now, last))]
+            who = "turn" if jobs else "outside"
+            changes: List[Dict[str, Any]] = []
+            for p in sorted(set(state) | set(seen)):
+                old, new = state.get(p), seen.get(p)
+                if old and old["seen"] > t0:          # another look (or a restore) wrote it after this one read
+                    continue
+                if new and new.get("same"):
+                    continue
+                old_sha, new_sha = (old or {}).get("sha", ""), (new or {}).get("sha", "")
+                if old_sha == new_sha:
+                    if new and old and old["stat"] != new["stat"]:
+                        c.execute("UPDATE ledger_state SET stat=?, seen=? WHERE path=?", (new["stat"], now, p))
+                    continue
+                nv = _version(c, new, p)
+                c.execute("INSERT INTO ledger_state(path,sha,size,lines,kept,stat,seen) VALUES(?,?,?,?,?,?,?) "
+                          "ON CONFLICT(path) DO UPDATE SET sha=excluded.sha, size=excluded.size, lines=excluded.lines,"
+                          " kept=excluded.kept, stat=excluded.stat, seen=excluded.seen",
+                          (p, new_sha, nv.get("size", 0), nv.get("lines"), nv.get("kept", 0),
+                           (new or {}).get("stat", ""), now))
+                if first or (old is None and any(_inside(p, b) for b in base)):
+                    continue                          # the first look at a path is where it starts, not a change
+                changes.append({"path": p, "old": _version(c, old), "new": nv,
+                                "data": (new or {}).get("data")})
+            lost = {ch["old"]["sha"]: ch["path"] for ch in changes if ch["old"].get("sha")}
+            for ch in changes:
+                old, new, p = ch["old"], ch["new"], ch["path"]
+                op = "changed" if old and new else "new" if new else "deleted"
+                mine = bool(restored) and restored["path"] == p
+                n: Dict[str, Any] = dict(restored["note"]) if mine else {}
+                added = removed = None
+                if op == "new" and lost.get(new["sha"], p) != p:
+                    n["same_as"] = lost[new["sha"]]             # a moved or copied file
+                if op == "changed" and old["kept"] and old["lines"] is not None and new["lines"] is not None:
+                    before = blob(old["sha"])
+                    after = ch["data"] if ch["data"] is not None else blob(new["sha"]) if new["kept"] else None
+                    if before is not None and after is not None:
+                        added, removed = _line_counts(before, after)
+                elif op == "new" and new["lines"] is not None:
+                    added, removed = new["lines"], 0
+                elif op == "deleted" and old["lines"] is not None:
+                    added, removed = 0, old["lines"]
+                trims = [r[0] for r in c.execute(
+                    f"SELECT line FROM ledger_trims WHERE path=? AND job IN ({','.join('?' * len(jobs)) or 'NULL'})",
+                    (p, *jobs))]
+                if trims:
+                    n["trimmed"] = trims
+                    c.execute("DELETE FROM ledger_trims WHERE path=?", (p,))
+                ids.append(_add_row(c, ts=now, path=p, op="restored" if mine else op,
+                                    origin="human" if mine else who, jobs=[] if mine else jobs,
+                                    old=old, new=new, added=added, removed=removed, note=n))
+            for top, left in info["left_out"].items():
+                if _meta(c, "limit:" + top) != str(left):
+                    _set_meta(c, "limit:" + top, left)
+                    ids.append(_add_row(c, ts=now, path=top, op="limit", origin="system",
+                                        note={"left_out": left, "max_files": max_files()}))
+            # a turn whose worker died never ends: stop naming it once its job is no longer running
+            for job, started in c.execute("SELECT job,started FROM ledger_turns WHERE ended IS NULL").fetchall():
+                r = c.execute("SELECT status FROM jobs WHERE id=?", (job,)).fetchone()
+                if r is None or r[0] != "running" or now - started > STALE_TURN_S:
+                    c.execute("UPDATE ledger_turns SET ended=? WHERE job=?", (now, job))
+            _set_meta(c, "last_sync", repr(now))
+            _set_meta(c, "installed", "1")
+            _set_meta(c, "baseline", "[]")
+            _set_meta(c, "not_followed", json.dumps(sorted(set(info["not_followed"]))))
+        if ids or not head_file().exists():
+            _write_head(c)
+        return {"now": now, "rows": ids}
+
+
+# ---------------------------------------------------------------- hooks
+
+def turn_start(c, turn: Dict[str, Any]) -> None:
+    now = sync(c)["now"]          # what changed before this turn is not this turn's
+    with store.tx(c):
+        c.execute("INSERT OR REPLACE INTO ledger_turns(job,agent,kind,trigger_msg,msg,started,ended,trace) "
+                  "VALUES(?,?,?,?,?,?,NULL,NULL)",
+                  (turn["job"], turn["agent"], turn.get("kind") or "", turn.get("trigger_msg"),
+                   turn.get("reply_msg"), now))
+
+
+def turn_end(c, turn: Dict[str, Any]) -> None:
+    ensure(c, SCHEMA)
+    c.execute("UPDATE ledger_turns SET msg=COALESCE(?,msg), trace=? WHERE job=?",
+              (turn.get("msg_id") or turn.get("reply_msg"), turn.get("trace"), turn["job"]))
+    now = sync(c)["now"]
+    c.execute("UPDATE ledger_turns SET ended=? WHERE job=?", (now, turn["job"]))
+
+
+def remembered(c, ctx: Dict[str, Any]) -> None:
+    """Lines the core dropped from a memory file for size: noted, so the diff can say that the system did it."""
+    ensure(c, SCHEMA)
+    path = str(store.agent_dir(ctx["agent"]) / "memory.md")
+    for line in ctx.get("dropped") or []:
+        c.execute("INSERT INTO ledger_trims(job,path,line) VALUES(?,?,?)", (ctx["job"]["id"], path, line))
+
+
+def tick(c) -> None:
+    sync(c)
+
+
+# ---------------------------------------------------------------- watch list
+
+def watch_add(c, path: str) -> Dict[str, Any]:
+    ensure(c, SCHEMA)
+    p = norm(path)
+    home = str(store.home())
+    if p.startswith(VIRTUAL) or not os.path.isabs(p):
+        raise ValueError("give a file or a folder as a full path")
+    if not os.path.exists(p):
+        raise ValueError("there is no file or folder at this path")
+    if _inside(p, str(root())) or _inside(home, p):
+        raise ValueError("this path holds the office's own files; pick the folder with the data")
+    if os.path.isdir(p):
+        files, _links, left = _walk(p, ())
+        if left:
+            raise ValueError(f"this folder has more than {max_files()} files; watch the folders inside it")
+    sync(c)
+    with store.tx(c):
+        if c.execute("SELECT 1 FROM ledger_watch WHERE path=?", (p,)).fetchone():
+            return watch_list(c)
+        now = time.time()
+        c.execute("INSERT INTO ledger_watch(path,added) VALUES(?,?)", (p, now))
+        _set_meta(c, "baseline", json.dumps(json.loads(_meta(c, "baseline", "[]")) + [p]))
+        _add_row(c, ts=now, path=p, op="watch_added", origin="human")
+    _write_head(c)
+    sync(c)                                   # the first look: where each file starts
+    return watch_list(c)
+
+
+def watch_remove(c, path: str) -> Dict[str, Any]:
+    ensure(c, SCHEMA)
+    p = norm(path)
+    sync(c)                                   # what changed up to now is still shown
+    with store.tx(c):
+        if not c.execute("DELETE FROM ledger_watch WHERE path=?", (p,)).rowcount:
+            raise ValueError("this path is not on the watch list")
+        keep = always(c) + watched(c)
+        for (sp,) in c.execute("SELECT path FROM ledger_state").fetchall():
+            if _inside(sp, p) and not any(_inside(sp, k) for k in keep):
+                c.execute("DELETE FROM ledger_state WHERE path=?", (sp,))
+        _add_row(c, ts=time.time(), path=p, op="watch_removed", origin="human")
+    _write_head(c)
+    return watch_list(c)
+
+
+def watch_list(c) -> Dict[str, Any]:
+    ensure(c, SCHEMA)
+    counts: Dict[str, Dict[str, int]] = {}
+    tops = [(p, True) for p in always(c)] + [(p, False) for p in watched(c)]
+    for path, size, kept, sha in c.execute("SELECT path,size,kept,sha FROM ledger_state WHERE sha<>''"):
+        for top, _ in tops:
+            if _inside(path, top):
+                d = counts.setdefault(top, {"files": 0, "bytes": 0, "no_copy": 0})
+                d["files"] += 1
+                d["bytes"] += size
+                d["no_copy"] += 0 if kept else 1
+    return {"paths": [{"path": p, "always": a, "there": p.startswith(VIRTUAL) or os.path.exists(p),
+                       **counts.get(p, {"files": 0, "bytes": 0, "no_copy": 0})} for p, a in tops],
+            "not_followed": json.loads(_meta(c, "not_followed", "[]")),
+            "file_cap_mb": file_cap() // MB, "store_cap_mb": store_cap() // MB, "max_files": max_files(),
+            "skipped_folders": list(SKIP_DIRS)}
+
+
+# ---------------------------------------------------------------- restore
+
+def restore(c, row_id: int, side: str = "old") -> Dict[str, Any]:
+    """Put the version a row names back at its path. The version that is there now stays in the ledger, so a
+    restore can be undone. The file is replaced in one step."""
+    ensure(c, SCHEMA)
+    if side not in ("old", "new"):
+        raise ValueError("side is old or new")
+    r = c.execute("SELECT * FROM ledger_rows WHERE id=?", (int(row_id),)).fetchone()
+    if r is None or r["op"] not in ("new", "changed", "deleted", "restored"):
+        raise ValueError("this row has no version to put back")
+    sha, path = r[f"{side}_sha"], r["path"]
+    if not sha:
+        raise ValueError("there was no file at this point")
+    data = blob(sha)
+    if data is None:
+        with store.tx(c):
+            if c.execute("UPDATE ledger_blobs SET gone=1 WHERE sha=? AND gone=0", (sha,)).rowcount:
+                _add_row(c, ts=time.time(), path=path, op="damaged", origin="system",
+                         note={"what": "copy", "sha": sha, "paths": [path]})
+        _write_head(c)
+        raise ValueError("the copy of this version is gone, so it cannot be put back")
+    sync(c)                                   # keep what is there now before it is replaced
+    if path.startswith(VIRTUAL):
+        store.update_agent(c, path[len(VIRTUAL):], charter=data.decode("utf-8"))
+    else:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.restore"
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    out = sync(c, restored={"path": path, "note": {"restored_from": int(row_id), "side": side}})
+    made = c.execute(f"SELECT id FROM ledger_rows WHERE op='restored' AND path=? AND id IN "
+                     f"({','.join(str(int(x)) for x in out['rows']) or 'NULL'})", (path,)).fetchone()
+    return {"ok": True, "path": path, "sha": sha, "row": made[0] if made else None}
+
+
+# ---------------------------------------------------------------- views
+
+def _short(path: str) -> str:
+    home = str(store.home())
+    return path[len(home) + 1:] if _inside(path, home) and path != home else path
+
+
+def _who(c, jobs: List[int]) -> List[Dict[str, Any]]:
+    out = []
+    for j in jobs:
+        t = c.execute("SELECT * FROM ledger_turns WHERE job=?", (j,)).fetchone()
+        if t is None:
+            continue
+        a = c.execute("SELECT name FROM agents WHERE handle=?", (t["agent"],)).fetchone()
+        out.append({"job": j, "agent": t["agent"], "name": a[0] if a else t["agent"], "kind": t["kind"],
+                    "msg": t["msg"], "trigger_msg": t["trigger_msg"], "started": t["started"], "ended": t["ended"]})
+    return out
+
+
+def _view(c, r) -> Dict[str, Any]:
+    gone = {x[0] for x in c.execute("SELECT sha FROM ledger_blobs WHERE gone=1 AND sha IN (?,?)",
+                                    (r["old_sha"], r["new_sha"]))}
+    side = lambda s: {"sha": r[f"{s}_sha"], "size": r[f"{s}_size"], "lines": r[f"{s}_lines"],     # noqa: E731
+                      "kept": bool(r[f"{s}_kept"]) and r[f"{s}_sha"] not in gone}
+    return {"id": r["id"], "ts": r["ts"], "path": r["path"], "name": _short(r["path"]), "op": r["op"],
+            "origin": r["origin"], "who": _who(c, json.loads(r["jobs"])), "old": side("old"), "new": side("new"),
+            "added": r["added"], "removed": r["removed"], "note": json.loads(r["note"])}
+
+
+def rows(c, args: Dict[str, Any]) -> Dict[str, Any]:
+    """The stream, newest first. args: before (row id), limit, path (a file or a folder), msg (a reply's id)."""
+    ensure(c, SCHEMA)
+    q, vals = "SELECT * FROM ledger_rows WHERE 1=1", []
+    if args.get("before"):
+        q += " AND id<?"
+        vals.append(int(args["before"]))
+    if args.get("path"):
+        p = norm(str(args["path"]))
+        q += " AND (path=? OR path LIKE ? ESCAPE '\\')"
+        vals += [p, p.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").rstrip(os.sep) + os.sep + "%"]
+    if args.get("msg"):
+        jobs = [r[0] for r in c.execute("SELECT job FROM ledger_turns WHERE msg=?", (int(args["msg"]),))]
+        q += " AND EXISTS (SELECT 1 FROM json_each(ledger_rows.jobs) WHERE value IN (%s))" % (
+            ",".join(str(int(j)) for j in jobs) or "NULL")
+    limit = max(1, min(int(args.get("limit") or 50), 200))
+    got = c.execute(q + " ORDER BY id DESC LIMIT ?", (*vals, limit + 1)).fetchall()
+    return {"rows": [_view(c, r) for r in got[:limit]], "more": len(got) > limit, "status": status(c)}
+
+
+def status(c, deep: bool = False) -> Dict[str, Any]:
+    ensure(c, SCHEMA)
+    n = c.execute("SELECT COUNT(*), COALESCE(SUM(size),0) FROM ledger_blobs WHERE gone=0").fetchone()
+    dmg = c.execute("SELECT COUNT(*), MAX(ts) FROM ledger_rows WHERE op='damaged'").fetchone()
+    return {"last_look": float(_meta(c, "last_sync", "0")), "files": c.execute(
+                "SELECT COUNT(*) FROM ledger_state WHERE sha<>''").fetchone()[0],
+            "copies": n[0], "copy_bytes": n[1], "store_cap_mb": store_cap() // MB, "file_cap_mb": file_cap() // MB,
+            "damaged": dmg[0], "damaged_last": dmg[1], "rows": c.execute(
+                "SELECT COUNT(*) FROM ledger_rows").fetchone()[0],
+            **({"chain_whole": chain_ok(c)} if deep else {})}
+
+
+def marks(c, args: Dict[str, Any]) -> Dict[str, Any]:
+    """Per reply id: what its turn changed, for the small mark on an agent message. args: ids = "12,15"."""
+    ensure(c, SCHEMA)
+    out: Dict[str, Any] = {}
+    for raw in str(args.get("ids") or "").split(",")[:200]:
+        if not raw.strip().isdigit():
+            continue
+        got = rows(c, {"msg": int(raw), "limit": 200})["rows"]
+        if got:
+            out[raw.strip()] = {"rows": len(got), "removed": sum(r["removed"] or 0 for r in got),
+                                "added": sum(r["added"] or 0 for r in got),
+                                "deleted": sum(r["op"] == "deleted" for r in got),
+                                "shared": any(len(r["who"]) > 1 for r in got)}
+    return {"marks": out}
+
+
+def _text(data: bytes, path: str) -> Optional[List[str]]:
+    if _count_lines(data) is None:
+        return None
+    s = data.decode("utf-8")
+    if path.endswith(".json") and s.count("\n") < 3:     # a result written on one line: show it key by key
+        try:
+            s = json.dumps(json.loads(s), ensure_ascii=False, indent=1)
+        except ValueError:
+            pass
+    return s.splitlines()
+
+
+def diff(c, args: Dict[str, Any]) -> Dict[str, Any]:
+    """One row's change as lines: [["-", text], ["+", text], [" ", text], ["@", range]]. kind: text | binary |
+    no_copy (a version was over the cap, or its copy is gone)."""
+    ensure(c, SCHEMA)
+    r = c.execute("SELECT * FROM ledger_rows WHERE id=?", (int(args.get("id") or 0),)).fetchone()
+    if r is None:
+        raise store.NotFound()
+    v = _view(c, r)
+    out: Dict[str, Any] = {"row": v, "kind": "text", "lines": [], "more": 0}
+    sides = []
+    for s in ("old", "new"):
+        sha = r[f"{s}_sha"]
+        data = b"" if not sha else blob(sha) if v[s]["kept"] else None
+        if data is None:
+            out["kind"] = "no_copy"
+            return out
+        sides.append(_text(data, r["path"]))
+    if sides[0] is None or sides[1] is None:
+        out["kind"] = "binary"
+        return out
+    a, b = sides
+    if max(len(a), len(b)) > DIFF_LINES:
+        ca, cb = Counter(a), Counter(b)
+        lines = [["-", x] for x in (ca - cb).elements()] + [["+", x] for x in (cb - ca).elements()]
+        out["unordered"] = True
+    else:
+        lines = []
+        for x in difflib.unified_diff(a, b, lineterm="", n=2):
+            if x.startswith(("---", "+++")):
+                continue
+            lines.append(["@", x] if x.startswith("@@") else [x[0], x[1:]])
+    trimmed = set(v["note"].get("trimmed") or [])
+    for ln in lines:
+        if ln[0] == "-" and ln[1] in trimmed:
+            ln[0] = "t"                                   # dropped by the system for size, not by the agent
+    out["lines"], out["more"] = lines[:VIEW_LINES], max(0, len(lines) - VIEW_LINES)
+    return out
+
+
+def _check(c, args: Dict[str, Any]) -> Dict[str, Any]:
+    return {"rows": sync(c)["rows"], "status": status(c)}
+
+
+ROUTES = [
+    ("GET", "/api/x/ledger/rows", rows),
+    ("GET", "/api/x/ledger/diff", diff),
+    ("GET", "/api/x/ledger/marks", marks),
+    ("GET", "/api/x/ledger/watch", lambda c, a: watch_list(c)),
+    ("GET", "/api/x/ledger/status", lambda c, a: status(c, deep=str(a.get("deep") or "") == "1")),
+    ("POST", "/api/x/ledger/check", _check),
+    ("POST", "/api/x/ledger/watch", lambda c, a: watch_add(c, str(a.get("path") or "")), "human"),
+    ("POST", "/api/x/ledger/unwatch", lambda c, a: watch_remove(c, str(a.get("path") or "")), "human"),
+    ("POST", "/api/x/ledger/restore", lambda c, a: restore(c, int(a.get("id") or 0), str(a.get("side") or "old")),
+     "human"),
+]
