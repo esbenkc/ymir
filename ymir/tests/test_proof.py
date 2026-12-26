@@ -604,7 +604,7 @@ class SecondCheckTest(ProofCase):
     def test_2_X3_2_X5_the_call_holds_claims_and_a_summary_and_no_file_content_or_thinking(self):
         os.environ["YMIR_PROOF_OTHER_KEY"] = "k-test"
         proof.set_settings(self.c, {"scope": "all", "on": True, "checker": "other", "cap_usd": 5})
-        calls = reads(26) + [bash(f"grep -c '{MARKER}' /studio/levels/level_01.json && echo \"{MARKER}\"", f"1\n{MARKER}")]
+        calls = reads(26) + [bash(f"grep -c '{MARKER}' /studio/levels/level_01.json", f"1\n{MARKER}")]
         msg = self.turn(self.REPLY + f" Also: the secret is not {MARKER[:5]}.", calls)
         (req,) = self.sent
         body = json.dumps(req["body"])
@@ -816,6 +816,22 @@ class LockTest(ProofCase):
         self.c.execute("UPDATE proof_turns SET calls=? WHERE msg=?", (json.dumps(old), msg))
         self.assertEqual((proof.check(self.c, msg, "other")["state"], len(self.sent)), ("private", 1))
 
+    def test_2_X10_a_shell_call_goes_only_as_a_program_that_reads_what_it_names(self):
+        """The working folder of an agent's shell lies in the office folder, so a program that reads it is private."""
+        for cmd in ("pytest -q", "git diff", "ls", "cat NOTES", "wc -l Makefile", "make test",
+                    "grep -r TODO /srv/data/public", "wc -l --files0-from=/srv/list",
+                    "/usr/local/bin/report /srv/data/public/a.csv", "cat /srv/data/public/a.csv | python3 -",
+                    "pytest -q /srv/data/public/tests", "report /srv/data/public/a.csv",      # a program not on the list
+                    "wc -l /srv/data/public/a.csv; ls", "wc -l /srv/data/public/a.csv && git status",
+                    "wc -l /srv/data/public/a.csv > /srv/out.txt", "wc -l < /srv/data/public/a.csv",
+                    "LC_ALL=C sort /srv/data/public/a.csv", "cat -", "wc -l | cat /srv/data/public/a.csv",
+                    "grep -c ok", "grep -f /srv/list /srv/data/public/a.csv", "grep -e ok raw /srv/data/public/a.csv",
+                    "grep --regexp=ok /home/user/study/raw/a.csv /srv/data/public/a.csv",
+                    "grep /home/user/study/raw/a.csv /srv/data/public/a.csv",              # a full path as the pattern
+                    "sha256sum -c /srv/sums.txt", "file -f /srv/list", "sort -T /srv/tmp /srv/data/public/a.csv",
+                    "cat /srv/data/public/a.csv | grep ok NOTES", "head -n 5 /srv/data/public/a.csv NOTES", ""):
+            self.private(bash(cmd, "12"))
+
     @unittest.skipIf(os.name == "nt", "a link needs a right that a Windows user may not have")
     def test_2_X10_a_link_into_the_private_folder(self):
         real, link = self.home.parent / "study", self.home.parent / "shared"
@@ -831,7 +847,10 @@ class LockTest(ProofCase):
         three = [self.read(f"/srv/data/public/{x}.csv") for x in "abc"]
         mcp = {"name": "mcp__files__read_file", "input": {"path": "/srv/data/public/a.csv", "lines": 40}, "result": "x"}
         turns = (three, [bash("wc -l /srv/data/public/a.csv", "12")], [mcp],
-                 [bash("grep -c 'paid in full' \"/srv/data/public/a b.csv\" | sort -n > /dev/null", "3")],
+                 [bash("grep -c 'paid in full' \"/srv/data/public/a b.csv\" | sort -n", "3")],
+                 [bash("grep -c ok /srv/data/public/a.csv", "3")], [bash("cat /srv/data/public/a.csv | wc -l", "12")],
+                 [bash("head -n 5 /srv/data/public/a.csv", "x")], [bash("jq -r .rows /srv/data/public/a.json", "12")],
+                 [bash("tail -5 /srv/data/public/a.csv | cut -d, -f 2 | sort -u", "x")],
                  [{"name": "Grep", "input": {"pattern": "~?salary", "path": "/srv/data", "glob": "*.csv"}, "result": "x"}],
                  [])                                                                    # a trace with no tool call: as before
         for n, calls in enumerate(turns, 1):

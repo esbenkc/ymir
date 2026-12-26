@@ -62,14 +62,16 @@ leaves: each path goes as file1.json, file2.md ... (the same path gets the same 
 
 The lock on the other vendor fails closed. With another vendor chosen, a turn goes to it only when every call of
 the turn names full paths outside the private folders: the office folder always, and every folder the person
-lists (private_roots). A shell turn with ~, a variable, cd, a pattern, a relative path, a script or program text
-does not go; nor does a file tool with a path that is not full, a tool the rules do not know whose input holds
+lists (private_roots). A shell call goes only when it is one of a short list of programs that read only the files
+they are given, and every file it names is a full path outside the private folders: so a test run, git, make, a
+script, ls with no folder, cat NOTES, ~, a variable, cd, a pattern or a relative path does not go. Nor does a
+file tool with a path that is not full, a tool the rules do not know whose input holds
 such a path (or that runs commands), a helper agent, or a turn with no trace. A full path is held against the
 private folders as it is written and as the file system resolves it (a link), in any case. One call that is not
 clear, and the whole turn is state "private": no request, no spend. The host's own model is not held by this. And
 YMIR_PROOF_NO_OTHER=1 switches the other vendor off for good, whatever the settings say.
-What the lock cannot see: a program that opens files it does not name (a test run, ls or git in a private working
-folder), a bare file name with no ending (cat NOTES), a tool with no path in its input, a hard link.
+What the lock cannot see: a tool (not a shell) with no path in its input, a hard link or a mount that gives a
+private file a second full path, a private folder the person did not list, and what the claim sentences say.
 
 Limits, stated: the fixed rules read words, so a claim in other words is missed; a trace is a file of the same OS
 user as the agent (its hash is in the database, a change is shown; an agent that rewrites the database is not
@@ -479,9 +481,17 @@ def parse_trace(path: str) -> Optional[List[Dict[str, Any]]]:
 # a shell or a tool would still change: ~, a variable, a pattern, an escape, program text.
 VARS = re.compile(r"[~$]|%[^%\s]+%")
 UNSURE = re.compile(r"[~$`*?\[{\\^]|%[^%\s]+%")
-NO_GO = {"cd", "pushd", "popd", "source", ".", "xargs", "find", "eval", "exec"}
-SHELLS = re.compile(r"python[\d.]*|py|node|nodejs|ruby|perl|php|sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd|deno|bun|"
-                    r"osascript")
+# Programs that read only the files they are given and nothing from the working folder (the value: the letters of
+# short flags that break this: a list of files or of patterns from a file, a walk down a folder, a folder of its own).
+READS_ONLY_WHAT_IT_NAMES = {
+    "wc": "", "cat": "", "head": "", "tail": "", "stat": "", "file": "f", "ls": "", "sha256sum": "c", "shasum": "c",
+    "md5sum": "c", "cksum": "c", "du": "X", "nl": "", "sort": "T", "uniq": "", "cut": "", "grep": "rRfe", "egrep": "rRfe",
+    "fgrep": "rRfe", "rg": "rRfe", "jq": "fL", "diff": "", "cmp": ""}
+PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg", "jq"}       # their first word that is no flag is a pattern, not a file
+LONG_OK = {"--lines", "--bytes", "--count", "--ignore-case", "--invert-match", "--line-number", "--fixed-strings",
+           "--word-regexp", "--only-matching", "--max-count", "--no-filename", "--with-filename", "--quiet",
+           "--numeric-sort", "--reverse", "--unique", "--raw-output", "--compact-output", "--sort-keys", "--all",
+           "--human-readable", "--summarize", "--brief", "--number", "--fields", "--delimiter", "--characters"}
 RUNS = re.compile(r"bash|shell|exec|run|script|eval|terminal|command|sql|code", re.I)   # a tool that runs what it gets
 FILE_END = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,5}$")
 
@@ -508,7 +518,13 @@ def _clear_words(words: Iterable[str], full: List[str]) -> bool:
 
 
 def _clear_shell(cmd: str, full: List[str]) -> bool:
-    """A shell command whose every path is a full path, as the shell will read it (quotes joined)."""
+    """A shell command that reads only the files it names, each by a full path (kept in full). That is: one
+    program of READS_ONLY_WHAT_IT_NAMES, called by its bare name, or a pipe of such programs; no other shell sign
+    (; && || < > & and brackets); every flag a short one without a letter that breaks the rule, or one of LONG_OK,
+    and with no path in it; every other word a plain number or a full path, as the shell reads it (quotes
+    joined). The first such word of a PATTERN_FIRST program is its pattern and no file (a full path there is
+    held as a file all the same). The first program of a pipe names one file or more: it does not read stdin or
+    the working folder."""
     if UNSURE.search(cmd):
         return False
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
@@ -518,9 +534,39 @@ def _clear_shell(cmd: str, full: List[str]) -> bool:
         words = list(lex)
     except ValueError:
         return False
-    if any(w in NO_GO or SHELLS.fullmatch(_prog(w).lower()) for w in words):
-        return False
-    return _clear_words(words, full)
+    segs: List[List[str]] = [[]]
+    for w in words:
+        if w == "|":
+            segs.append([])
+        elif not w.strip("();<>|&"):
+            return False                          # chained, sent to a file, in the background, in brackets
+        else:
+            segs[-1].append(w)
+    for n, seg in enumerate(segs):
+        prog = _prog(seg[0]) if seg and "/" not in seg[0] and "\\" not in seg[0] else ""
+        if prog not in READS_ONLY_WHAT_IT_NAMES:
+            return False
+        rest, flags = [], True
+        for a in seg[1:]:
+            if flags and a == "--":
+                flags = False
+            elif flags and a.startswith("--"):
+                if a.split("=")[0] not in LONG_OK or "/" in a or "\\" in a:
+                    return False
+            elif flags and a.startswith("-") and a != "-" and not re.fullmatch(r"-\d+", a):
+                if set(a) & set(READS_ONLY_WHAT_IT_NAMES[prog]) or "/" in a or "\\" in a:
+                    return False
+            else:
+                rest.append(a)
+        if prog in PATTERN_FIRST and rest:
+            if _rooted(rest[0]):
+                full.append(rest[0])
+            rest = rest[1:]
+        files = [a for a in rest if not re.fullmatch(r"[+-]?\d+", a)]
+        if not all(_rooted(a) for a in files) or (n == 0 and not files):
+            return False
+        full += files
+    return True
 
 
 def _clear_input(v: Any, full: List[str], key: str = "") -> bool:
