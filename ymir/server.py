@@ -587,7 +587,8 @@ async def h_static(req: web.Request) -> web.StreamResponse:
     rel = req.match_info.get("path", "")
     parts = rel.split("/", 2)
     if parts[0] == "plugins":                # static/plugins/<name>/<file>: a file of that plugin's STATIC folder
-        found = plugins.static_file(parts[1], parts[2]) if len(parts) == 3 else None
+        found = (plugins.static_file(parts[1], parts[2]) if len(parts) == 3    # static/plugins/<file>: a shared one
+                 else plugins.shared_file(parts[1]) if len(parts) == 2 else None)
         if found is None:
             raise web.HTTPNotFound()
         resp = text_file(req, found) or web.FileResponse(found)

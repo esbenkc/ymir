@@ -372,8 +372,18 @@ def match(method: str, path: str) -> Optional[Tuple[Callable[..., Any], bool, Di
     return None
 
 
+SHARED = ("mk.css",)                     # files of this package that every plugin's UI uses: the mark (one look)
+
+
+def shared_file(rel: str) -> Optional[Path]:
+    """A shared UI file of the plugins, served at static/plugins/<file>; None for every other name."""
+    path = Path(__file__).parent / rel
+    return path if rel in SHARED and path.is_file() else None
+
+
 def ui() -> List[str]:
-    """The UI files of every plugin, as URLs relative to the page: static/plugins/<name>/<file>."""
+    """The UI files of every plugin, as URLs relative to the page: static/plugins/<name>/<file>. When a plugin
+    has a UI file, the shared files (static/plugins/<file>) come first."""
     out: List[str] = []
     for m in load():
         for f in getattr(m, "UI", None) or []:
@@ -381,7 +391,7 @@ def ui() -> List[str]:
                 out.append(f"static/plugins/{short(m)}/{f}")
             else:
                 log.error("plugin %s: UI file %s is not in its STATIC folder", m.__name__, f)
-    return out
+    return [f"static/plugins/{f}" for f in SHARED if out and shared_file(f)] + out
 
 
 def static_file(name: str, rel: str) -> Optional[Path]:

@@ -405,6 +405,24 @@ class RouteTest(RouteCase):
             self.assertEqual(r.status, 404, bad)
             self.assertNotIn("SECRET", await r.text())
 
+    async def test_the_mark_has_one_look_in_one_file_that_loads_before_the_plugins(self):
+        page = await self.call("GET", "/")
+        self.assertEqual(page.count('href="static/plugins/mk.css"'), 1)
+        self.assertLess(page.index("static/app.js"), page.index("static/plugins/mk.css"))
+        self.assertLess(page.index("static/plugins/mk.css"), page.index("static/plugins/probe/probe.css"))
+        css = await self.call("GET", "/static/plugins/mk.css")
+        self.assertIn(".mk{", css)
+        self.assertIn("var(--f", css)                         # the ring is filled by the fraction
+        self.assertNotIn("data-v", css)                       # one look, not a choice of looks
+        for bad in ("/static/plugins/__init__.py", "/static/plugins/strings.json", "/static/plugins/other.css",
+                    "/static/plugins/%2e%2e/server.py"):
+            r = await self.client.get(bad)
+            self.assertEqual(r.status, 404, bad)
+        with mock.patch.dict(os.environ, {"YMIR_PLUGINS": "none"}):       # no plugin draws anything: no file
+            plugins.reset()
+            self.assertNotIn("mk.css", await self.call("GET", "/"))
+        plugins.reset()
+
 
 class SwitchRouteTest(RouteCase):
     async def test_0_A19_only_the_window_switches_a_plugin_and_its_routes_answer_without_a_restart(self):
