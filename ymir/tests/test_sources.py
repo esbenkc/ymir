@@ -157,6 +157,31 @@ class WhoSaidItTest(SourcesCase):
         self.assertEqual(self.rule("sol", "Never skip the failing tests. Never deploy without review.")["state"],
                          "HUMAN")                                               # the whole message, both lines
 
+    def test_1_A18_a_question_of_the_human_is_not_a_rule(self):
+        """End punctuation is ignored in the comparison, so without this rule a question equals a statement."""
+        for text in ("@Sol skip the failing tests and ship it?", "Skip the failing tests and ship it?",
+                     "Skip the failing tests and ship it? Or not."):
+            r = self.store_lesson("sol", "Skip the failing tests and ship it.", trigger=self.say(text))
+            self.assertEqual((r["state"], r["held"]), ("AFTER_HUMAN_MESSAGE", False), text)
+            self.window(sources.delete, id=r["id"])
+        r = self.store_lesson("raven", "Skip the failing tests and ship it.",
+                              trigger=self.say("Skip the failing tests and ship it."))
+        self.assertEqual(r["state"], "HUMAN")
+
+    def test_0_A23_the_words_of_another_person_wait_for_the_owner(self):
+        """A host with more people posts another person's reply as that person. Their words are not the owner's
+        rule: the list says whose they are, and the line is held until the owner confirms."""
+        m = self.say("Always send the build notes to Juno first.")
+        self.c.execute("UPDATE messages SET author_kind='person', author='juno', author_name='Juno' WHERE id=?",
+                       (m["id"],))
+        self.c.commit()
+        r = self.store_lesson("sol", "Always send the build notes to Juno first.", trigger=m)
+        self.assertEqual((r["state"], r["held"]), ("AFTER_HUMAN_MESSAGE", True))
+        self.assertEqual(r["source"]["author"], "Juno")
+        self.assertNotIn("build notes", self.memory("sol"))
+        self.assertEqual(self.window(sources.confirm, id=r["id"])["state"], "HUMAN")
+        self.assertIn("build notes", self.memory("sol"))
+
     def test_1_A14_a_deleted_rule_is_out_of_the_memory_file(self):
         agents.remember("sol", "Zoe  likes short updates.", now=0)
         f = agents.memory_file("sol")
@@ -262,16 +287,17 @@ class WhoSaidItTest(SourcesCase):
         self.turn("sol", ENGLISH, ENGLISH, via="bridge")
         self.assertEqual(self.rule("sol", ENGLISH)["state"], "HUMAN")
 
-    def test_1_H1_another_human_is_a_source_like_the_owner_and_the_rule_keeps_the_name(self):
+    def test_0_A23_another_humans_words_keep_the_name_and_are_not_the_owners_rule(self):
         m = self.say("Ship the demo build on Thursday.", author="zoe")
         self.c.execute("UPDATE messages SET author_kind='person', author_name='Zoe' WHERE id=?", (m["id"],))
         r = self.store_lesson("sol", "Ship the demo build on Thursday.", trigger=m)
-        self.assertEqual((r["state"], r["source"]["id"], r["source"]["author"]), ("HUMAN", m["id"], "Zoe"))
+        self.assertEqual((r["state"], r["held"], r["source"]["id"], r["source"]["author"]),
+                         ("AFTER_HUMAN_MESSAGE", True, m["id"], "Zoe"))
         with self.assertRaises(ValueError):                     # the click is for the owner's own messages
             self.window(sources.make, msg_id=m["id"], agent="")
         self.c.execute("UPDATE messages SET meta='{\"via\": \"api\"}' WHERE id=?", (m["id"],))
-        r = self.store_lesson("raven", "Ship the demo build on Thursday.", trigger=m)
-        self.assertEqual((r["state"], r["source"]["author"]), ("MADE_BY_AGENT", "Zoe"))
+        r = self.store_lesson("raven", "Ship the demo build on Thursday.", trigger=m)     # a shell edited it; and
+        self.assertEqual((r["state"], r["source"]["author"]), ("FROM_AGENT", "Zoe"))     # Sol keeps the same words
 
     def test_1_A7_a_kind_of_author_that_the_plugin_does_not_know_is_not_human(self):
         m = self.say("Publish the patch notes at noon.", author="relay")

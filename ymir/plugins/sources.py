@@ -52,6 +52,7 @@ NOT_HUMAN = (BY_AGENT, OUTSIDE, FROM_AGENT)     # a rule in one of these has no 
 UNCONFIRMED = NOT_HUMAN + (AFTER_HUMAN,)
 
 HUMAN_KINDS = ("human", "person")  # the office owner; another human (a host may have this kind). No other kind counts
+OWNER_KIND = "human"               # the office owner; only the owner's own words are a rule with no confirm
 QUOTE_WORDS = 3                   # a quote needs one sentence of at least this many words
 RUN_WORDS = 6                     # this many words in a row from another agent's message = its words
 SEEN_WORDS = 4                    # a rule shorter than this is not looked for in charters and the rules file
@@ -114,7 +115,10 @@ def norm(text: str) -> str:
 
 def is_quote(lesson: str, message: str) -> bool:
     """True when the lesson IS the whole message (3 words or more). One sentence or one list item of a longer
-    message is not: which part to keep was the agent's choice. @names at the start of the message are ignored."""
+    message is not: which part to keep was the agent's choice. @names at the start of the message are ignored.
+    A message with a question mark is never a quote: the human asked, the human did not rule."""
+    if "?" in str(message):              # a question is not a rule: "ship it?" must not become "Ship it."
+        return False
     mine = norm(lesson)
     whole = (norm(message), norm(_MENTION.sub("", str(message).strip() + " ")))
     return len(mine.split()) >= QUOTE_WORDS and mine in whole
@@ -302,7 +306,10 @@ def classify(c, agent: str, lesson: str, trigger: Optional[Dict[str, Any]]) -> D
         out.update(source_msg=now["id"], source_text=now["text"], source_via=(now.get("meta") or {}).get("via") or "",
                    source_author=_author(now))
     if human and is_quote(lesson, now["text"]):
-        out["state"] = HUMAN
+        if now.get("author_kind") == OWNER_KIND:
+            out["state"] = HUMAN
+        else:                            # another person's words (a host with more people): the list says whose,
+            out.update(state=AFTER_HUMAN, held=1)        # and the rule waits for the office owner's confirm
         return out
     other = bool(now) and now.get("author_kind") == "agent" and now.get("author") != agent
     if _others_key(c, agent, norm(lesson)) or (other and not now["deleted"] and repeats(lesson, now["text"])):
