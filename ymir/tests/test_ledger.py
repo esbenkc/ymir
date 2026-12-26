@@ -681,7 +681,7 @@ class WhoTest(LedgerCase):
         r = self.only(self.new_rows(before), op="changed", removed=3)
         self.assertEqual([w["job"] for w in r["who"]], [t["job"]])            # the turn that ran in the window
 
-    def test_a_copy_overwritten_with_other_bytes_of_the_same_size_is_damage_at_the_next_look(self):
+    def test_6_A11c_a_copy_overwritten_with_other_bytes_of_the_same_size_is_damage_at_the_next_look(self):
         t = self.turn("sol", DROP_3)
         p = ledger.blob_path(sha(ROWS))
         before = self.last_id()
