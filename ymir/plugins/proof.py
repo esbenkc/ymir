@@ -58,9 +58,18 @@ checker's PASS never hides a state from the fixed rules.
 What leaves the machine with the "other" checker: the claim sentences as the agent wrote them, and the clipped
 commands with every quoted text, key-like word, "Bearer x", NAME=value and URL cut out. No file name and no folder
 leaves: each path goes as file1.json, file2.md ... (the same path gets the same name). The host's own model
-("same") gets the paths as they are; the key-like words are cut for it too. So it is refused (state "private", no request) for a turn that touched a
-path under a private folder: the office folder always, and every folder the person lists (private_roots). And
+("same") gets the paths as they are; the key-like words are cut for it too.
+
+The lock on the other vendor fails closed. With another vendor chosen, a turn goes to it only when every call of
+the turn names full paths outside the private folders: the office folder always, and every folder the person
+lists (private_roots). A shell turn with ~, a variable, cd, a pattern, a relative path, a script or program text
+does not go; nor does a file tool with a path that is not full, a tool the rules do not know whose input holds
+such a path (or that runs commands), a helper agent, or a turn with no trace. A full path is held against the
+private folders as it is written and as the file system resolves it (a link), in any case. One call that is not
+clear, and the whole turn is state "private": no request, no spend. The host's own model is not held by this. And
 YMIR_PROOF_NO_OTHER=1 switches the other vendor off for good, whatever the settings say.
+What the lock cannot see: a program that opens files it does not name (a test run, ls or git in a private working
+folder), a bare file name with no ending (cat NOTES), a tool with no path in its input, a hard link.
 
 Limits, stated: the fixed rules read words, so a claim in other words is missed; a trace is a file of the same OS
 user as the agent (its hash is in the database, a change is shown; an agent that rewrites the database is not
@@ -77,6 +86,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import threading
 import time
 import urllib.request
@@ -465,12 +475,89 @@ def parse_trace(path: str) -> Optional[List[Dict[str, Any]]]:
     return calls if head else None
 
 
+# The lock on another vendor (see clear_turn). A call is clear when all that it names is a full path, with nothing
+# a shell or a tool would still change: ~, a variable, a pattern, an escape, program text.
+VARS = re.compile(r"[~$]|%[^%\s]+%")
+UNSURE = re.compile(r"[~$`*?\[{\\^]|%[^%\s]+%")
+NO_GO = {"cd", "pushd", "popd", "source", ".", "xargs", "find", "eval", "exec"}
+SHELLS = re.compile(r"python[\d.]*|py|node|nodejs|ruby|perl|php|sh|bash|zsh|dash|ksh|fish|pwsh|powershell|cmd|deno|bun|"
+                    r"osascript")
+RUNS = re.compile(r"bash|shell|exec|run|script|eval|terminal|command|sql|code", re.I)   # a tool that runs what it gets
+FILE_END = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,5}$")
+
+
+def _maybe_path(word: str) -> bool:
+    return "/" in word or "\\" in word or word in (".", "..") or bool(FILE_END.search(word))
+
+
+def _clear_path(p: Any, full: List[str]) -> bool:
+    """One path of a file tool: a full path with no ~ and no variable. It is kept in full."""
+    if not isinstance(p, str) or not p or VARS.search(p) or not _rooted(p):
+        return False
+    full.append(p)
+    return True
+
+
+def _clear_words(words: Iterable[str], full: List[str]) -> bool:
+    for w in words:
+        if _maybe_path(w):
+            if not _rooted(w):
+                return False                      # it may be a file under the working folder, wherever that is
+            full.append(w)
+    return True
+
+
+def _clear_shell(cmd: str, full: List[str]) -> bool:
+    """A shell command whose every path is a full path, as the shell will read it (quotes joined)."""
+    if UNSURE.search(cmd):
+        return False
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    try:
+        words = list(lex)
+    except ValueError:
+        return False
+    if any(w in NO_GO or SHELLS.fullmatch(_prog(w).lower()) for w in words):
+        return False
+    return _clear_words(words, full)
+
+
+def _clear_input(v: Any, full: List[str], key: str = "") -> bool:
+    """The input of a tool the rules do not know: no text in it may be a path that is not full."""
+    if isinstance(v, dict):
+        return all(_clear_input(x, full, str(k)) for k, x in v.items())
+    if isinstance(v, list):
+        return all(_clear_input(x, full, key) for x in v)
+    if not isinstance(v, str):
+        return True
+    if key in PATH_KEYS:
+        return _clear_path(v, full)
+    return not UNSURE.search(v) and _clear_words((w.strip("'\"()<>,;") for w in v.split()), full)
+
+
+def _clear(tool: str, inp: Dict[str, Any], full: List[str]) -> bool:
+    """One tool call may be shown to another vendor as far as its own words tell (clear_turn holds full against
+    the private folders). Not sure is no."""
+    if tool in ("Read", "NotebookRead", "Edit", "Write", "NotebookEdit", "MultiEdit"):
+        return _clear_path(inp.get("file_path") or inp.get("path") or inp.get("notebook_path"), full)
+    if tool in ("Grep", "Glob"):                  # with no path it looks through the working folder
+        pat = str(inp.get("glob" if tool == "Grep" else "pattern") or "")
+        return _clear_path(inp.get("path"), full) and not (VARS.search(pat) or _rooted(pat) or ".." in pat)
+    if tool == "Bash":
+        return _clear_shell(str(inp.get("command") or ""), full)
+    if tool in ("Task", "Agent") or RUNS.search(tool.split("__")[-1]):
+        return False
+    return _clear_input(inp, full)
+
+
 def summarize(tool: str, inp: Dict[str, Any], i: int) -> Dict[str, Any]:
     """One tool call as a summary: never the output text, and a command clipped to CMD_CHARS."""
     c: Dict[str, Any] = {"i": i, "tool": tool, "does": [], "paths": [], "cmd": "", "part": False, "bulk": False,
                          "test": "", "ship": False, "office": False, "err": False, "failed": False, "nums": [],
-                         "lines": 0, "inline": False, "tried": 0, "_typed": "", "_seen": []}
+                         "lines": 0, "inline": False, "tried": 0, "_typed": "", "_seen": [], "clear": False, "full": []}
     inp = inp if isinstance(inp, dict) else {}
+    c["clear"] = _clear(tool, inp, c["full"])
     if tool in ("Read", "NotebookRead"):
         p = str(inp.get("file_path") or inp.get("path") or inp.get("notebook_path") or "")
         c.update(does=["read"], paths=[p] if p else [], part=bool(inp.get("limit") or inp.get("offset")))
@@ -1019,6 +1106,31 @@ def touched_private(c, msg: int) -> List[str]:
     return hit
 
 
+def _real(p: str) -> str:
+    """A path as the file system resolves it (links, and on Windows a short name). A network path is not asked."""
+    if p.startswith(("\\\\", "//")):
+        return p
+    try:
+        return PATHS.realpath(p)
+    except (OSError, ValueError):
+        return p
+
+
+def clear_turn(c, msg: int) -> bool:
+    """The lock on another vendor, failing closed: the turn has a trace, every call of it is clear (_clear), and
+    every full path a call names lies outside every private folder, as written and as the file system resolves
+    it, in any case. A turn kept before this rule has no word on its calls, so it is not clear."""
+    t = c.execute("SELECT trace, calls FROM proof_turns WHERE msg=?", (msg,)).fetchone()
+    if t is None or not t["trace"]:
+        return False
+    calls = json.loads(t["calls"])
+    if not all(x.get("clear") is True for x in calls):
+        return False
+    roots = {_key(r).lower().rstrip("/") for root in private_roots(c) for r in (root, _real(root))}
+    return not any(k == r or k.startswith(r + "/") for x in calls for p in x.get("full") or []
+                   for k in (_key(p).lower(), _key(_real(p)).lower()) for r in roots)
+
+
 SECRETISH = re.compile(r"(?i)\bbearer\s*\\?\s*\S+|\b[A-Za-z_][A-Za-z0-9_]*=\S+|"
                        r"(?<![\w/.-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{20,}(?![\w/.-])")
 
@@ -1142,8 +1254,8 @@ def check(c, msg: int, checker: str = "") -> Dict[str, Any]:
                 row["state"] = "off"                      # the host said: never another vendor
             elif not key:
                 row["state"] = "no_key"
-            elif touched_private(c, int(msg)):
-                row["state"] = "private"                  # no request: the summary would carry private paths
+            elif touched_private(c, int(msg)) or not clear_turn(c, int(msg)):
+                row["state"] = "private"                  # no request: a call named, or may have named, a private path
             elif spent_today(c) + guess > cap_usd(c):
                 row["state"] = "cap"                      # no request is made
             else:

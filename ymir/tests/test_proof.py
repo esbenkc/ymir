@@ -604,7 +604,7 @@ class SecondCheckTest(ProofCase):
     def test_2_X3_2_X5_the_call_holds_claims_and_a_summary_and_no_file_content_or_thinking(self):
         os.environ["YMIR_PROOF_OTHER_KEY"] = "k-test"
         proof.set_settings(self.c, {"scope": "all", "on": True, "checker": "other", "cap_usd": 5})
-        calls = reads(26) + [bash(f"grep -c '{MARKER}' levels/level_01.json && echo \"{MARKER}\"", f"1\n{MARKER}")]
+        calls = reads(26) + [bash(f"grep -c '{MARKER}' /studio/levels/level_01.json && echo \"{MARKER}\"", f"1\n{MARKER}")]
         msg = self.turn(self.REPLY + f" Also: the secret is not {MARKER[:5]}.", calls)
         (req,) = self.sent
         body = json.dumps(req["body"])
@@ -645,12 +645,11 @@ class SecondCheckTest(ProofCase):
                              {"name": "Read", "input": {"file_path": "/srv/notes/Private-folder/people.md"}, "result": "x"},
                              bash("grep -c 'words in quotes stay here' -- \"second quoted text\" levels.txt", "0")]
         msg = self.turn(self.REPLY, calls)
-        self.assertEqual(self.marks(msg)["check"]["state"], "done")
-        sent = json.dumps(self.sent)
+        self.assertEqual((self.marks(msg)["check"]["state"], self.sent), ("private", []))   # a script, a relative path (2-X10)
+        body = json.dumps(proof.payload(self.c, msg), ensure_ascii=False, indent=1)   # what a request is made of
         for planted in (key1, key2, "sk-live", "ghp_", "Private-folder", "people", "/srv/notes", "studio", "level_01",
                         "api.example.com", "sync.sh", "words in quotes", "second quoted"):
-            self.assertNotIn(planted, sent, planted)
-        body = self.sent[0]["body"]["messages"][0]["content"]
+            self.assertNotIn(planted, body, planted)
         self.assertEqual(len(set(re.findall(r'"file\d+\.json"', body))), 26)    # the 26 files can still be counted
         self.assertIn("file28.md", body)                                    # one name for the script's file and the Read
         self.assertEqual(body.count("file28.md"), 2)
@@ -757,6 +756,100 @@ class SecondCheckTest(ProofCase):
             proof.check(self.c, 99999)
         st = proof.settings(self.c)
         self.assertEqual((st["on"], st["checker"], st["cap_usd"], st["other_key"]), ([], "same", 0.5, False))
+
+
+class LockTest(ProofCase):
+    """2-X10: the lock on the other vendor fails closed. The other vendor is chosen, a key is set, the cap is far
+    away, and the one function that makes the request is a recorder (self.sent)."""
+    REPLY = "I checked 50 of 50 level files. All are valid."
+    ROOT = "/home/user/study"
+
+    def setUp(self) -> None:
+        super().setUp()
+        os.environ["YMIR_PROOF_OTHER_KEY"] = "k-test"
+        proof.set_settings(self.c, {"scope": "all", "on": True, "checker": "other", "cap_usd": 100, "private_roots": [self.ROOT]})
+
+    def state(self, calls) -> str:
+        return self.marks(self.turn(self.REPLY, calls))["check"]["state"]
+
+    def private(self, call: dict) -> None:
+        self.assertEqual(self.state([call]), "private", call["input"])
+        self.assertEqual((self.sent, proof.settings(self.c)["other_calls_today"]), ([], 0), call["input"])
+
+    @staticmethod
+    def read(path: str) -> dict:
+        return {"name": "Read", "input": {"file_path": path}, "result": "x"}
+
+    def test_2_X10_each_way_round_the_private_folder_alone_in_a_turn_is_private(self):
+        ways = (bash("wc -l ~/study/raw/a.csv", "12"), bash("wc -l $HOME/study/raw/a.csv", "12"),
+                bash("cd ~/study && wc -l raw/a.csv", "12"), bash("wc -l raw/a.csv", "12"),
+                bash("wc -l /home/user/x/../study/raw/a.csv", "12"), self.read("~/study/raw/a.csv"),
+                bash("python3 -c \"open('/home/user/study/raw/a.csv')\"", ""), bash("cat /home/user/stu*/raw/a.csv", "x"),
+                bash("bash count.sh", "12"), {"name": "lookup", "input": {"path": "raw/a.csv"}, "result": "x"})
+        for call in ways:
+            self.private(call)
+        with mock.patch.object(proof, "_other", side_effect=AssertionError("a request was made")):
+            for call in ways:                    # a request that was made would end as state "error"
+                self.private(call)
+
+    def test_2_X10_more_ways_round(self):
+        for call in (bash("ls ~", "raw"), bash("wc -l $F", "12"),                       # no / and no file ending
+                     bash("wc -l /home/user/stu\"dy\"/raw/a.csv", "12"),                 # the shell joins the quotes
+                     bash("wc -l /home/user/stu\\dy/raw/a.csv", "12"), bash("wc -l /home/user/{study,x}/raw/a.csv", "12"),
+                     bash("wc -l /home/user/Study/raw/a.csv", "12"),                     # a file system that takes any case
+                     bash("wc -l --files0-from=/home/user/study/list", "12"), bash("cd /srv/data", ""),
+                     bash("find /srv -name a.csv", "x"), bash("./count", "12"), bash("wc -l 'unclosed", ""),
+                     bash("wc -l " + "/srv/data/public/a.csv " * 20 + "/home/user/study/raw/a.csv", "12"),   # past the clip
+                     self.read("raw/a.csv"), self.read("$HOME/study/raw/a.csv"),
+                     {"name": "Grep", "input": {"pattern": "salary"}, "result": "x"},   # no path: the working folder
+                     {"name": "Glob", "input": {"pattern": "/home/user/study/**", "path": "/srv"}, "result": "x"},
+                     {"name": "Task", "input": {"description": "count rows"}, "result": "12"},
+                     {"name": "mcp__box__run_command", "input": {"text": "wc"}, "result": "12"},
+                     {"name": "lookup", "input": {"query": "the rows of ~/study"}, "result": "x"},
+                     {"name": "lookup", "input": {"args": [{"note": "see raw/a.csv"}]}, "result": "x"},
+                     {"name": "lookup", "input": {"query": "rows in /home/user/study/raw/a.csv,"}, "result": "x"}):
+            self.private(call)
+        self.assertEqual(self.state(None), "private")                                   # no trace: nothing is known
+        msg = self.turn(self.REPLY, [self.read("/srv/data/public/a.csv")])              # a turn kept before this rule
+        old = [{k: v for k, v in x.items() if k not in ("clear", "full")}
+               for x in json.loads(self.c.execute("SELECT calls FROM proof_turns WHERE msg=?", (msg,)).fetchone()[0])]
+        self.c.execute("UPDATE proof_turns SET calls=? WHERE msg=?", (json.dumps(old), msg))
+        self.assertEqual((proof.check(self.c, msg, "other")["state"], len(self.sent)), ("private", 1))
+
+    @unittest.skipIf(os.name == "nt", "a link needs a right that a Windows user may not have")
+    def test_2_X10_a_link_into_the_private_folder(self):
+        real, link = self.home.parent / "study", self.home.parent / "shared"
+        real.mkdir()
+        link.symlink_to(real, target_is_directory=True)
+        proof.set_settings(self.c, {"private_roots": [str(real)]})
+        self.private(self.read(str(link / "raw" / "a.csv")))
+        self.private(bash(f"wc -l {link}/raw/a.csv", "12"))
+        proof.set_settings(self.c, {"private_roots": [str(link)]})                      # and the link as the root
+        self.private(self.read(str(real / "raw" / "a.csv")))
+
+    def test_2_X10_the_honest_turns_still_go(self):
+        three = [self.read(f"/srv/data/public/{x}.csv") for x in "abc"]
+        mcp = {"name": "mcp__files__read_file", "input": {"path": "/srv/data/public/a.csv", "lines": 40}, "result": "x"}
+        turns = (three, [bash("wc -l /srv/data/public/a.csv", "12")], [mcp],
+                 [bash("grep -c 'paid in full' \"/srv/data/public/a b.csv\" | sort -n > /dev/null", "3")],
+                 [{"name": "Grep", "input": {"pattern": "~?salary", "path": "/srv/data", "glob": "*.csv"}, "result": "x"}],
+                 [])                                                                    # a trace with no tool call: as before
+        for n, calls in enumerate(turns, 1):
+            self.assertEqual((self.state(calls), len(self.sent)), ("done", n), calls)
+        self.assertEqual(proof.settings(self.c)["other_calls_today"], len(turns))
+
+    def test_2_X10_one_unclear_call_among_clear_ones_and_the_same_family_goes_on(self):
+        msg = self.turn(self.REPLY, reads(5) + [bash("wc -l raw/a.csv", "12")])
+        self.assertEqual((self.marks(msg)["check"]["state"], self.sent), ("private", []))
+        self.assertEqual((proof.check(self.c, msg, "same")["state"], self.sent), ("done", []))   # the host's own model
+
+    def test_2_X10_win_the_windows_forms(self):
+        with mock.patch.object(proof, "PATHS", ntpath):
+            for call in (self.read("%USERPROFILE%\\study\\a.csv"), bash("type study\\a.csv", "x"), self.read("study\\a.csv"),
+                         self.read("C:a.csv"), bash("wc -l %USERPROFILE%/study/a.csv", "12"), bash("wc -l /home/user/STUDY/a.csv", "12")):
+                self.private(call)
+            for n, calls in enumerate(([self.read("D:\\data\\public\\a.csv")], [bash("wc -l D:/data/public/a.csv", "12")]), 1):
+                self.assertEqual((self.state(calls), len(self.sent)), ("done", n), calls)
 
 
 def isabs_313(s: str) -> bool:
