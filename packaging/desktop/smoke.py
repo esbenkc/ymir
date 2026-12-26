@@ -955,6 +955,33 @@ class Smoke:
         h.quit()
         self.after_quit(port)
         self.sweep()
+
+        def live(r: Row) -> None:
+            """The packaged app asks the PUBLIC feed over TLS. The other update rows use a feed on this machine over
+            plain http, so they never made a TLS call; a packaged Python with no list of certificate authorities
+            passed them and failed every real check."""
+            (h.dir / "update.json").unlink(missing_ok=True)      # the answer kept from the offline start says nothing here
+            st3 = h.start({"YMIR_UPDATE_FEED": None})
+            r.check("the window loaded", True, st3["loaded"])
+            wait(lambda: "update check" in h.new_log(), 60, 0.5)
+            lines = [ln for ln in h.new_log().splitlines() if "update check" in ln]
+            try:
+                kept = json.loads((h.dir / "update.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                kept = {}
+            answer = str(kept.get("latest") or kept.get("error") or "")
+            r.log("app log: " + " | ".join(lines))
+            r.log(f"update.json: feed={kept.get('feed')} latest={kept.get('latest')} error={kept.get('error')}")
+            r.log("a version, 'no release (404)' or an HTTP status all mean that the TLS connection to GitHub worked; "
+                  "a certificate error or a connection error fails this row")
+            r.check("the app asked the public feed", "https://api.github.com/repos/esbenkc/ymir/releases/latest", kept.get("feed"))
+            r.check("the answer came over TLS", True,
+                    bool(kept.get("latest")) or answer.startswith("no release (404)") or answer.startswith("HTTP "))
+            r.check("no certificate error in the log", 0, sum("CERTIFICATE" in ln or "SSL" in ln for ln in lines))
+        self.row("update-live", live)
+        h.quit()
+        self.after_quit(port)
+        self.sweep()
         self.row("B7", b7)                    # last: it installs a second copy, and no app may run while it does
         self.sweep()
 

@@ -153,16 +153,24 @@ class CliTest(unittest.TestCase):
         have = [f for f in osdep.CA_FILES if os.path.isfile(f)]
         if not have:
             self.skipTest("this system keeps its certificate authorities somewhere else")
+        clean = {k: v for k, v in os.environ.items() if k not in ("SSL_CERT_FILE", "SSL_CERT_DIR")}
         empty = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         self.assertEqual(empty.cert_store_stats()["x509_ca"], 0)
-        with mock.patch.object(osdep, "_tls", []), mock.patch("ssl.create_default_context", return_value=empty):
+        with mock.patch.object(osdep, "_tls", []), mock.patch("ssl.create_default_context", return_value=empty), \
+                mock.patch.dict(os.environ, clean, clear=True):
             ctx = osdep.tls_context()
         self.assertIs(ctx, empty)
         self.assertGreater(ctx.cert_store_stats()["x509_ca"], 10)
         self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(ctx.check_hostname)
+        # nothing to load: the list stays empty, so the call fails closed
         with mock.patch.object(osdep, "_tls", []), mock.patch("ssl.create_default_context", return_value=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)), \
-                mock.patch.object(osdep, "CA_FILES", ("/nonexistent/ca.pem",)):
-            self.assertEqual(osdep.tls_context().cert_store_stats()["x509_ca"], 0)     # nothing to load: the call fails closed
+                mock.patch.object(osdep, "CA_FILES", ("/nonexistent/ca.pem",)), mock.patch.dict(os.environ, clean, clear=True):
+            self.assertEqual(osdep.tls_context().cert_store_stats()["x509_ca"], 0)
+        # your own list (SSL_CERT_FILE) is not widened with the system's
+        with mock.patch.object(osdep, "_tls", []), mock.patch("ssl.create_default_context", return_value=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)), \
+                mock.patch.dict(os.environ, {**clean, "SSL_CERT_FILE": "/nonexistent/mine.pem"}, clear=True):
+            self.assertEqual(osdep.tls_context().cert_store_stats()["x509_ca"], 0)
 
     def test_bash_rules_get_a_powershell_twin_on_windows_only(self):
         rules = ["Bash(ymir post:*)", "Read", "Bash"]

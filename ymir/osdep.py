@@ -186,13 +186,13 @@ def tls_context() -> Any:
     """The TLS settings for an HTTPS call: Python's own, certificate and host name checks on.
 
     The packaged app carries no list of certificate authorities. Its Python then looks where the BUILD machine kept
-    that list, finds nothing on your computer, and every HTTPS call fails. So when Python's list is empty, the
-    system's own file is loaded (macOS: /etc/ssl/cert.pem). SSL_CERT_FILE and SSL_CERT_DIR still win: Python reads
-    them first. On Windows Python reads the system's store itself."""
+    that list, finds nothing on your computer, and every HTTPS call fails. So the system's own file is loaded in
+    addition to Python's list (macOS: /etc/ssl/cert.pem): authorities the system trusts anyway. Not when
+    SSL_CERT_FILE or SSL_CERT_DIR is set: then the list is yours. On Windows Python reads the system's store itself."""
     if not _tls:
         import ssl
         ctx = ssl.create_default_context()
-        if not WINDOWS and not ctx.cert_store_stats().get("x509_ca"):
+        if not WINDOWS and not os.environ.get("SSL_CERT_FILE") and not os.environ.get("SSL_CERT_DIR"):
             for f in CA_FILES:
                 if os.path.isfile(f):
                     try:
