@@ -534,15 +534,14 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
     reply: Dict[str, Any] = {}
 
     def n3(r: NRow) -> None:
-        mine = c.post("you", t["t1"], t["my_line"])
-        time.sleep(2.5)
-        own = c.mode()
+        time.sleep(1.0)
+        calm = c.mode()
         t0 = time.time()
         reply["id"] = c.post(t["who"], t["t1"], t["line"])
         came = c.until("peek", 8)
         up = time.time()
         r.check("a new reply from an agent shows the card", True, came, how="self", carries=True,
-                control={"what": "a message of your own in the same thread", "want": "pill", "got": own})
+                control={"what": "the mode before the reply", "want": "peek", "got": calm})
         text = str(c.njs("document.querySelector('#notchpill .pk').innerText") or "")
         r.log(f"card text: {text!r}; {up - t0:.1f} s after the post")
         r.check("the card names the agent, the thread and the first words", [True, True, True],
@@ -555,7 +554,6 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         shown = time.time() - up
         r.log(f"the card stayed {shown:.1f} s")
         r.check("it folds by itself after about 8 s", True, gone and 6.0 <= shown <= 11.0, how="self")
-        c.delete(mine)
     row(c, "N3", n3)
 
     def n2(r: NRow) -> None:

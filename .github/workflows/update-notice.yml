@@ -1,0 +1,56 @@
+name: Update notice
+
+# Does a PUBLISHED Mac app show the "newer version" notice? Started by hand (Actions, Run workflow), before and
+# after a release is published. It downloads the released .dmg of `from`, starts that app twice with a bare
+# environment and writes what it showed (packaging/desktop/update_notice.py). It builds nothing and changes nothing.
+#   feed = local   a server on the runner answers as the public feed will after the release of `expect`
+#   feed = real    the app asks the public feed itself (run this after `expect` is published)
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: The published version to start (its Mac arm64 download)
+        default: "0.1.0"
+      expect:
+        description: The version its notice must name
+        default: "0.1.1"
+      feed:
+        description: local (before the release) or real (after it)
+        type: choice
+        options: [local, real]
+        default: local
+
+permissions:
+  contents: read
+
+jobs:
+  notice:
+    name: ${{ inputs.from }} sees ${{ inputs.expect }} (${{ inputs.feed }} feed)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: The published download, put in place as its user does
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "v${{ inputs.from }}" --repo "$GITHUB_REPOSITORY" --pattern "Ymir-${{ inputs.from }}-mac-arm64.dmg" --dir dl
+          shasum -a 256 dl/*.dmg
+          hdiutil attach dl/*.dmg -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mnt"
+          mkdir -p "$RUNNER_TEMP/Applications"
+          ditto "$RUNNER_TEMP/mnt/Ymir.app" "$RUNNER_TEMP/Applications/Ymir.app"
+          hdiutil detach "$RUNNER_TEMP/mnt"
+      - name: Start it twice and read the notice
+        run: |
+          python packaging/desktop/update_notice.py --app "$RUNNER_TEMP/Applications/Ymir.app" --feed "${{ inputs.feed }}" \
+            --expect "${{ inputs.expect }}" --from-version "${{ inputs.from }}" --out out/update
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: update-${{ inputs.from }}-${{ inputs.expect }}-${{ inputs.feed }}
+          path: out/update
+          retention-days: 30
