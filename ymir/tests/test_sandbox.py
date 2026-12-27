@@ -152,6 +152,11 @@ class IsolationTest(unittest.TestCase):
     def test_ancestors_metadata_only(self):
         # R's normalizePath and /bin/sh need this; listing or reading a parent must still fail.
         (self.home / "secret").write_text("outside")
+        (self.home / ".ssh").mkdir()
+        (self.home / ".ssh" / "id").write_text("outside")
+        code, result = sandbox.execute(self.root, "stat ../.ssh; stat ../.ssh/id")
+        self.assertNotEqual(code, 0, result)
+        self.assertIn("not permitted", result)
         code, result = sandbox.execute(self.root, """python3 -c 'import os,pathlib; [os.lstat(p) for p in pathlib.Path.cwd().parents]; print("ok")'""")
         self.assertEqual(code, 0, result)
         for cmd in ("ls ..", "cat ../secret", "ls /Users", "touch ../x"):
