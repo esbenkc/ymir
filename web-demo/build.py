@@ -1,6 +1,12 @@
 """python web-demo/build.py existing-public new-stage"""
-import sys, shutil, json, re
+import hashlib
+import json
+import re
+import shutil
+import sys
+from html import escape
 from pathlib import Path
+
 src,out=map(Path,sys.argv[1:])
 here=Path(__file__).parent
 app=Path('ymir/static')
@@ -13,7 +19,8 @@ assert '/Users/' not in raw and '/tmp/' not in raw
 # Store each unique version once. Rebuild lists from their original ordering.
 pool={}
 def ref(m):
-    if not m:return None
+    if not m:
+        return None
     return pool.setdefault(json.dumps(m,separators=(',',':')),len(pool))
 for frame in frames:
     for d in frame['lists'].values():
@@ -37,7 +44,7 @@ html=re.sub(r'<link rel="manifest".*?>','',html)
 html=html.replace('<head>','''<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; frame-src 'self' about:; connect-src 'none'; form-action 'none'; base-uri 'none'">''')
 html=html.replace('</head>','<link rel="stylesheet" href="player.css"></head>').replace('<body>', '<body>'+(here/'controls.html').read_text())
 assert 'id="tour"' in html
-from html import escape
+
 js=js.replace("if (location.hash === hash) route();","demoHash=hash; route();").replace("else location.hash = hash;","").replace('let hs = location.hash','let hs = demoHash')
 js=js.replace('if (d.ymirWidget === "h")', 'if (d.ymirWidget === "tap") cue(1); else if (d.ymirWidget === "h")')
 js=js.replace('if (text && m) widgetAsk(f, m, text);','if (text && m && [11,28].includes(stepIndex)) show(stepIndex+1);')
@@ -67,7 +74,8 @@ page=(src/'index.html').read_text()
 page=page[:page.index('<section class="scroller"')]+host+page[page.index('<div class="steps"'):]
 page=page[:page.index('var game=$(".game")')]+ 'var sc=$("#day");\n'+page[page.index('var dock=$(".dock")'):]
 (out/'index.html').write_text(page)
-import hashlib
+
+
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 manifest=json.loads((src.parent/'code-sources.json').read_text())
 manifest['juno']={'source':'ymir/demo/story.json','sha256':sha(Path('ymir/demo/story.json')),'files':{str(p.relative_to(out)):sha(p) for p in sorted(demo.iterdir())},'homepage':sha(out/'index.html')}

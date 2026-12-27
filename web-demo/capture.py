@@ -1,6 +1,8 @@
 """Run from repo root via python -m web-demo.capture, in a fresh mock office."""
-import json, os
+import json
+import os
 from pathlib import Path
+
 from ymir import demo
 
 original = demo.Player.step
