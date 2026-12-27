@@ -640,7 +640,7 @@ class Smoke:
                 started = [p for p in run(["ps", "-axo", "pid=,command="]).stdout.splitlines() if str(copy) in p]
                 r.log(f"dialog=see the picture; Gatekeeper's own verdict (spctl): {(verdict.stdout + verdict.stderr).strip()}")
                 r.log(f"the app started by itself: {bool(started)}")
-                signed = os.environ.get("HAS_APPLE_NOTARY") == "true"
+                signed = os.environ.get("RELEASE_BUILD") == "true"
                 r.check("Gatekeeper's verdict on this build" + ("" if signed else " (unsigned)"),
                         "accepted" if signed else "rejected", "accepted" if verdict.returncode == 0 else "rejected")
                 for p in started:

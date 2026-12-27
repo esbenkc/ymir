@@ -17,3 +17,11 @@ class SigningScope(unittest.TestCase):
                 self.assertIn("env.RELEASE_BUILD == 'true'", step)
         self.assertIn('test -n "$identity"', build)
         self.assertIn('xcrun stapler validate "$f"', build)
+
+    def test_gatekeeper_matches_release_job(self):
+        root = Path(__file__).resolve().parents[2]
+        smoke = (root / "packaging/desktop/smoke.py").read_text()
+        workflow = (root / ".github/workflows/desktop.yml").read_text()
+        self.assertIn('signed = os.environ.get("RELEASE_BUILD") == "true"', smoke)
+        self.assertNotIn("RELEASE_BUILD:", workflow.split("\n  proof:")[1])
+        self.assertIn('"accepted" if signed else "rejected"', smoke)

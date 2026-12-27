@@ -87,12 +87,30 @@ def windows(pid: Optional[int] = None) -> List[Dict[str, Any]]:
     out = []
     for w in Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID) or []:
         b = w.get("kCGWindowBounds", {})
-        d = {"owner": str(w.get("kCGWindowOwnerName", "")), "pid": int(w.get("kCGWindowOwnerPID", 0)),
+        d = {"number": int(w["kCGWindowNumber"]), "owner": str(w.get("kCGWindowOwnerName", "")), "pid": int(w.get("kCGWindowOwnerPID", 0)),
              "layer": int(w.get("kCGWindowLayer", 0)),
              "bounds": [float(b.get("X", 0)), float(b.get("Y", 0)), float(b.get("Width", 0)), float(b.get("Height", 0))]}
         if pid is None or d["pid"] == pid:
             out.append(d)
     return out
+
+
+def cancel_sheet(pid: int, ids: set[int]) -> bool:
+    """A1 can lose Escape during sheet animation. Never send it to another app."""
+    def gone() -> bool:
+        return ids.isdisjoint(w["number"] for w in windows(pid))
+
+    if not ids:
+        return False
+    for _ in range(2):
+        if front_app() != BUNDLE:
+            front(BUNDLE)
+        if front_app() != BUNDLE or gone():
+            return False
+        key(ESC)
+        if wait(gone, 3):
+            return True
+    return False
 
 
 def osa(script: str) -> str:
@@ -1054,14 +1072,15 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
         box = json.loads(c.h.js("(function(){var b=document.querySelector('#main-compose .c-bar .cs-btn.icon').getBoundingClientRect();"
                                 "return JSON.stringify([b.x+b.width/2,b.y+b.height/2,window.innerHeight])})()") or "[0,0,0]")
         big = (c.big_windows() or [{"bounds": [0, 0, 0, 0]}])[0]["bounds"]
-        w0 = {(w["owner"], w["layer"], tuple(w["bounds"])) for w in windows()}
+        before_ids = {w["number"] for w in windows(c.pid)}
         click(big[0] + box[0], big[1] + big[3] - box[2] + box[1])
-        new = wait(lambda: sorted({w["owner"] for w in windows() if (w["owner"], w["layer"], tuple(w["bounds"])) not in w0 and w["bounds"][2] > 200}), 6) or []
+        new = wait(lambda: {w["number"] for w in windows(c.pid)
+                            if w["number"] not in before_ids and w["bounds"][2] > 200}, 6) or set()
         during = bool(wait(prefs.exists, 8))                         # the preferences service writes a moment later
         off_windows = len(c.notch_windows())
         r.shot("dialog", alerts=False)
-        key(ESC)
-        time.sleep(1.5)
+        closed = cancel_sheet(c.pid, new)
+        r.check("Cancel dismissed the file dialog before N17", True, closed, how="real")
         after = prefs.exists()
         r.check("notch off: the big window's attach button opens the file dialog", [0, True], [off_windows, bool(new)], how="real")
         r.check("the app's macOS preferences file is there after that dialog", True, during or after, how="read", carries=True,
