@@ -921,7 +921,22 @@ async def h_onboarding(req: web.Request) -> web.Response:
 
 async def h_update(req: web.Request) -> web.Response:
     """Is there a newer version (ymir/update.py)? Never waits for the network."""
-    return jresp(update.view())
+    from . import selfupdate
+    return jresp(dict(update.view(), installable=selfupdate.available()))
+
+
+async def h_install(req: web.Request) -> web.Response:
+    from . import selfupdate
+    body = await jbody(req)
+    version = body.get("version")
+    if req.remote not in LOOPBACK or not is_local_page(req) or not isinstance(version, str):
+        return jresp({"ok": False}, 403)
+    try:
+        ok = await asyncio.to_thread(selfupdate.install, version)
+    except Exception as error:
+        log.warning("Update failed (%s)", type(error).__name__)
+        ok = False
+    return jresp({"ok": ok})
 
 
 async def h_onboarding_do(req: web.Request) -> web.Response:
@@ -995,6 +1010,7 @@ GETS = [
     ("/api/voice", h_voice_status, True),
 ]
 POSTS = [
+    ("/api/update/install", h_install),
     ("/api/onboarding/{what}", h_onboarding_do),
     ("/api/messages", h_post), ("/api/messages/{id}/click", h_click), ("/api/messages/{id}/react", h_react),
     ("/api/messages/{id}/secret", h_secret), ("/api/upload", h_upload), ("/api/voice", h_voice),

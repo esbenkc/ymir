@@ -119,6 +119,17 @@ def package(target: str, out_dir: Path, work: Path) -> Path:
     out = (out_dir / f"Ymir-{ver}-{target}.{'exe' if target.startswith('win') else 'dmg'}").resolve()
     out.unlink(missing_ok=True)
     (windows(dist, out, ver) if target.startswith("win") else mac(dist, out))
+    import zipfile
+    bundle = dist / ("Ymir" if target.startswith("win") else "Ymir.app")
+    with zipfile.ZipFile(out.with_suffix(".zip"), "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(bundle.rglob("*")):
+            name = path.relative_to(dist).as_posix()
+            if path.is_symlink():
+                entry = zipfile.ZipInfo(name)
+                entry.external_attr = path.lstat().st_mode << 16
+                archive.writestr(entry, os.readlink(path))
+            elif path.is_file():
+                archive.write(path, name)
     print(f"built {out} ({out.stat().st_size} bytes), version {ver}", flush=True)
     return out
 
