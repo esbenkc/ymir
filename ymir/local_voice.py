@@ -73,7 +73,7 @@ class Model:
         with self.lock:
             size = (self.spec or SMALL)[1]
             info = dict(arch=self.arch, ram=self.ram, free=shutil.disk_usage(store.home()).free,
-                        required=size + GIB, chip_ok=self.arch in ("arm64", "amd64", "x86_64"))
+                        reserve=GIB, required=size + GIB, chip_ok=self.arch in ("arm64", "amd64", "x86_64"))
             if not self.spec:
                 return dict(phase="unsupported", **info)
             if not cli().is_file():

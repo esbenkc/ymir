@@ -2865,18 +2865,20 @@
       return;
     }
     const content = [heading];
+    const need = (Math.ceil(required / 1e7) / 100).toFixed(2).replace(/0$/, "") + " GB";
     const text = {
       idle:"Speak instead of typing. Ymir runs on this computer and your audio never leaves it. Keep working while it downloads.",
-      space:"Not enough free disk space. The model needs " + speechSize(required) + " free. Free up space, then try again.",
+      space:"Not enough free disk space. The model needs " + need + " free. Free up space, then try again.",
       unsupported:"This computer cannot run the speech model. It needs at least 8 GB of memory. You can hide the microphone instead.",
       error:"The download failed or the file did not pass its check. Nothing was installed. Try again.",
-      missing:"whisper-cli ✕"
+      missing:"Ymir is missing its speech engine. Reinstall Ymir, or hide the microphone."
     }[phase];
     if (text) content.push(h("p", {text}));
     if (["space","unsupported"].includes(phase)) {
       const row = (name, value, low) => h("div", {}, name, h("span", {text:value,class:low ? "short" : ""}));
       content.push(h("div", {class:"speech-spec"},
-        row("Disk", speechSize(free) + " / " + speechSize(required), free < required),
+        row("Disk", speechSize(free) + " / " + need, free < required),
+        row("", speechSize(required - speech.reserve) + " + " + speech.reserve / 2**30 + " GiB", false),
         row("Memory", ram / 2**30 + " GB / 8 GB", ram < 8 * 2**30),
         row("Chip", arch || "—", !chip_ok)));
     }

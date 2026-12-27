@@ -32,6 +32,17 @@ class LocalVoice(unittest.TestCase):
             time.sleep(0.01)
         self.fail("transfer timed out")
 
+    def test_capacity_includes_reserve(self):
+        for ram, phase, spec in [(4, "unsupported", lv.SMALL), (8, "space", lv.SMALL), (16, "space", lv.FULL)]:
+            with patch.object(lv, "hardware", return_value=("arm64", ram * lv.GIB)), \
+                    patch.object(lv.sys, "platform", "darwin"), patch.object(lv.shutil, "disk_usage") as disk:
+                disk.return_value.free = spec[1]
+                info = lv.Model().status("download")
+                self.assertEqual(info["phase"], phase)
+                self.assertEqual(info["reserve"], lv.GIB)
+                self.assertEqual(info["required"], spec[1] + lv.GIB)
+        self.fetch.assert_not_called()
+
     def test_choice(self):
         with patch.object(lv.sys, "platform", "darwin"):
             self.assertEqual(lv.select("arm64", 16 * lv.GIB), lv.FULL)
