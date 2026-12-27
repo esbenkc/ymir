@@ -102,9 +102,10 @@ class IsolationTest(unittest.TestCase):
         import uuid
         run = uuid.uuid4().hex
         with subprocess.Popen(["/bin/sh", "-c", "exec /bin/sleep 10", "YMIR_RUN=" + run],
-                              env={"YMIR_RUN": uuid.uuid4().hex}, start_new_session=True) as other:
+                              cwd=self.root, env={"YMIR_RUN": uuid.uuid4().hex}, start_new_session=True) as other:
             try:
-                sandbox._reap_detached(run)
+                self.assertIn(other.pid, sandbox._project_pids(self.root))
+                sandbox.execute(self.root, "true")
                 self.assertIsNone(other.poll())
             finally:
                 other.kill()
@@ -113,16 +114,20 @@ class IsolationTest(unittest.TestCase):
         import signal
         import time
         pidfile = self.root / "child"
-        for mode in ("exit", "stop", "timeout"):
+        for mode in ("exit", "stop", "timeout", "clean", "open"):
             with self.subTest(mode=mode):
                 pidfile.unlink(missing_ok=True)
                 program = ("import os,time; p=os.fork()\n"
                            "if not p:\n os.setsid(); open('child','w').write(str(os.getpid())); time.sleep(900)\n"
                            "while not os.path.exists('child'): time.sleep(.01)\n"
-                           + ("" if mode == "exit" else "time.sleep(900)"))
-                cmd = "python3 -c " + shlex.quote(program)
+                           + ("" if mode in ("exit", "clean", "open") else "time.sleep(900)"))
+                if mode == "open":
+                    program = program.replace("os.setsid();", "os.setsid(); f=open('held','w');").replace(
+                        "; time.sleep(900)", "; os.chdir('/usr'); time.sleep(900)")
+                prefix = f"env -i {sandbox.PYTHON}/bin/python3" if mode in ("clean", "open") else "python3"
+                cmd = prefix + " -c " + shlex.quote(program)
                 try:
-                    if mode == "exit":
+                    if mode in ("exit", "clean", "open"):
                         self.assertEqual(sandbox.execute(self.root, cmd, timeout=5)[0], 0)
                     else:
                         with self.assertRaisesRegex(RuntimeError, "Sandbox stopped"):

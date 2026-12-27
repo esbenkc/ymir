@@ -69,16 +69,37 @@ def _marked(pid, marker, buf, sysctl):
     return False
 
 
-def _reap_detached(run):
+def _project_pids(root):
+    # Host side only. Never act on a folder match alone (editors, other runs).
+    scan = subprocess.run(["/usr/sbin/lsof", "-nP", "-t", "-a", "-u", str(os.getuid()),
+                           "+D", str(root)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=10)
+    if scan.returncode not in (0, 1):
+        raise RuntimeError("Sandbox cleanup failed")
+    return {int(pid) for pid in scan.stdout.split() if pid.isdigit()}
+
+
+def _run_profile(pid, probe):
+    # Only this run may stat the empty host probe, but not its parent.
+    check = ctypes.CDLL("/usr/lib/libsandbox.dylib").sandbox_check
+    check.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int]  # variadic on arm64
+    return (check(pid, b"file-read-metadata", 1, os.fsencode(probe)) == 0
+            and check(pid, b"file-read-metadata", 1, os.fsencode(probe.parent)) == 1)
+
+
+def _reap_detached(run, root, probe):
     sysctl = ctypes.CDLL(None).sysctl
     buf = ctypes.create_string_buffer(os.sysconf("SC_ARG_MAX"))
     marker = b"YMIR_RUN=" + run.encode("ascii")
     for _ in range(4):
         found = False
+        project_ids = _project_pids(root)
         ids = subprocess.check_output(["/bin/ps", "-U", str(os.getuid()), "-o", "pid="])
         for item in ids.split():
             pid = int(item)
-            if pid > 1 and pid != os.getpid() and _marked(pid, marker, buf, sysctl):
+            if pid <= 1 or pid == os.getpid():
+                continue
+            if _marked(pid, marker, buf, sysctl) or (pid in project_ids and _run_profile(pid, probe)):
                 found = True
                 try:
                     os.kill(pid, signal.SIGKILL)
@@ -110,7 +131,10 @@ def execute(root, command, timeout=600, stopped=lambda: False):
     env = dict(YMIR_RUN=run, HOME=str(root), TMPDIR=str(root), PATH=f"{R}/Resources/bin:{prefix}/bin:{PYTHON}/bin:/bin:/usr/bin",
                R_LIBS_USER=str(root / "Rlib"), LANG="en_US.UTF-8", PYTHONNOUSERSITE="1", R_ENVIRON_USER="/dev/null", R_PROFILE_USER="/dev/null")
     import shutil
-    with tempfile.TemporaryFile() as output:
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryDirectory() as directory:
+        probe = Path(directory).resolve() / run
+        probe.touch(mode=0o600)
+        policy += f'\n(allow file-read-metadata (literal {json.dumps(str(probe))}))'
         proc = subprocess.Popen([EXEC, "-p", policy, "/bin/bash", "--noprofile", "--norc", "-c", command],
                                 cwd=root, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                                 stdout=output, stderr=subprocess.STDOUT)
@@ -135,7 +159,7 @@ def execute(root, command, timeout=600, stopped=lambda: False):
             except ProcessLookupError:
                 pass
             proc.wait()
-            _reap_detached(run)
+            _reap_detached(run, root, probe)
         output.seek(0)
         return code, output.read(16384).decode(errors="replace")
 
