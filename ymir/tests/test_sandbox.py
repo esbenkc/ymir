@@ -149,6 +149,24 @@ class IsolationTest(unittest.TestCase):
                         except ProcessLookupError:
                             pass
 
+    def test_ancestors_metadata_only(self):
+        # R's normalizePath and /bin/sh need this; listing or reading a parent must still fail.
+        (self.home / "secret").write_text("outside")
+        code, result = sandbox.execute(self.root, """python3 -c 'import os,pathlib; [os.lstat(p) for p in pathlib.Path.cwd().parents]; print("ok")'""")
+        self.assertEqual(code, 0, result)
+        for cmd in ("ls ..", "cat ../secret", "ls /Users", "touch ../x"):
+            code, result = sandbox.execute(self.root, cmd)
+            self.assertNotEqual(code, 0, cmd)
+            self.assertNotIn("secret", result if cmd != "cat ../secret" else result.replace("../secret", ""))
+            self.assertNotIn("outside", result)
+        self.assertFalse((self.home / "x").exists())
+
+    def test_sh_starts_clean(self):
+        code, result = sandbox.execute(self.root, "/bin/sh -c 'echo ok'")
+        self.assertEqual(code, 0, result)
+        self.assertNotIn("/private/var/select/sh", result)
+        self.assertEqual(result.strip(), "ok")
+
     def test_python(self):
         code, result = sandbox.execute(self.root, """python3 -c 'open("ok","w").write("42")'""")
         self.assertEqual(code, 0, result)
@@ -172,7 +190,7 @@ class IsolationTest(unittest.TestCase):
 
     @unittest.skipUnless(Path(sandbox.R, "Resources/bin/Rscript").exists(), "R missing")
     def test_r(self):
-        code, result = sandbox.execute(self.root, """Rscript --vanilla -e 'writeLines("42","ok")'""")
+        code, result = sandbox.execute(self.root, """Rscript --vanilla -e 'dir.create("Rlib"); invisible(normalizePath("Rlib")); system("true"); writeLines("42","ok")'""")
         self.assertEqual(code, 0, result)
         self.assertEqual((self.root / "ok").read_text().strip(), "42")
 

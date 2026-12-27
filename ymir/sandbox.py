@@ -119,11 +119,13 @@ def execute(root, command, timeout=600, stopped=lambda: False):
         raise ValueError("Invalid project")
     # Literal paths only. No inherited home, shell startup files, credentials or sockets.
     path = json.dumps(str(root), ensure_ascii=False)
+    # R's normalizePath and getcwd stat every ancestor. Metadata only, never list or read.
+    ancestors = " ".join(f"(literal {json.dumps(str(p), ensure_ascii=False)})" for p in root.parents if str(p) != "/")
     policy = f"""(version 1)
 (deny default)
 (allow process-fork process-exec sysctl-read)
-(allow file-read-metadata (literal "/") (literal "/usr") (literal "/Library") (literal "/Library/Developer") (literal "/Library/Developer/CommandLineTools") (literal "/Library/Developer/CommandLineTools/Library") (literal "/Library/Developer/CommandLineTools/Library/Frameworks") (literal "/Library/Frameworks"))
-(allow file-read* (literal "/") (subpath "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System/Library")
+(allow file-read-metadata (literal "/") (literal "/usr") (literal "/Library") (literal "/Library/Developer") (literal "/Library/Developer/CommandLineTools") (literal "/Library/Developer/CommandLineTools/Library") (literal "/Library/Developer/CommandLineTools/Library/Frameworks") (literal "/Library/Frameworks") (literal "/private") (literal "/private/var") (literal "/private/var/select") {ancestors})
+(allow file-read* (literal "/private/var/select/sh") (literal "/") (subpath "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System/Library")
  (subpath "/bin") (subpath "/usr/bin") (subpath "{PYTHON}") (subpath "{R}") {mounts}
  (literal "/dev/urandom") (literal "/dev/random") (literal "/private/etc/localtime"))
 (allow file-read* file-write* (literal "/dev/null") (subpath {path}))
@@ -134,6 +136,8 @@ def execute(root, command, timeout=600, stopped=lambda: False):
     with tempfile.TemporaryFile() as output, tempfile.TemporaryDirectory() as directory:
         probe = Path(directory).resolve() / run
         probe.touch(mode=0o600)
+        if probe.parent in root.parents or probe.parent == root:
+            raise RuntimeError("Sandbox cleanup failed")
         policy += f'\n(allow file-read-metadata (literal {json.dumps(str(probe))}))'
         proc = subprocess.Popen([EXEC, "-p", policy, "/bin/bash", "--noprofile", "--norc", "-c", command],
                                 cwd=root, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
