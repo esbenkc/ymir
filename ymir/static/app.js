@@ -1315,7 +1315,7 @@
     field.placeholder = "claude setup-token";
     field.required = !ready;
     const label = document.createElement("label");
-    label.textContent = ready ? "Sandbox login saved. Paste a new token to replace it, or leave the field empty." : "Sandbox login · claude setup-token ";
+    label.textContent = ready ? "Sandbox login saved. Paste a new token to replace it, or leave the field empty." : "Sandbox login: run claude setup-token in Terminal, paste the token here. Ymir keeps it in a file only you can read; sandboxed agents cannot see it.";
     label.append(document.createElement("br"), field);
     const save = document.createElement("button"), cancel = document.createElement("button");
     save.textContent = ready ? "Continue" : "Save";
