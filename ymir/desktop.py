@@ -203,6 +203,10 @@ def main(argv: Optional[list] = None) -> int:
     home.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
                         handlers=[logging.FileHandler(home / "desktop.log", encoding="utf-8")])
+    if MAC:
+        from .mac_install import first_launch
+        if first_launch(home):
+            return 0
     lock = osdep.lock_file(home / "desktop.lock")
     if lock is None:
         log.info("second start (pid %d): %s", os.getpid(),
