@@ -206,6 +206,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ls -l dist
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          for target in mac-arm64.dmg mac-x64.dmg win-x64.exe; do
+            cp "dist/Ymir-$version-$target" "dist/Ymir-$target"
+          done
           (cd dist && shasum -a 256 Ymir-* > SHA256SUMS.txt)
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" --notes ""
