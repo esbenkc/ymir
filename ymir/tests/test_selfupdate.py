@@ -81,9 +81,22 @@ class Install(unittest.TestCase):
             staged.mkdir()
             (live/"old").touch()
             start.return_value.poll.return_value = 1
-            self.assertFalse(su.reboot(live, staged, "0.1.3"))
+            self.assertFalse(su.reboot(live, staged, "0.1.3", su.tree_digest(staged)))
             self.assertTrue((live/"old").exists())
             self.assertEqual(start.call_count, 2)
+
+    def test_swap_after_verification_never_launches_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(su.subprocess, "Popen") as start:
+            live, staged = Path(tmp)/"live", Path(tmp)/"staged"
+            live.mkdir()
+            staged.mkdir()
+            (live/"old").touch()
+            (staged/"binary").write_bytes(b"good")
+            expected = su.tree_digest(staged)
+            (staged/"binary").write_bytes(b"fake")
+            start.side_effect = lambda *a, **kw: self.assertTrue((live/"old").exists())
+            self.assertFalse(su.reboot(live, staged, "0.1.3", expected))
+            start.assert_called_once()
 
     def test_windows_restore(self):
         with patch.object(su.sys, "platform", "win32"):

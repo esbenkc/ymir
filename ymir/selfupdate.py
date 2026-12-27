@@ -162,9 +162,10 @@ def install(version):
             staged = prepare(version, root)
             if not mac:
                 shutil.copy2(live / "Uninstall Ymir.exe", staged)
+            expected = tree_digest(staged)
             helper = root / "helper" / live.name
             shutil.copytree(live, helper, symlinks=True)
-            subprocess.Popen([str(helper / executable(mac)), "--apply-update", str(os.getpid()), version],
+            subprocess.Popen([str(helper / executable(mac)), "--apply-update", str(os.getpid()), version, expected],
                              cwd=root, env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
         except Exception:
             shutil.rmtree(root, ignore_errors=True)
@@ -193,13 +194,41 @@ def exchange(live, staged):
     return staged
 
 
-def reboot(live, staged, version):
+def tree_digest(app):
+    """Bind the helper to the extracted tree across the parent process exit."""
+    digest = hashlib.sha256()
+
+    def visit(path):
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode) and path != app:
+            value = os.readlink(path)
+        elif stat.S_ISREG(mode) and path != app:
+            content = hashlib.sha256()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    content.update(block)
+            value = content.hexdigest()
+        elif stat.S_ISDIR(mode) and not getattr(path.lstat(), "st_reparse_tag", 0):
+            value = None
+            for child in sorted(path.iterdir()):
+                visit(child)
+        else:
+            raise OSError("unexpected update entry")
+        digest.update(json.dumps([path.relative_to(app).as_posix(), mode, value]).encode())
+
+    visit(app)
+    return digest.hexdigest()
+
+
+def reboot(live, staged, version, expected):
     mac = sys.platform == "darwin"
     marker = staged.parent / "ready"
     env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     binary = str(live / executable(mac))
     backup = exchange(live, staged)
     try:
+        if tree_digest(live) != expected:
+            raise OSError("update changed before launch")
         child = subprocess.Popen([binary], cwd=live.parent, env=dict(env, YMIR_UPDATE_READY=str(marker)))
         for _ in range(240):
             if child.poll() is not None:
@@ -218,7 +247,7 @@ def reboot(live, staged, version):
     return False
 
 
-def helper(pid, version):
+def helper(pid, version, expected):
     mac = sys.platform == "darwin"
     me = Path(sys.executable).resolve().parents[2 if mac else 0]
     root = me.parent.parent
@@ -239,4 +268,4 @@ def helper(pid, version):
         handle = kernel.OpenProcess(0x100000, False, pid)
         if handle and kernel.WaitForSingleObject(ctypes.c_void_p(handle), 30000) != 0:
             return 1
-    return int(not reboot(root.parent / me.name, root / me.name, version))
+    return int(not reboot(root.parent / me.name, root / me.name, version, expected))
