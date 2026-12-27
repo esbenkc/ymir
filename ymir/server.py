@@ -35,7 +35,7 @@ from urllib.parse import quote, unquote
 
 from aiohttp import web
 
-from ymir import cards, focus, hooks, onboarding, recent, store, update
+from ymir import cards, focus, hooks, onboarding, recent, store, update, voice
 
 log = logging.getLogger("ymir.server")
 
@@ -305,7 +305,7 @@ def state_view(c: sqlite3.Connection) -> Dict[str, Any]:
                 "rev": store.rev(c),
                 "agents": ags, "channels": store.channels(c), "unread": store.unread(c),
                 "me_avatar": store.avatar_ver(store.USER), "focus": focus.view(c), "recent": recent.view(c),
-                "voice": bool(os.environ.get("YMIR_WHISPER_URL"))}
+                "voice": bool(voice.whisper_url()), "localVoice": voice.desktop() and not voice.whisper_url()}
 
 
 def changes_view(c: sqlite3.Connection, since: int) -> Dict[str, Any]:
@@ -758,6 +758,26 @@ async def h_search(req: web.Request) -> web.Response:
 _VOICE_LOCK = asyncio.Semaphore(1)
 
 
+async def h_voice_model(req: web.Request) -> web.Response:
+    from ymir import local_voice, voice
+    if not voice.desktop() or not is_loopback(req) or not is_local_page(req) or voice.whisper_url():
+        raise web.HTTPNotFound()
+    action = None
+    if req.method == "POST":
+        if req.content_type != "application/json" or req.headers.get("X-Ymir-Voice") != "1":
+            raise web.HTTPForbidden()
+        action = (await jbody(req)).get("action")
+        if action not in ("download", "delete", "hide", "show"):
+            raise web.HTTPBadRequest()
+    marker = store.home() / ".hide-mic"
+    if action == "hide":
+        marker.touch()
+    elif action == "show":
+        marker.unlink(missing_ok=True)
+    state = await asyncio.to_thread(lambda: local_voice.model().status(action))
+    return jresp(dict(state, hidden=marker.exists()))
+
+
 async def h_voice_status(req: web.Request) -> web.Response:
     """Whether dictation is on (YMIR_WHISPER_URL set). The UI hides the microphone when it is off."""
     from ymir import voice
@@ -768,6 +788,8 @@ async def h_voice(req: web.Request) -> web.Response:
     """Dictation: the recording goes to the whisper server at YMIR_WHISPER_URL and the text comes back with the
     thread the user named at the start, if any. The client puts it in the composer. 404 when voice is off."""
     from ymir import voice
+    if voice.desktop() and not (is_loopback(req) and is_local_page(req)):
+        raise web.HTTPForbidden()
     if not voice.enabled():
         return jresp({"error": "voice is disabled", "enabled": False}, 404)
     buf = bytearray()
@@ -797,6 +819,8 @@ _CLEAN_LOCK = asyncio.Semaphore(1)
 async def h_voice_clean(req: web.Request) -> web.Response:
     """Second step of a dictation: an optional local model cleans the raw text while it already stands in the field."""
     from ymir import voice
+    if voice.desktop() and not (is_loopback(req) and is_local_page(req)):
+        raise web.HTTPForbidden()
     if not voice.enabled():
         return jresp({"error": "voice is disabled", "enabled": False}, 404)
     b = await jbody(req)
@@ -992,13 +1016,13 @@ GETS = [
     ("/api/channels/{msg_id}/info", h_channel_info, True),
     ("/api/agents/{handle}/profile", h_profile, True),
     ("/api/shelf/{id}", h_shelf, True),
-    ("/api/voice", h_voice_status, True),
+    ("/api/voice", h_voice_status, True), ("/api/voice/model", h_voice_model, True),
 ]
 POSTS = [
     ("/api/onboarding/{what}", h_onboarding_do),
     ("/api/messages", h_post), ("/api/messages/{id}/click", h_click), ("/api/messages/{id}/react", h_react),
     ("/api/messages/{id}/secret", h_secret), ("/api/upload", h_upload), ("/api/voice", h_voice),
-    ("/api/voice/clean", h_voice_clean), ("/api/avatar", h_set_avatar),
+    ("/api/voice/model", h_voice_model), ("/api/voice/clean", h_voice_clean), ("/api/avatar", h_set_avatar),
     ("/api/read", h_read), ("/api/focus/{id}", h_focus), ("/api/opened/{id}", h_opened),
     ("/api/shelf/{id}", h_shelf_mark), ("/api/channels/{msg_id}/demote", h_demote),
     ("/api/agents/{handle}/keep_alive", h_keep_alive), ("/api/agents/{handle}/retire", h_retire),

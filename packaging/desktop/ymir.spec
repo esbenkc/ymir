@@ -13,12 +13,17 @@ from ymir import __version__  # noqa: E402
 
 hidden = collect_submodules("ymir", filter=lambda name: ".tests" not in name)
 datas = collect_data_files("ymir", excludes=["tests/**"])
+speech = Path(SPECPATH) / "speech"
+engine = speech / ("whisper-cli.exe" if sys.platform == "win32" else "whisper-cli")
+if not engine.is_file():
+    raise SystemExit("Build speech engine with packaging/desktop/speech.py first")
+datas.append((str(speech / "LICENSE"), "speech"))
 icon = {"darwin": "icon.icns", "win32": "icon.ico"}.get(sys.platform)
 icon = str(Path(SPECPATH) / icon) if icon and (Path(SPECPATH) / icon).exists() else None
 
 
 def analysis(script):
-    return Analysis([str(Path(SPECPATH) / script)], pathex=[str(ROOT)], datas=datas, hiddenimports=hidden,
+    return Analysis([str(Path(SPECPATH) / script)], pathex=[str(ROOT)], datas=datas, binaries=[(str(engine), "speech")], hiddenimports=hidden,
                     excludes=["tkinter", "unittest", "pydoc", "doctest"], noarchive=False)
 
 
@@ -32,5 +37,5 @@ if sys.platform == "darwin":
     app = BUNDLE(folder, name="Ymir.app", icon=icon, bundle_identifier="com.useymir.desktop", version=__version__,
                  info_plist={"CFBundleExecutable": "ymir-desktop", "LSBackgroundOnly": False,
                              "CFBundleShortVersionString": __version__, "CFBundleVersion": __version__,
-                             "NSHighResolutionCapable": True, "LSMinimumSystemVersion": "11.0",
+                             "NSMicrophoneUsageDescription": "Dictation", "NSHighResolutionCapable": True, "LSMinimumSystemVersion": "11.0",
                              "LSApplicationCategoryType": "public.app-category.productivity"})

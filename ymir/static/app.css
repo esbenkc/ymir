@@ -939,3 +939,12 @@ html.dark .set-grp{background:#2c2c2e}
 .set-sub .set-row::before{content:"";position:absolute;left:18px;top:0;bottom:50%;width:9px;border-left:1.5px solid var(--line);border-bottom:1.5px solid var(--line);border-bottom-left-radius:6px}
 .set-grp.off .set-sub{max-height:0;opacity:0}
 @media (prefers-reduced-motion:reduce){.set-sw,.set-sw::after,.set-sub{transition:none}}
+
+.speech-dialog,.speech-controls{background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:16px;padding:18px}
+.speech-dialog{width:min(390px,90vw);box-sizing:border-box;box-shadow:0 16px 60px #0002}
+.speech-dialog::backdrop{background:#10182055}
+.speech-controls{display:grid;gap:14px;margin-top:18px}
+.speech-dialog .speech-controls{border:none;padding:0;margin:0 0 14px}
+.speech-controls progress{width:100%;accent-color:var(--berry)}
+.speech-actions{display:flex;gap:8px;flex-wrap:wrap}
+.speech-actions button,.speech-dialog button{min-height:44px}

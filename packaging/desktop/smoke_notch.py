@@ -545,10 +545,10 @@ def plain(smoke: Any, module: Any, template: Optional[Path], row: Callable) -> N
 
     def p1(r: NRow) -> None:
         plist = plistlib.loads((smoke.app / "Contents" / "Info.plist").read_bytes())
-        with_key = dict(plist, NSMicrophoneUsageDescription="x")
-        r.check("Info.plist keys that ask for a permission", [], usage_keys(plist), how="read", carries=True,
-                control={"what": "the same reader on a copy of the plist with a microphone key added",
-                         "want": ["NSMicrophoneUsageDescription"], "got": usage_keys(with_key)})
+        with_key = dict(plist, NSCameraUsageDescription="x")
+        r.check("Info.plist keys that ask for a permission", ["NSMicrophoneUsageDescription"], usage_keys(plist), how="read", carries=True,
+                control={"what": "the same reader on a copy of the plist with a camera key added",
+                         "want": ["NSCameraUsageDescription", "NSMicrophoneUsageDescription"], "got": usage_keys(with_key)})
         r.check("the seeded demo office is in the app", True, bool(template) and bool(t["t1"]), how="read")
         r.check("the window loaded", True, st["loaded"], how="self")
         r.log(f"screen now [points wide, points high, pixels per point]: {screen_now()}; modes it offers "
