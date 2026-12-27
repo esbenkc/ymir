@@ -130,7 +130,7 @@ class IsolationTest(unittest.TestCase):
                     if mode in ("exit", "clean", "open"):
                         self.assertEqual(sandbox.execute(self.root, cmd, timeout=5)[0], 0)
                     else:
-                        with self.assertRaisesRegex(sandbox.SandboxError, "Stopped" if mode == "stop" else "was stopped"):
+                        with self.assertRaisesRegex(sandbox.SandboxError, "Stopped" if mode == "stop" else "60-minute limit"):
                             sandbox.execute(self.root, cmd, timeout=2 if mode == "timeout" else 5,
                                             stopped=lambda: mode == "stop" and pidfile.exists())
                     pid = int(pidfile.read_text())
@@ -341,15 +341,15 @@ class LimitTest(unittest.TestCase):
         self.assertEqual([sandbox.elapsed(x) for x in (0, 59, 61, 825.4, 3600)], ["0:00", "0:59", "1:01", "13:45", "60:00"])
 
     def test_timeout_text_matches_limit(self):
-        # Blaek's text names 60 minutes; it is only true while the limit is exactly 3600 s (#5837).
-        self.assertIn("60 minutes", sandbox.TIMEOUT_TEXT)
+        # Blaek's #5839 text names the 60-minute turn limit, not how long the command ran.
+        self.assertIn("60-minute limit", sandbox.TIMEOUT_TEXT)
+        self.assertNotIn("ran for", sandbox.TIMEOUT_TEXT)
         self.assertEqual(sandbox.COMMAND_LIMIT, 60 * 60)
-        self.assertNotIn("60 minutes", sandbox.TURN_LIMIT_TEXT.replace("60-minute", ""))
 
     @unittest.skipUnless(sys.platform == "darwin" and Path(sandbox.EXEC).exists(), "macOS sandbox")
-    def test_short_timeout_is_turn_limit_not_60_minutes(self):
+    def test_short_timeout_shows_turn_limit_text(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve()
             with self.assertRaises(sandbox.SandboxError) as e:
                 sandbox.execute(root, "sleep 30", timeout=1)
-            self.assertEqual(str(e.exception), sandbox.TURN_LIMIT_TEXT)
+            self.assertEqual(str(e.exception), sandbox.TIMEOUT_TEXT)

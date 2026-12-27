@@ -112,8 +112,7 @@ def _reap_detached(run, root, probe):
 
 
 COMMAND_LIMIT = 3600  # one TMLE fit with the default learners took 825 s on a 3-core runner (#5835)
-TIMEOUT_TEXT = "The command ran for 60 minutes and was stopped. Split the work into smaller steps, or use a smaller sample."  # Blaek round5835 r1:timeoutb-1, true only while COMMAND_LIMIT == 3600
-TURN_LIMIT_TEXT = "This turn reached its 60-minute limit, so the command was stopped. Your files stay in the folder."  # provisional, waits for Blaek (#5837)
+TIMEOUT_TEXT = "The turn reached its 60-minute limit, so Ymir stopped the command. Your files stay in the folder; send a new message to continue."  # Blaek round5836 r1:tlim-0 (#5839); the turn limit is 3600 s, change the number with STALE_S
 
 
 def execute(root, command, timeout=COMMAND_LIMIT, stopped=lambda: False, tick=None):
@@ -167,7 +166,7 @@ def execute(root, command, timeout=COMMAND_LIMIT, stopped=lambda: False, tick=No
                     break
                 except subprocess.TimeoutExpired:
                     if time.monotonic() >= end:
-                        raise SandboxError(TIMEOUT_TEXT if timeout >= COMMAND_LIMIT else TURN_LIMIT_TEXT) from None
+                        raise SandboxError(TIMEOUT_TEXT) from None
         finally:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
