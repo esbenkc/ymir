@@ -4,9 +4,7 @@ name: Desktop app
 # drives it (packaging/desktop/smoke.py) and keeps the proof files. A tag v* also makes a DRAFT release with the
 # three downloads; publishing the draft is a person's click.
 #
-# Signing is a switch: every signing step runs only when its secrets exist. Without them the builds are unsigned
-# (macOS: ad-hoc signature, which Apple Silicon needs to run any code). The job only knows WHETHER a secret exists
-# (the HAS_* flags); the secrets themselves are in the environment of the signing steps alone.
+# Signing credentials belong only in the release environment restricted to v* tags.
 #   macOS:   APPLE_CERT_P12 (base64 of a Developer ID Application .p12), APPLE_CERT_PASSWORD,
 #            APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD (notarization)
 #   Windows: WINDOWS_CERT_PFX (base64 of a code-signing .pfx), WINDOWS_CERT_PASSWORD
@@ -38,6 +36,7 @@ concurrency:
 jobs:
   build:
     name: ${{ matrix.target }}
+    environment: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'release' || 'unsigned' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -52,14 +51,17 @@ jobs:
         shell: bash
     env:
       PYTHONUNBUFFERED: "1"
-      HAS_APPLE_CERT: ${{ secrets.APPLE_CERT_P12 != '' }}
-      HAS_APPLE_NOTARY: ${{ secrets.APPLE_CERT_P12 != '' && secrets.APPLE_ID != '' }}
-      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+      RELEASE_BUILD: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     steps:
-      - uses: actions/checkout@v7
+      - name: Require complete Apple credentials
+        if: runner.os == 'macOS' && env.RELEASE_BUILD == 'true'
+        env:
+          READY: ${{ secrets.APPLE_CERT_P12 != '' && secrets.APPLE_CERT_PASSWORD != '' && secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' }}
+        run: test "$READY" = true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
       - name: Tools (the app is frozen from this checkout, so Ymir itself is not installed)
@@ -74,7 +76,7 @@ jobs:
           echo "NEXT=$(python -c "v='$v'.split('.'); v[-1]=str(int(v[-1])+1); print('.'.join(v))")" >> "$GITHUB_ENV"
 
       - name: macOS signing identity (only with secrets)
-        if: runner.os == 'macOS' && env.HAS_APPLE_CERT == 'true'
+        if: runner.os == 'macOS' && env.RELEASE_BUILD == 'true'
         env:
           APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
@@ -88,16 +90,18 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc" > /dev/null
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/cert.p12"
-          echo "SIGN_ID=$(security find-identity -v -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -1)" >> "$GITHUB_ENV"
+          identity=$(security find-identity -v -p codesigning "$kc" | sed -n 's/.*"\(Developer ID Application[^"]*\)".*/\1/p' | head -1)
+          test -n "$identity"
+          echo "SIGN_ID=$identity" >> "$GITHUB_ENV"
 
       - name: Build and package (this version, and the next one for the update check)
         env:    # empty without the secret: build.py then leaves the Windows files unsigned
-          WINDOWS_CERT_PFX: ${{ runner.os == 'Windows' && secrets.WINDOWS_CERT_PFX || '' }}
-          WINDOWS_CERT_PASSWORD: ${{ runner.os == 'Windows' && secrets.WINDOWS_CERT_PASSWORD || '' }}
+          WINDOWS_CERT_PFX: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'Windows' && secrets.WINDOWS_CERT_PFX || '' }}
+          WINDOWS_CERT_PASSWORD: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'Windows' && secrets.WINDOWS_CERT_PASSWORD || '' }}
         run: python packaging/desktop/build.py --target "${{ matrix.target }}" --out out --also-next "$NEXT"
 
       - name: macOS notarization (only with secrets)
-        if: runner.os == 'macOS' && env.HAS_APPLE_NOTARY == 'true'
+        if: runner.os == 'macOS' && env.RELEASE_BUILD == 'true'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -106,6 +110,7 @@ jobs:
           for f in out/Ymir-"$VERSION"-*.dmg; do
             xcrun notarytool submit "$f" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
             xcrun stapler staple "$f"
+            xcrun stapler validate "$f"
           done
 
       - name: A screen that fits the window (the Windows runner starts at 1024x768)
@@ -124,13 +129,13 @@ jobs:
 
       # Named after the target, so `gh run download RUN -n mac-arm64 -n mac-x64 -n win-x64 -D proof/artifacts/RUN`
       # gives the layout the proof matrix reads: <run id>/<target>/<row>.result.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: ${{ matrix.target }}
           path: out/proof/${{ matrix.target }}
           retention-days: 30
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Ymir-${{ matrix.target }}
           path: |
@@ -157,10 +162,10 @@ jobs:
     env:
       PYTHONUNBUFFERED: "1"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
       - run: python -m pip install "aiohttp>=3.9" "pywebview>=6" pyinstaller pillow
@@ -177,7 +182,7 @@ jobs:
           python packaging/desktop/smoke.py --installer "out/Ymir-$VERSION-mac-arm64.dmg" \
             --next-installer "out/next/Ymir-$NEXT-mac-arm64.dmg" --next-version "$NEXT" \
             --target "${{ matrix.name }}" --out out/proof --work "$RUNNER_TEMP/ymir-smoke" ${{ matrix.sim }}
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: ${{ matrix.name }}
@@ -186,13 +191,13 @@ jobs:
 
   draft-release:
     name: Draft release (not published)
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: Ymir-*
           merge-multiple: true
