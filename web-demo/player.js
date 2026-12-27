@@ -118,7 +118,32 @@
     lastTick=now;
     if(position!==choice && position<duration)animation=requestAnimationFrame(tick);
   }
+  let hinted=false;
+  function clearHint(){hinted=true;$('#hint').hidden=true}
+  for(const event of ['pointerdown','keydown','input'])document.addEventListener(event,clearHint,true);
+  function placeNotes(){
+    const card=$('#fallback'),hint=$('#hint');
+    if(card.hidden && hint.hidden)return;
+    if(!card.hidden)clearHint();
+    const pane=$('#pane-feed').offsetWidth>0;
+    const origin=document.getElementById(card.dataset.origin);
+    const box=origin?.offsetWidth?origin.querySelector('.cbox'):$(pane?'#pane-compose .cbox':'#main-compose .cbox');
+    if(!box)return;
+    const field=box.getBoundingClientRect();
+    const feed=$(pane?'#pane-feed':'#feed').getBoundingClientRect();
+    Object.assign(card.style,{left:field.left+'px',width:field.width+'px',bottom:(innerHeight-field.top+8)+'px'});
+    Object.assign(hint.style,{left:(feed.left+feed.width/2)+'px',top:(feed.top+8)+'px',maxWidth:(feed.width-16)+'px'});
+  }
+  const layout=new ResizeObserver(placeNotes);
+  for(const id of ['#feed','#pane-feed','#main-compose','#pane-compose'])layout.observe($(id));
+  window.addEventListener('resize',placeNotes);
   function schedule(){
+    if(visible && !document.hidden && !hinted){
+      hinted=true;
+      $('#hint').hidden=false;
+      setTimeout(clearHint,6000);
+    }
+    placeNotes();
     cancelAnimationFrame(animation);lastTick=0;
     if(!visible || document.hidden){silence();return}
     if(!dragging && !reduce.matches && position!==choice && position<duration &&
@@ -152,5 +177,6 @@
   document.addEventListener('focusin',schedule);
   document.addEventListener('focusout',()=>setTimeout(schedule,0));
   reduce.addEventListener('change',()=>selectScene(frames[stepIndex].scene));
+  $('#dismiss').onclick=()=>{document.activeElement.blur();$('#fallback').hidden=true;schedule()};
   $('#fallback button').onclick=()=>{$('#fallback').hidden=true;parent.postMessage({download:true},'*');schedule()};
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#fallback').hidden=true;schedule()}});
