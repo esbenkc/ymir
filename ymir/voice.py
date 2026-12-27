@@ -51,15 +51,27 @@ class Silent(Exception):
 
 
 def whisper_url() -> str:
-    return (os.environ.get("YMIR_WHISPER_URL") or "").strip()
+    url = (os.environ.get("YMIR_WHISPER_URL") or "").strip()
+    if desktop():
+        from urllib.parse import urlsplit
+        if urlsplit(url).hostname not in ("127.0.0.1", "::1"):
+            return ""
+    return url
 
 
 def llm_url() -> str:
     return (os.environ.get("YMIR_VOICE_LLM_URL") or "").strip()
 
 
+def desktop():
+    return os.environ.get("YMIR_DESKTOP") == "1"
+
+
 def enabled() -> bool:
-    return bool(whisper_url())
+    from . import local_voice
+    if whisper_url():
+        return True
+    return desktop() and local_voice.model().status()["phase"] == "ready"
 
 
 def _run(cmd: List[str], timeout: int) -> str:
@@ -73,6 +85,13 @@ def _run(cmd: List[str], timeout: int) -> str:
 def _post(url: str, body: bytes, ctype: str, timeout: float) -> bytes:
     import urllib.request
     req = urllib.request.Request(url, data=body, headers={"Content-Type": ctype}, method="POST")
+    if desktop():
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args):
+                return None
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        with opener.open(req, timeout=timeout) as r:
+            return r.read()
     with urllib.request.urlopen(req, timeout=timeout, context=osdep.tls_context()) as r:
         return r.read()
 
@@ -105,6 +124,18 @@ def peak(wav: Path):
 
 
 def whisper(data: bytes, hints: str = "") -> str:
+    if desktop() and not whisper_url():
+        from . import local_voice
+        model = local_voice.model()
+        if model.status()["phase"] != "ready":
+            raise RuntimeError("Model unavailable")
+        with tempfile.TemporaryDirectory() as d:
+            wav = Path(d) / "input.wav"
+            wav.write_bytes(data)
+            if peak(wav)[0] < SILENT_PEAK:
+                raise Silent("No sound")
+            return _credits(_run([str(local_voice.cli()), "-m", str(model.path), "-l", "auto",
+                                  "-nt", "-np", "-f", str(wav)], 180).strip())
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         return _credits(re.sub(r"\s+", " ", _whisper_server(data, "in.webm", "application/octet-stream", hints)).strip())
@@ -122,6 +153,8 @@ def whisper(data: bytes, hints: str = "") -> str:
 
 
 def clean(text: str) -> str:
+    if desktop():
+        return text
     url = llm_url()
     if not url or len(text) < 12:
         return text

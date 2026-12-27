@@ -94,6 +94,7 @@ jobs:
           test -n "$identity"
           echo "SIGN_ID=$identity" >> "$GITHUB_ENV"
 
+      - run: python packaging/desktop/speech.py
       - name: Build and package (this version, and the next one for the update check)
         env:    # empty without the secret: build.py then leaves the Windows files unsigned
           WINDOWS_CERT_PFX: ${{ env.RELEASE_BUILD == 'true' && runner.os == 'Windows' && secrets.WINDOWS_CERT_PFX || '' }}
@@ -169,6 +170,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install "aiohttp>=3.9" "pywebview>=6" pyinstaller pillow
+      - run: python packaging/desktop/speech.py
       - name: Build (this version, and the next one for the update check)
         run: |
           v=$(python -c "import ymir; print(ymir.__version__)")

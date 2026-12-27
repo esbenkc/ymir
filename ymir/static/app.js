@@ -264,6 +264,11 @@
     if (d.user_name) S.meName = d.user_name;
     if (d.ceo) S.ceo = d.ceo;
     if (d.ceo_name) S.ceoName = d.ceo_name;
+    if (d.localVoice && !S.localVoice && !NOTCH) {
+      S.localVoice = true;
+      $(".side-nav").append(h("a", {class:"nav-i", href:"#settings", text:"Settings"}));
+      syncSpeech();
+    }
     if (d.voice !== undefined) S.voice = !!d.voice;               // optional dictation (YMIR_WHISPER_URL)
     if (d.me_avatar !== undefined) S.meAvatar = d.me_avatar;
     if (Array.isArray(d.agents)) S.agents = new Map(d.agents.filter((a) => a.status !== "retired").map((a) => [a.handle, a]));
@@ -2254,7 +2259,10 @@
     let d = null;
     try { d = await api("desktop/notch"); } catch (e) { d = null; }
     if (seq != null && seq !== routeSeq) return;
-    if (!d || !d.available) { go(viewHash()); return; }
+    if (!d || !d.available) {
+      if (!S.localVoice) { go(viewHash()); return; }
+      d = {voiceOnly:true};
+    }
     try { SET.T = await (await fetch("static/strings.json")).json(); } catch (e) { /* the ids show */ }
     if (seq != null && seq !== routeSeq) return;
     SET.d = d;
@@ -2301,6 +2309,14 @@
             h("div", { class: "set-sub" }, row("hover", st("set.hover.label"), st("set.hover.help")),
               d.keys_row ? row("key", st("set.keys.label"), st("set.keys.help")) : null))));
     }
+    if (S.localVoice && !el.querySelector(".speech-controls")) {
+      const body = el.querySelector(".set-body");
+      if (d.voiceOnly) body.replaceChildren();
+      const box = h("section", {class:"speech-controls"});
+      body.append(box);
+      voiceControls(box);
+    }
+    if (d.voiceOnly) return;
     for (const b of el.querySelectorAll("[data-set]")) b.setAttribute("aria-checked", String(!!d[b.dataset.set]));
     el.querySelector(".set-grp").classList.toggle("off", !d.on);
     for (const b of el.querySelectorAll(".set-sub [data-set]")) b.tabIndex = d.on ? 0 : -1;
@@ -2531,7 +2547,7 @@
       this.sendBtn = btn(icon(P.up, "ic"), () => this.send(), "cs-btn c-send", { title: "Send (Enter)", "aria-label": "Send" });
       const attach = btn(icon(P.clip, "ic"), () => this.file.click(), "cs-btn icon sm", { title: "Attach an image or a file", "aria-label": "Attach" });
       this.micBtn = btn(icon(MIC_ICON, "ic"), () => VOICE.toggle(this), "cs-btn icon sm c-mic", { title: "Dictate (⌥M). Start with \"in the <name> thread, …\" to send to a thread", "aria-label": "Dictate" });
-      this.micBtn.hidden = !S.voice;
+      paintMic(this.micBtn);
       this.box = h("div", { class: "cbox" }, this.acEl, this.chips, this.ta,
         h("div", { class: "c-bar" }, attach, this.micBtn, h("span", { class: "c-hint", text: "Enter sends · Shift+Enter new line · @ tags" }), this.sendBtn), this.file);
       host.append(this.box);
@@ -2592,7 +2608,7 @@
 
     paint() {
       if (this.key != null) this.stash();
-      this.micBtn.hidden = !S.voice;
+      paintMic(this.micBtn);
       const busy = this.files.some((f) => f.state === "up");
       const has = this.ta.value.trim() || this.pastes.length || this.files.some((f) => f.state === "ok");
       this.sendBtn.classList.toggle("on", !!has && !busy);
@@ -2815,6 +2831,117 @@
   // (ymir/voice.py). "in the <name> thread, …" at the start opens that thread and puts the text in its field.
   // The text is never sent by itself: Enter sends, so a wrong hearing can be fixed first.
   // =====================================================================================================================
+  let speech = {}, speechTimer, speechDialog;
+  function paintMic(b) {
+    b.hidden = NOTCH || (S.localVoice ? speech.hidden === true : !S.voice);
+    if (!S.localVoice) return;
+    b.classList.toggle("speech-ring", speech.phase === "downloading");
+    b.style.setProperty("--portion", (100 * speech.done / speech.size || 0) + "%");
+    const ready = speech.phase === "ready";
+    b.title = ready ? "Dictate" : "Voice";
+    b.setAttribute("aria-label", b.title);
+    b.replaceChildren(icon(ready ? MIC_ICON : [...MIC_ICON, "M3 3L21 21"]));
+  }
+
+  function speechSize(bytes) {
+    return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB";
+  }
+
+  function voiceControls(box, deleting = false) {
+    const {phase, size, done, hidden, ram, arch, free, required, chip_ok} = speech;
+    const busy = phase === "downloading", ready = phase === "ready";
+    const modal = !!box.closest("dialog");
+    const close = () => speechDialog.close();
+    const toggle = btn(hidden ? "Show microphone" : "Hide microphone", async () => {
+      await syncSpeech(hidden ? "show" : "hide");
+      if (speech.hidden && modal) close();
+    }, "cs-btn ghost");
+    const title = ready ? "Ready" : busy ? "Downloading" : phase === "checking" ? "Checking" : "Voice";
+    const heading = h("div", {class:"speech-heading"}, icon(MIC_ICON),
+      h("strong", {text:title + (size ? " · " + speechSize(size) : "")}));
+    if (!modal) {
+      box.replaceChildren(heading, h("div", {class:"speech-actions"}, toggle,
+        btn(ready ? "Delete model" : "Voice", voiceSetup)));
+      return;
+    }
+    const content = [heading];
+    const need = (Math.ceil(required / 1e7) / 100).toFixed(2).replace(/0$/, "") + " GB";
+    const text = {
+      idle:"Speak instead of typing. Ymir runs on this computer and your audio never leaves it. Keep working while it downloads.",
+      space:"Not enough free disk space. The model needs " + need + " free. Free up space, then try again.",
+      unsupported:"This computer cannot run the speech model. It needs at least 8 GB of memory. You can hide the microphone instead.",
+      error:"The download failed or the file did not pass its check. Nothing was installed. Try again.",
+      missing:"Ymir is missing its speech engine. Reinstall Ymir, or hide the microphone."
+    }[phase];
+    if (text) content.push(h("p", {text}));
+    if (["space","unsupported"].includes(phase)) {
+      const row = (name, value, low) => h("div", {}, name, h("span", {text:value,class:low ? "short" : ""}));
+      content.push(h("div", {class:"speech-spec"},
+        row("Disk", speechSize(free) + " / " + need, free < required),
+        row("", speechSize(required - speech.reserve) + " + " + speech.reserve / 2**30 + " GiB", false),
+        row("Memory", ram / 2**30 + " GB / 8 GB", ram < 8 * 2**30),
+        row("Chip", arch || "—", !chip_ok)));
+    }
+    if (busy || phase === "checking") content.push(
+      h("progress", {max:size, value:done, "aria-label":title}),
+      h("div", {class:"speech-count"}, speechSize(done) + " of " + speechSize(size), h("span",{text:"Safe to close."})));
+    const download = phase === "idle" || phase === "error";
+    const dismiss = btn(download || deleting ? "Not now" : "Done", close,
+      download || deleting ? "cs-btn outline" : "cs-btn primary", {autofocus:true});
+    const cancel = btn("Cancel download", () => syncSpeech("cancel"), "cs-btn ghost", {disabled:speech.cancelling});
+    const remove = btn(deleting ? "Delete " + speechSize(size) : "Delete model",
+      () => deleting ? syncSpeech("delete") : voiceControls(box, true), "cs-btn danger");
+    if (deleting) content.push(h("p",{text:"Delete model?"}));
+    content.push(h("div", {class:"speech-actions"}, busy ? cancel : toggle,
+      ready && !deleting && remove, dismiss, deleting && remove,
+      download && btn(phase === "error" ? "Try again" : "Download model", () => syncSpeech("download"), "cs-btn primary")));
+    const focus = box.contains(document.activeElement);
+    const label = focus && document.activeElement.textContent;
+    box.replaceChildren(...content);
+    if (focus) ([...box.querySelectorAll("button")].find(b => !b.disabled && b.textContent === label) || dismiss).focus();
+  }
+
+  async function syncSpeech(action) {
+    clearTimeout(speechTimer);
+    try {
+      speech = await kapi("voice/model", action ? {body:{action},headers:{"X-Ymir-Voice":"1"}} : {});
+    } catch (e) { toast(e.message); return; }
+    for (const c of [MAIN, PANE]) paintMic(c.micBtn);
+    for (const box of document.querySelectorAll(".speech-controls")) voiceControls(box);
+    if (["downloading","checking"].includes(speech.phase)) speechTimer = setTimeout(syncSpeech, 800);
+  }
+
+  function voiceSetup() {
+    if (!speechDialog) {
+      speechDialog = h("dialog", {class:"speech-dialog","aria-label":"Voice"},
+        h("section", {class:"speech-controls"}), btn("×", () => speechDialog.close(), "speech-close", {"aria-label":"Close"}));
+      speechDialog.addEventListener("click", e => {
+        const r = speechDialog.getBoundingClientRect();
+        if (e.target === speechDialog && (e.clientX < r.left || e.clientX > r.right ||
+            e.clientY < r.top || e.clientY > r.bottom)) speechDialog.close();
+      });
+      document.body.append(speechDialog);
+    }
+    voiceControls(speechDialog.firstChild);
+    speechDialog.showModal();
+    speechDialog.querySelector("[autofocus]").focus();
+    if (speech.phase === "space") syncSpeech();
+  }
+
+  async function speechWav(blob) {
+    const ctx = new OfflineAudioContext(1, 1, 16000);
+    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const samples = decoded.getChannelData(0);
+    const buf = new ArrayBuffer(44 + samples.length * 2), v = new DataView(buf);
+    const tag = (i,s) => [...s].forEach((c,j) => v.setUint8(i+j,c.charCodeAt(0)));
+    tag(0,"RIFF"); v.setUint32(4,buf.byteLength-8,true); tag(8,"WAVEfmt ");
+    v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+    v.setUint32(24,16000,true); v.setUint32(28,32000,true); v.setUint16(32,2,true);
+    v.setUint16(34,16,true); tag(36,"data"); v.setUint32(40,buf.byteLength-44,true);
+    samples.forEach((x,i) => v.setInt16(44+i*2,Math.max(-1,Math.min(1,x))*32767,true));
+    return new Blob([buf], {type:"audio/wav"});
+  }
+
   const MIC_ICON = ["M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z", "M5.5 11a6.5 6.5 0 0 0 13 0", "M12 17.5V21"];
   const VOICE = {
     rec: null, chunks: [], comp: null, busy: false, t0: 0,
@@ -2827,6 +2954,8 @@
       if (!state) c._ph = null;
     },
     async toggle(c) {
+      if (NOTCH || (!S.localVoice && !S.voice)) return;
+      if (!this.rec && S.localVoice && speech.phase !== "ready") return voiceSetup();
       if (this.busy) return;
       if (this.rec) { this.stop(); return; }
       this.comp = c;
@@ -2859,7 +2988,8 @@
       this.busy = true;
       this.mark(c, "work");
       try {
-        const blob = new Blob(this.chunks, { type: type || "audio/webm" });
+        let blob = new Blob(this.chunks, { type: type || "audio/webm" });
+        if (S.localVoice) blob = await speechWav(blob);
         // Whisper's raw text comes back first (clean=0) and stands in the field at once; the optional cleanup follows
         // in the background and replaces it only if you have not touched the field since.
         const r = await kapi("voice?clean=0", { raw: blob, headers: { "Content-Type": blob.type || "application/octet-stream" } });
@@ -2878,7 +3008,7 @@
         into.focus();
         into.ta.setSelectionRange(into.ta.value.length, into.ta.value.length);
         const before = v.trim() ? `${v.replace(/\s+$/, "")} ` : "", shown = into.ta.value;
-        if (text.length >= 12) kapi("voice/clean", { body: { text } }).then((cr) => {
+        if (!S.localVoice && text.length >= 12) kapi("voice/clean", { body: { text } }).then((cr) => {
           if (!cr || !cr.cleaned || into.ta.value !== shown) return;           // you edited or sent: leave it
           into.ta.value = before + cr.text;
           into.onInput();
