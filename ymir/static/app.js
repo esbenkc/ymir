@@ -1293,9 +1293,17 @@
   async function clickAction(m, a, box) {
     const cur = S.msgs.get(m.id) || m;
     if ((cur.meta || {}).chosen) return;
+    const payload = a.payload || {};
+    let note = "";
+    if (payload.op === "grant_access" && payload.access?.level === "sandboxed") {
+      note = window.prompt(`New folder for @${payload.agent} in ~/YmirProjects (letters, numbers, _ or -). Shell output goes to Claude.`);
+      if (!note || !/^[A-Za-z0-9_-]{1,60}$/.test(note)) return;
+    } else if (payload.op === "grant_access" || payload.access) {
+      if (!window.confirm(`Grant ${payload.access?.level} to @${payload.agent || payload.handle}? Full access can read private files and run commands as you.`)) return;
+    }
     for (const b of box.querySelectorAll("button")) b.disabled = true;
     try {
-      const posted = await kapi(`messages/${m.id}/click`, { body: { action_id: a.id } });
+      const posted = await kapi(`messages/${m.id}/click`, { body: { action_id: a.id, note } });
       cur.meta = { ...(cur.meta || {}), chosen: { action_id: a.id, label: a.label } };
       bump(cur);
       putMsg(posted);

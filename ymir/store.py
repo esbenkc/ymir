@@ -524,6 +524,12 @@ def click(c: sqlite3.Connection, mid: int, action_id: str, by: str = USER, note:
         act = next((a for a in m["actions"] if a.get("id") == action_id), None)
         if not act:
             raise NotFound(action_id)
+        payload = act.get("payload") or {}
+        if payload.get("op") == "grant_access" and (payload.get("access") or {}).get("level") == "sandboxed":
+            if not re.fullmatch("[A-Za-z0-9_-]{1,60}", note):
+                raise ValueError("Choose a project folder")
+            act = {**act, "payload": {**payload, "access": {"level": "sandboxed", "project": note}}}
+            note = ""
         if m["meta"].get("chosen"):
             raise ValueError("already chosen")
         edit(c, mid, meta={"chosen": {"action_id": action_id, "label": act.get("label"), "at": time.time()}})

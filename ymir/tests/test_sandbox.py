@@ -1,0 +1,108 @@
+import os
+import shlex
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from ymir import agents, sandbox, store, worker
+from ymir.tests.test_worker import WorkerCase
+
+
+class DenialTest(unittest.TestCase):
+    def test_denied(self):
+        obj = worker.denial({"handle": "lab", "name": "Lab"}, {"level": "scoped"}, ["Bash"])
+        self.assertIn("scoped", obj["reply"])
+        self.assertEqual(obj["actions"][0]["payload"]["access"], {"level": "sandboxed"})
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS only")
+class ApprovalTest(WorkerCase):
+    def test_project_click(self):
+        with patch.dict(os.environ, HOME=str(self.t)):
+            m = self.you("New analysis")
+            self.answer("odin", reply="Ready", create_agent={"handle": "lab", "name": "Lab",
+                        "charter": "Work", "access": {"level": "sandboxed"}})
+            self.drain()
+            msg = self.kids(m["id"])[0]
+            self.assertEqual(agents.access("lab")["level"], "sandboxed")
+            self.assertIsNone(agents.access("lab")["project"])
+            act = msg["actions"][0]
+            with self.assertRaises(ValueError):
+                store.click(self.c, msg["id"], act["id"], note="../bad")
+            store.click(self.c, msg["id"], act["id"], note="Study")
+            self.drain()
+            self.assertEqual(agents.access("lab")["project"], "Study")
+            with self.assertRaises(agents.NeedsApproval):
+                agents.set_access("lab", {"level": "read"}, by="odin")
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS only")
+class IsolationTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.root = self.home / "project"
+        self.root.mkdir()
+
+    def test_private_files(self):
+        for folder in (".ssh", "Documents"):
+            parent = self.home / folder
+            parent.mkdir()
+            (parent / "sample").write_text("outside")
+            (self.root / folder).symlink_to(parent)
+            for cmd in [f"HOME={shlex.quote(str(self.home))}; cat ~/{folder}/*",
+                        f"cat {folder}/sample", f"cat ../{folder}/sample", f"echo bad > ../{folder}/sample"]:
+                code, result = sandbox.execute(self.root, cmd)
+                self.assertNotEqual(code, 0, cmd)
+                self.assertNotIn("outside", result)
+            self.assertEqual((parent / "sample").read_text(), "outside")
+
+    def test_python(self):
+        code, result = sandbox.execute(self.root, """python3 -c 'open("ok","w").write("42")'""")
+        self.assertEqual(code, 0, result)
+        self.assertEqual((self.root / "ok").read_text(), "42")
+
+    def test_socket(self):
+        code, result = sandbox.execute(self.root, """python3 -c 'import socket; socket.socket().bind(("127.0.0.1",0))'""")
+        self.assertNotEqual(code, 0)
+        self.assertIn("Operation not permitted", result)
+
+    @unittest.skipUnless(Path(sandbox.R, "Resources/bin/Rscript").exists(), "R missing")
+    def test_r(self):
+        code, result = sandbox.execute(self.root, """Rscript --vanilla -e 'writeLines("42","ok")'""")
+        self.assertEqual(code, 0, result)
+        self.assertEqual((self.root / "ok").read_text().strip(), "42")
+
+
+class DriverTest(WorkerCase):
+    def test_ceo_click_keeps_ceo_scoped(self):
+        with patch.dict(os.environ, HOME=str(self.t)), patch.object(sandbox, "project") as project:
+            def fake(*args, **kwargs):
+                kwargs["trace"]["denied"] = ["Bash"]
+                return "wrong explanation"
+            with patch("ymir.llm.run", side_effect=fake):
+                msg = self.you("Analyze")
+                self.drain()
+            reply = self.kids(msg["id"])[0]
+            self.assertNotIn("wrong explanation", reply["text"])
+            store.click(self.c, reply["id"], reply["actions"][0]["id"], note="Study")
+            self.drain()
+            project.assert_called_once_with("Study", create=True)
+            self.assertEqual(agents.access("odin")["level"], "scoped")
+            self.assertEqual(agents.access("lab" + str(reply["id"]))["project"], "Study")
+
+    def test_text_only(self):
+        with patch.dict(os.environ, YMIR_DRIVER="claude"), patch("ymir.stream.claude_bin", return_value="stub"), \
+                patch("ymir.sandbox.subprocess.run") as run:
+            run.return_value.stdout = '{"reply":"ok"}'
+            self.assertEqual(sandbox.turn("task", "model", "test", 10, lambda: False), {"reply": "ok"})
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--tools")+1], "")
+            self.assertIn("--strict-mcp-config", cmd)
+            self.assertNotIn("--dangerously-skip-permissions", cmd)
+            run.return_value.stdout = '{"files":["outside"]}'
+            with self.assertRaises(ValueError):
+                sandbox.turn("task", "model", "test", 10, lambda: False)

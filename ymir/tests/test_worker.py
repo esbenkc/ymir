@@ -447,7 +447,8 @@ class AccessTest(WorkerCase):
         self.assertEqual(agents.access("hugo")["level"], "read")
         self.assertEqual(agents.access("hugo")["can"], ["publish the launch page"])
         grant = [a for a in r["actions"] if a["payload"].get("op") == "grant_access"]
-        self.assertEqual(len(grant), 1)
+        self.assertEqual([g["payload"]["access"]["level"] for g in grant], ["sandboxed", "full"])
+        grant = grant[1:]
         self.assertEqual((grant[0]["payload"]["agent"], grant[0]["payload"]["access"]["level"]), ("hugo", "full"))
         self.assertIn("asks for full access", r["text"])
         store.click(self.c, r["id"], grant[0]["id"])

@@ -180,6 +180,18 @@ def run_job(job: Dict[str, Any], budget: Budget) -> None:
         c.close()
 
 
+def denial(agent, profile, denied):
+    tools = ", ".join(denied)
+    level = profile["level"]
+    message = f"Ymir: {tools} denied by Claude Code during a {level} turn."
+    actions = []
+    if "Bash" in denied and level in ("read", "scoped"):
+        if agent["handle"] == store.ODIN:
+            message += " This creates a separate project agent."
+        actions.append(agents.project_button(agent))
+    return {"useful": True, "reply": message, "actions": actions}
+
+
 def handle_job(c, job: Dict[str, Any], budget: Budget) -> str:
     p = job.get("payload") or {}
     if job["kind"] == "action":
@@ -253,16 +265,23 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
             def on_live(view: Dict[str, Any]) -> None:
                 seen["steps"] = view.get("steps") or []
                 store.edit(c, ph, meta={"live": view})
-        full = agents.full_access(agent)
+        profile = agents.access(h)
+        full = profile["level"] == "full"
         steer = _steerer(job, trigger, ph) if trigger is not None and not scheduled else None
-        raw = llm.run(prompt, tag=f"ymir.{h}", model=agent["model"], tools=agents.tools(agent),
-                      timeout=FULL_TURN_TIMEOUT if full else TURN_TIMEOUT, cwd=store.agent_dir(h),
-                      on_live=on_live, full=full,
-                      trace={"tag": f"{h}-{ph or job['msg_id'] or 'sched'}", "agent": h, "model": agent["model"],
+        if profile["level"] == "sandboxed" and not profile["project"]:
+            out = {"reply": "Choose a new project folder.", "actions": [agents.project_button(agent)]}
+        elif profile["level"] == "sandboxed":
+            from . import sandbox
+            out = sandbox.turn(prompt, agent["model"], profile["project"], TURN_TIMEOUT, kill_switch)
+        else:
+            trace = {"tag": f"{h}-{ph or job['msg_id'] or 'sched'}", "agent": h, "model": agent["model"],
                              "job": job["id"], "kind": job["kind"], "trigger_msg": job["msg_id"],
-                             "reply_msg": ph, "full_access": full},
-                      steer=steer)
-        out = agents.parse(raw, h)
+                             "reply_msg": ph, "full_access": full}
+            raw = llm.run(prompt, tag=f"ymir.{h}", model=agent["model"], tools=agents.tools(agent),
+                          timeout=FULL_TURN_TIMEOUT if full else TURN_TIMEOUT, cwd=store.agent_dir(h),
+                          on_live=on_live, full=full, trace=trace, steer=steer)
+            out = (denial(agent, profile, trace["denied"]) if trace.get("denied")
+                   else agents.parse(raw, h))
         res = agents.apply(c, agent, job, out, placeholder=ph, trigger=trigger)
         useful = res["useful"]
         if res["msg_id"]:

@@ -277,7 +277,9 @@ CEO_RULES = """YOUR ROLE AS CEO
   markdown with: ## Goal, ## Done when, ## Recurring, ## Constraints (never contacts people), ## Reads first.
   Give it a short distinct name (one word) and a very short title.
 - Access: every agent gets the access its FULL job needs, and no more. Give create_agent an "access" object:
-  {"level": "read"|"scoped"|"full", "tools": [allowedTools for scoped, e.g. "Bash(curl -s *)"], "can": [plain
+  For shell analysis request sandboxed access and leave the folder choice to the user. Never infer login
+  or subscription problems from a denied tool.
+  {"level": "read"|"scoped"|"sandboxed"|"full", "tools": [allowedTools for scoped, e.g. "Bash(curl -s *)"], "can": [plain
   lines], "ask_first": [plain lines]}. read = read files and the web; scoped = read + its own folder + the tools
   listed; full = a shell like you. When an agent's job grows or it hits a denied tool, update its profile:
   `{cli} access <handle>` prints it, `{cli} access <handle> @file` sets it. You can never give any agent more than
@@ -417,7 +419,7 @@ def tools(agent: Optional[Dict[str, Any]] = None) -> Tuple[str, ...]:
 
 # ---------------------------------------------------------------- access profiles
 
-ACCESS_LEVELS = ("read", "scoped", "full")
+ACCESS_LEVELS = ("read", "scoped", "sandboxed", "full")
 
 
 def access_file(handle: str) -> Path:
@@ -445,7 +447,7 @@ def access(handle: str) -> Dict[str, Any]:
     lvl = d.get("level") if d.get("level") in ACCESS_LEVELS else "read"
     def lst(k: str) -> List[str]:
         return [str(x) for x in d.get(k) or [] if str(x).strip()]
-    return {"level": lvl, "tools": lst("tools"), "can": lst("can"), "ask_first": lst("ask_first")}
+    return {**({"project": d.get("project")} if lvl == "sandboxed" else {}), "level": lvl, "tools": lst("tools"), "can": lst("can"), "ask_first": lst("ask_first")}
 
 
 CEO_CLI = ("read", "agents", "jobs", "charter", "access", "context")  # the subcommands a scoped CEO may run
@@ -453,7 +455,7 @@ CEO_CLI = ("read", "agents", "jobs", "charter", "access", "context")  # the subc
 
 def ceo_level() -> str:
     lvl = (os.environ.get("YMIR_CEO_ACCESS") or "scoped").strip().lower()
-    return lvl if lvl in ACCESS_LEVELS else "scoped"
+    return lvl if lvl in ("read", "scoped", "full") else "scoped"
 
 
 def rank(level: str) -> int:
@@ -482,13 +484,18 @@ def set_access(handle: str, spec: Dict[str, Any], *, by: Optional[str] = None) -
         raise ValueError(f"access needs level in {ACCESS_LEVELS}")
     if handle == store.ODIN:
         raise ValueError("the CEO's access is set by YMIR_CEO_ACCESS (read, scoped or full)")
+    if by and by != store.USER and (spec["level"] == "sandboxed" or access(handle)["level"] == "sandboxed"):
+        raise NeedsApproval("Only the user can change project access")
+    if spec["level"] == "sandboxed" and spec.get("project") is not None:
+        from . import sandbox
+        sandbox.project(spec.get("project"), create=True)
     if by and by != store.USER and exceeds(spec, access(by)):
         raise NeedsApproval(f"@{by} cannot grant this profile ({spec['level']}, tools {spec.get('tools') or []}) "
                             "because it is more than its own access; the user must approve it")
     f = access_file(handle)
     if f.exists():
         f.with_name(f"{f.name}.bak-{datetime.now().strftime('%Y-%m-%d-%H%M%S')}").write_bytes(f.read_bytes())
-    keep = {k: spec[k] for k in ("level", "tools", "can", "ask_first") if k in spec}
+    keep = {k: spec[k] for k in ("level", "project", "tools", "can", "ask_first") if k in spec}
     f.write_text(json.dumps(keep, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return access(handle)
 
@@ -503,6 +510,8 @@ def access_text(agent: Dict[str, Any]) -> str:
         extra.append(f"  Ask {store.user_name()} first (a button, and wait for the click): "
                      + "; ".join(acc["ask_first"]) + ".")
     tail = ("\n" + "\n".join(extra)) if extra else ""
+    if acc["level"] == "sandboxed":
+        return "Offline project shell only. No host files, links, tools or delegation." + tail
     if acc["level"] == "full":
         return office_text(FULL_ACCESS) + tail
     if acc["level"] == "scoped":
@@ -732,10 +741,15 @@ def create_from_spec(c, spec: Dict[str, Any], *, home: Optional[int], created_by
         try:
             set_access(ag["handle"], acc, by=None if approved else created_by)
         except NeedsApproval:
-            set_access(ag["handle"], {"level": "read", "can": acc.get("can") or [],
+            set_access(ag["handle"], {"level": "sandboxed" if acc["level"] == "sandboxed" else "read", "can": acc.get("can") or [],
                                       "ask_first": acc.get("ask_first") or []})
             ag = {**ag, "pending_access": acc}
     return ag
+
+
+def project_button(agent):
+    return {"label": f"Allow sandbox: {agent['name'][:16]}", "style": "primary",
+            "payload": {"op": "grant_access", "agent": agent["handle"], "access": {"level": "sandboxed"}}}
 
 
 def grant_button(agent: Dict[str, Any], acc: Dict[str, Any]) -> Dict[str, Any]:
@@ -861,7 +875,13 @@ def apply(c, agent: Dict[str, Any], job: Dict[str, Any], out: Dict[str, Any], *,
                     lvl = new_agent["pending_access"]["level"]
                     notes.append(f"{new_agent['name']} asks for {lvl} access and runs with "
                                  f"{access(new_agent['handle'])['level']} until you allow it")
-                    actions = actions[:MAX_ACTIONS - 1] + [grant_button(new_agent, new_agent["pending_access"])]
+                    pending = new_agent["pending_access"]
+                    if lvl in ("sandboxed", "full") or any(str(t).startswith("Bash") for t in pending.get("tools", [])):
+                        actions = actions[:MAX_ACTIONS - 2] + [project_button(new_agent)]
+                        if lvl == "full":
+                            actions.append(grant_button(new_agent, pending))
+                    else:
+                        actions = actions[:MAX_ACTIONS - 1] + [grant_button(new_agent, pending)]
             except (ValueError, TypeError) as e:
                 notes.append(f"Could not create the agent: {e}")
         elif len(actions) < MAX_ACTIONS:
@@ -908,7 +928,8 @@ def apply(c, agent: Dict[str, Any], job: Dict[str, Any], out: Dict[str, Any], *,
             attachments.append(file_attachment(f))
         except (ValueError, OSError) as e:
             notes.append(f"File not attached: {e}")
-    attachments += embeds_of(out, text)
+    if access(h)["level"] != "sandboxed":
+        attachments += embeds_of(out, text)
     if out.get("tag_user") is True and not any(m["kind"] == "user" for m in _mentions(c, text)):
         text = f"{text} @{store.user_name()}".strip()
     if notes:
@@ -997,6 +1018,15 @@ def run_op(c, clicked: Dict[str, Any], action: Dict[str, Any]) -> str:
             store.enqueue(c, a["handle"], None, "scheduled", {"run_now": True})
             return f"{a['name']} runs now."
         if op == "grant_access":
+            if agent == store.ODIN and (p.get("access") or {}).get("level") == "sandboxed":
+                name = p["access"].get("project")
+                if not name or not re.fullmatch("[A-Za-z0-9_-]{1,60}", name):
+                    raise ValueError("Choose a project")
+                agent = "lab" + str(clicked["id"])
+                if store.get_agent(c, agent):
+                    raise ValueError("Project agent exists")
+                create_from_spec(c, {"name": agent, "handle": agent, "charter": "Analyze project files offline.",
+                                     "access": {"level": "sandboxed"}}, home=root, created_by=store.USER, approved=True)
             a = store.get_agent(c, agent)
             if not a or a["status"] != "active":
                 return f"{agent} does not exist or is retired."
