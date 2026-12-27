@@ -1,12 +1,15 @@
 """Offline macOS project runner. Never pass a shell command to the host driver."""
+import ctypes
 import json
 import os
+import platform
 import re
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 from .model_proxy import tunnel
@@ -46,9 +49,50 @@ def project(name, create=False):
     return root
 
 
+BREW = "/usr/local" if platform.machine() == "x86_64" else "/opt/homebrew"
+
+
+def _marked(pid, marker, buf, sysctl):
+    # Darwin KERN_PROCARGS2: argc, executable, padding, argv, environment.
+    # Never log process arguments or match a marker in command text.
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    size = ctypes.c_size_t(len(buf))
+    if sysctl(mib, 3, buf, ctypes.byref(size), None, 0):
+        return False  # process gone or inaccessible
+    argc = ctypes.c_int.from_buffer(buf).value
+    data = buf[4:size.value].partition(b"\0")[2].lstrip(b"\0")
+    for field in data.split(b"\0")[argc:]:
+        if not field:
+            break
+        if field == marker:
+            return True
+    return False
+
+
+def _reap_detached(run):
+    sysctl = ctypes.CDLL(None).sysctl
+    buf = ctypes.create_string_buffer(os.sysconf("SC_ARG_MAX"))
+    marker = b"YMIR_RUN=" + run.encode("ascii")
+    for _ in range(4):
+        found = False
+        ids = subprocess.check_output(["/bin/ps", "-U", str(os.getuid()), "-o", "pid="])
+        for item in ids.split():
+            pid = int(item)
+            if pid > 1 and pid != os.getpid() and _marked(pid, marker, buf, sysctl):
+                found = True
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        if not found:
+            return
+        time.sleep(0.02)
+    raise RuntimeError("Sandbox cleanup failed")
+
+
 def execute(root, command, timeout=600, stopped=lambda: False):
-    import platform
-    prefix = "/usr/local" if platform.machine() == "x86_64" else "/opt/homebrew"
+    prefix = BREW
+    run = uuid.uuid4().hex
     mounts = " ".join(f'(subpath "{prefix}/{d}")' for d in ("opt", "Cellar", "bin", "lib", "share"))
     if root != root.resolve() or not root.is_dir():
         raise ValueError("Invalid project")
@@ -63,7 +107,7 @@ def execute(root, command, timeout=600, stopped=lambda: False):
  (literal "/dev/urandom") (literal "/dev/random") (literal "/private/etc/localtime"))
 (allow file-read* file-write* (literal "/dev/null") (subpath {path}))
 (deny network*)"""
-    env = dict(HOME=str(root), TMPDIR=str(root), PATH=f"{R}/Resources/bin:{prefix}/bin:{PYTHON}/bin:/bin:/usr/bin",
+    env = dict(YMIR_RUN=run, HOME=str(root), TMPDIR=str(root), PATH=f"{R}/Resources/bin:{prefix}/bin:{PYTHON}/bin:/bin:/usr/bin",
                R_LIBS_USER=str(root / "Rlib"), LANG="en_US.UTF-8", PYTHONNOUSERSITE="1", R_ENVIRON_USER="/dev/null", R_PROFILE_USER="/dev/null")
     import shutil
     with tempfile.TemporaryFile() as output:
@@ -91,6 +135,7 @@ def execute(root, command, timeout=600, stopped=lambda: False):
             except ProcessLookupError:
                 pass
             proc.wait()
+            _reap_detached(run)
         output.seek(0)
         return code, output.read(16384).decode(errors="replace")
 

@@ -72,6 +72,78 @@ class IsolationTest(unittest.TestCase):
                 self.assertNotIn("outside", result)
             self.assertEqual((parent / "sample").read_text(), "outside")
 
+    def test_homebrew_read_only(self):
+        import uuid
+        for prefix in (Path(sandbox.BREW), self.home / "brew"):
+            for folder in ("bin", "lib/R/site-library"):
+                parent = prefix / folder
+                if prefix == self.home / "brew":
+                    parent.mkdir(parents=True)
+                    (parent / "sample").write_text("readable")
+                target = parent / ("ymir-test-" + uuid.uuid4().hex)
+                with self.subTest(parent=parent), patch.object(sandbox, "BREW", str(prefix)):
+                    if prefix == self.home / "brew":
+                        self.assertEqual(sandbox.execute(self.root, "cat " + shlex.quote(str(parent / "sample"))),
+                                         (0, "readable"))
+                    name = shlex.quote(str(target))
+                    cmd = "touch " + name if folder == "bin" else "echo x > " + name
+                    try:
+                        code, result = sandbox.execute(self.root, cmd)
+                        self.assertNotEqual(code, 0)
+                        if parent.is_dir():
+                            self.assertIn("Operation not permitted", result)
+                        self.assertFalse(target.exists())
+                    finally:
+                        if target.exists():
+                            target.unlink()
+
+    def test_other_run_survives(self):
+        import subprocess
+        import uuid
+        run = uuid.uuid4().hex
+        with subprocess.Popen(["/bin/sh", "-c", "exec /bin/sleep 10", "YMIR_RUN=" + run],
+                              env={"YMIR_RUN": uuid.uuid4().hex}, start_new_session=True) as other:
+            try:
+                sandbox._reap_detached(run)
+                self.assertIsNone(other.poll())
+            finally:
+                other.kill()
+
+    def test_detached(self):
+        import signal
+        import time
+        pidfile = self.root / "child"
+        for mode in ("exit", "stop", "timeout"):
+            with self.subTest(mode=mode):
+                pidfile.unlink(missing_ok=True)
+                program = ("import os,time; p=os.fork()\n"
+                           "if not p:\n os.setsid(); open('child','w').write(str(os.getpid())); time.sleep(900)\n"
+                           "while not os.path.exists('child'): time.sleep(.01)\n"
+                           + ("" if mode == "exit" else "time.sleep(900)"))
+                cmd = "python3 -c " + shlex.quote(program)
+                try:
+                    if mode == "exit":
+                        self.assertEqual(sandbox.execute(self.root, cmd, timeout=5)[0], 0)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "Sandbox stopped"):
+                            sandbox.execute(self.root, cmd, timeout=2 if mode == "timeout" else 5,
+                                            stopped=lambda: mode == "stop" and pidfile.exists())
+                    pid = int(pidfile.read_text())
+                    for _ in range(50):
+                        try:
+                            os.kill(pid, 0)
+                        except ProcessLookupError:
+                            break
+                        time.sleep(.01)
+                    else:
+                        self.fail("Detached child survived")
+                finally:
+                    if pidfile.exists():
+                        try:
+                            os.kill(int(pidfile.read_text()), signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+
     def test_python(self):
         code, result = sandbox.execute(self.root, """python3 -c 'open("ok","w").write("42")'""")
         self.assertEqual(code, 0, result)
