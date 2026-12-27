@@ -95,14 +95,63 @@ class DriverTest(WorkerCase):
             self.assertEqual(agents.access("lab" + str(reply["id"]))["project"], "Study")
 
     def test_text_only(self):
-        with patch.dict(os.environ, YMIR_DRIVER="claude"), patch("ymir.stream.claude_bin", return_value="stub"), \
+        with patch.dict(os.environ, YMIR_DRIVER="claude", CLAUDE_CODE_OAUTH_TOKEN="fixture"), patch("ymir.stream.claude_bin", return_value="/bin/sh"), \
                 patch("ymir.sandbox.subprocess.run") as run:
             run.return_value.stdout = '{"reply":"ok"}'
             self.assertEqual(sandbox.turn("task", "model", "test", 10, lambda: False), {"reply": "ok"})
             cmd = run.call_args.args[0]
+            self.assertEqual(cmd[0], sandbox.EXEC)
+            self.assertIn("(deny default)", cmd[2])
+            self.assertNotIn("fixture", str(cmd))
+            self.assertNotIn("USER", run.call_args.kwargs["env"])
             self.assertEqual(cmd[cmd.index("--tools")+1], "")
             self.assertIn("--strict-mcp-config", cmd)
             self.assertNotIn("--dangerously-skip-permissions", cmd)
             run.return_value.stdout = '{"files":["outside"]}'
             with self.assertRaises(ValueError):
                 sandbox.turn("task", "model", "test", 10, lambda: False)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS only")
+class DriverBoundaryTest(unittest.TestCase):
+    def test_files_and_network(self):
+        import socket
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp, sandbox.tunnel() as port:
+            root = Path(tmp).resolve()
+            wd = root / "private"
+            wd.mkdir()
+            def run(binary, *args):
+                return subprocess.run(sandbox.driver_command(binary, wd, port) + list(args),
+                                      env={"HOME": str(wd), "OPENSSL_CONF": "/dev/null"}, cwd=wd, capture_output=True, timeout=5)
+            sample = wd / "sample"
+            sample.write_text("inside")
+            self.assertEqual(run("/bin/cat", str(sample)).stdout, b"inside")
+            for folder in (".ssh", "Documents", "Library/CloudStorage", "Library/Mail", "Library/Keychains"):
+                target = root / folder / "sample"
+                target.parent.mkdir(parents=True)
+                target.write_text("outside")
+                link = wd / target.parent.name
+                link.symlink_to(target)
+                for path in (target, link):
+                    for binary, args in (("/bin/cat", []), ("/usr/bin/grep", ["outside"])):
+                        result = run(binary, *args, str(path))
+                        self.assertIn(b"Operation not permitted", result.stderr)
+            for path in ("/Users/Shared", "/Volumes"):
+                if Path(path).exists():
+                    self.assertNotEqual(run("/bin/ls", path).returncode, 0)
+            def connect(number):
+                return run("/usr/bin/curl", "-sS", "--max-time", "2", "-x",
+                           f"http://127.0.0.1:{number}", "https://denied.invalid/")
+            with patch("ymir.model_proxy.socket.create_connection") as upstream:
+                self.assertIn(b"403", connect(port).stderr)
+                upstream.assert_not_called()
+            with socket.socket() as other:
+                other.bind(("127.0.0.1", 0))
+                other.listen()
+                self.assertEqual(connect(other.getsockname()[1]).returncode, 7)
+
+    def test_missing_login(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(RuntimeError):
+                sandbox.driver_env("/tmp", 1234)
