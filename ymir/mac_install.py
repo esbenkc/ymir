@@ -7,9 +7,8 @@ import tempfile
 from pathlib import Path
 
 log = logging.getLogger(__name__)
-# Pending copy review. No dialog until both fields are approved.
-TITLE = ""
-BODY = ""
+TITLE = "Install Ymir?"
+BODY = "Install copies Ymir to Applications and opens it from there.\n\nCancel keeps it running here; Ymir will not ask again."
 
 
 def ask():
