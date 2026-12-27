@@ -35,6 +35,11 @@ def target():
             ("win32", "amd64"): "win-x64"}.get((sys.platform, platform.machine().lower()))
 
 
+def wrong_location():
+    return bool(sys.platform == "darwin" and getattr(sys, "frozen", False)
+                and Path(sys.executable).resolve() != Path("/Applications/Ymir.app") / executable(True))
+
+
 def available():
     return bool(KEYS and target() and window and getattr(sys, "frozen", False)
                 and update.feed_url() == update.FEED and update.enabled())
@@ -141,7 +146,7 @@ def prepare(version, root):
 
 
 def install(version):
-    if not available() or not busy.acquire(False):
+    if wrong_location() or not available() or not busy.acquire(False):
         return False
     try:
         state = update.view()

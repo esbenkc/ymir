@@ -922,7 +922,7 @@ async def h_onboarding(req: web.Request) -> web.Response:
 async def h_update(req: web.Request) -> web.Response:
     """Is there a newer version (ymir/update.py)? Never waits for the network."""
     from . import selfupdate
-    return jresp(dict(update.view(), installable=selfupdate.available()))
+    return jresp(dict(update.view(), installable=selfupdate.available(), wrong_location=selfupdate.wrong_location()))
 
 
 async def h_install(req: web.Request) -> web.Response:

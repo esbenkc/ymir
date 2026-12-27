@@ -3113,7 +3113,9 @@
     const bar = h("div", { id: "update-bar", class: "update-bar" },
       h("span", { text: `${t("app.update.notice")} ${u.latest}` }),
       h("a", { class: "cs-btn outline sm", href: u.url, target: "_blank", rel: "noopener noreferrer", text: t("app.update.button") }));
-    if (u.installable) {
+    if (u.wrong_location) {
+      bar.append(h("span", { text: t("app.update.location") }));
+    } else if (u.installable) {
       const btn = h("button", { class: "cs-btn sm", text: t("app.update.install") });
       btn.onclick = async (event) => {
         if (!event.isTrusted || btn.disabled) return;
