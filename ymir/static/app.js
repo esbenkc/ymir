@@ -3089,6 +3089,7 @@
     await route();
     S.booted = true;
     renderAll();
+    document.documentElement.dataset.ymirReady = "1";
     poll();
     setup();
     notchWatch();
@@ -3112,6 +3113,22 @@
     const bar = h("div", { id: "update-bar", class: "update-bar" },
       h("span", { text: `${t("app.update.notice")} ${u.latest}` }),
       h("a", { class: "cs-btn outline sm", href: u.url, target: "_blank", rel: "noopener noreferrer", text: t("app.update.button") }));
+    if (u.wrong_location) {
+      bar.append(h("span", { text: t("app.update.location") }));
+    } else if (u.installable) {
+      const btn = h("button", { class: "cs-btn sm", text: t("app.update.install") });
+      btn.onclick = async (event) => {
+        if (!event.isTrusted || btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = t("app.update.busy");
+        try {
+          if ((await kapi("update/install", { body: { version: u.latest } })).ok) return;
+        } catch (e) { /* keep the manual download */ }
+        btn.textContent = t("app.update.failed");
+        btn.disabled = false;
+      };
+      bar.append(btn);
+    }
     bar.dataset.v = u.latest;
     if (old) old.replaceWith(bar); else $("#main").prepend(bar);
   }

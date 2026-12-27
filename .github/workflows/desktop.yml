@@ -63,7 +63,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Tools (the app is frozen from this checkout, so Ymir itself is not installed)
-        run: python -m pip install "aiohttp>=3.9" "pywebview>=6" pyinstaller pillow
+        run: python -m pip install "aiohttp>=3.9" "pywebview>=6" pyinstaller pillow "cryptography>=43"
       - name: Version (a tag must match the package)
         run: |
           v=$(python -c "import ymir; print(ymir.__version__)")
@@ -122,6 +122,10 @@ jobs:
             --next-installer "out/next/Ymir-$NEXT-${{ matrix.target }}.$ext" --next-version "$NEXT" \
             --target "${{ matrix.target }}" --out out/proof --work "$RUNNER_TEMP/ymir-smoke"
 
+      - name: Signed update and restart on a clean Mac
+        if: matrix.target == 'mac-arm64'
+        run: python packaging/desktop/signed_smoke.py
+
       # Named after the target, so `gh run download RUN -n mac-arm64 -n mac-x64 -n win-x64 -D proof/artifacts/RUN`
       # gives the layout the proof matrix reads: <run id>/<target>/<row>.result.json
       - uses: actions/upload-artifact@v7
@@ -136,6 +140,7 @@ jobs:
           path: |
             out/Ymir-*.dmg
             out/Ymir-*.exe
+            out/Ymir-*.zip
           retention-days: 30
 
   # More proof for the Mac app, on the same commit, that no download comes from (so a missing runner here never
@@ -163,7 +168,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m pip install "aiohttp>=3.9" "pywebview>=6" pyinstaller pillow
+      - run: python -m pip install "aiohttp>=3.9" "pywebview>=6" pyinstaller pillow "cryptography>=43"
       - name: Build (this version, and the next one for the update check)
         run: |
           v=$(python -c "import ymir; print(ymir.__version__)")
@@ -186,17 +191,40 @@ jobs:
 
   draft-release:
     name: Draft release (not published)
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     needs: build
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: Ymir-*
-          merge-multiple: true
-          path: dist
+      - name: Download only this run's three builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for target in mac-arm64 mac-x64 win-x64; do
+            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "Ymir-$target" -D dist
+          done
+      - name: Sign update manifests
+        env:
+          SIGN_KEY: ${{ secrets.YMIR_UPDATE_ED25519_PEM }}
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib, json, os, pathlib, re, subprocess
+          key = os.environ.pop("SIGN_KEY").encode()
+          version = os.environ["GITHUB_REF_NAME"][1:]
+          if not key or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", version):
+              raise SystemExit("Missing signing key or invalid version")
+          for target in ("mac-arm64", "mac-x64", "win-x64"):
+              path = pathlib.Path("dist") / f"Ymir-{version}-{target}.zip"
+              raw = dict(version=version, platform=target, filename=path.name,
+                         size=path.stat().st_size, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+              manifest = path.with_suffix(".json")
+              manifest.write_text(json.dumps(raw), encoding="utf-8")
+              subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", "/dev/stdin",
+                              "-in", manifest, "-out", path.with_suffix(".sig")], input=key, check=True)
+          PYTHON
       - name: Draft release with the three downloads
         env:
           GH_TOKEN: ${{ github.token }}

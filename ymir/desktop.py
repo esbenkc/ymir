@@ -254,6 +254,22 @@ def main(argv: Optional[list] = None) -> int:
         except Exception as e:  # noqa: BLE001  (the office must open when the notch code cannot load)
             log.error("the notch is off: %r", e)
     key = secrets.token_urlsafe(24)
+    from . import selfupdate
+    selfupdate.window = window
+    marker = os.environ.pop("YMIR_UPDATE_READY", "")
+    if marker:
+        def acknowledge():
+            dest = Path(marker)
+            if (dest.name == "ready" and dest.parent.name.startswith(".ymir-update-")
+                    and (window.get_current_url() or "").startswith(url)):
+                for _ in range(160):
+                    if window.evaluate_js("document.documentElement.dataset.ymirReady === '1' || "
+                                          "document.documentElement.dataset.ready === '1'"):
+                        with dest.open("x") as f:
+                            f.write(__version__)
+                        return
+                    time.sleep(.25)
+        window.events.loaded += acknowledge
     srv = Server(sock, key, {"raise": show, "quit": window.destroy}, island)
     srv.start()
     write_info({"pid": os.getpid(), "port": port, "url": url, "started": T0, "key": key})

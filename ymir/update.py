@@ -1,4 +1,4 @@
-"""A "new version" notice for the desktop app. It tells; it never downloads and never installs.
+"""A "new version" notice for the desktop app. Installation requires a separate request (selfupdate.py).
 
     GET /api/update -> {"on": true, "current": "0.1.0", "latest": "0.1.1", "newer": true, "url": "https://github.com/..."}
 
