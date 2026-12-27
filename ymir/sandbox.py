@@ -11,6 +11,15 @@ from pathlib import Path
 
 from .model_proxy import tunnel
 
+
+class SandboxError(RuntimeError):
+    """Fixed, user-facing errors only."""
+
+
+class LoginError(SandboxError):
+    pass
+
+
 EXEC = "/usr/bin/sandbox-exec"
 PYTHON = "/Library/Developer/CommandLineTools/usr"
 R = "/Library/Frameworks/R.framework"
@@ -65,7 +74,7 @@ def execute(root, command, timeout=600, stopped=lambda: False):
             end = time.monotonic() + min(timeout, 600)
             while True:
                 if output.tell() > 8 * 1024 * 1024 or shutil.disk_usage(root).free < 1024**3:
-                    raise RuntimeError("Sandbox storage limit")
+                    raise SandboxError("Ymir stopped the command to protect your disk. The output passed 8 MB, or less than 1 GB of disk space was free.")
                 if stopped():
                     raise RuntimeError("Sandbox stopped")
                 try:
@@ -73,7 +82,9 @@ def execute(root, command, timeout=600, stopped=lambda: False):
                     break
                 except subprocess.TimeoutExpired:
                     if time.monotonic() >= end:
-                        raise RuntimeError("Sandbox timeout · 10 min") from None
+                        if timeout < 600:
+                            raise RuntimeError("Sandbox stopped") from None
+                        raise SandboxError("The command ran for 10 minutes and was stopped. Split the work into smaller steps, or use a smaller sample.") from None
         finally:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -89,7 +100,7 @@ def driver_command(binary, wd, port):
     binary = str(Path(binary).resolve(strict=True))
     with open(binary, "rb") as source:
         if source.read(2) == b"#!":
-            raise ValueError("Claude Code · native macOS required (npm)")
+            raise SandboxError("This Claude Code is the npm version. Ymir needs the native macOS version. Install it with Anthropic's native installer, then try again.")
     home = str(Path(wd).resolve(strict=True))
     policy = f"""(version 1)
 (deny default)
@@ -108,7 +119,7 @@ def driver_env(wd, port):
     try:
         token = keybox.sandbox_login()
     except (ValueError, OSError):
-        raise RuntimeError("Missing sandbox login · claude setup-token") from None
+        raise LoginError("Ymir has no sandbox login. Run claude setup-token in Terminal and paste the token when Ymir asks. Your Claude plan is not the problem.") from None
     return dict(HOME=wd, TMPDIR=wd, PATH="/usr/bin:/bin", LANG="en_US.UTF-8",
                 CLAUDE_CONFIG_DIR=wd, CLAUDE_CODE_TMPDIR=wd, CLAUDE_CODE_OAUTH_TOKEN=token,
                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
@@ -152,10 +163,10 @@ def turn(prompt, model, name, timeout, stopped, on_live=None):
                 except subprocess.CalledProcessError as exc:
                     error = (exc.stdout or "") + (exc.stderr or "")
                     if re.search(r"certificate|TLS|proxy|ECONN|ENOTFOUND|connection error|ETIMEDOUT", error, re.I):
-                        raise RuntimeError("Anthropic connection · TLS / proxy") from None
+                        raise SandboxError("Ymir cannot reach Anthropic from the sandbox. A company proxy or TLS inspection may block it. Ask IT or try another network.") from None
                     if re.search(r"401|unauthorized|invalid token|login", error, re.I):
-                        raise RuntimeError("Sandbox login · claude setup-token") from None
-                    raise RuntimeError("Claude Code failed") from None
+                        raise LoginError("Claude did not accept the sandbox login. The token may be wrong or expired. Run claude setup-token again and paste the new token.") from None
+                    raise SandboxError("Claude Code failed") from None
             try:
                 obj = action(response.stdout)
             except ValueError:
@@ -169,7 +180,7 @@ def turn(prompt, model, name, timeout, stopped, on_live=None):
             if set(obj) != {"shell"} or not isinstance(obj["shell"], str) or stopped():
                 raise ValueError("Unexpected project action")
             if count >= 12:
-                raise RuntimeError("Project command limit reached")
+                raise SandboxError("This turn used all 12 commands. Send a new message to continue. Your files stay in the folder.")
             count += 1
             tool = re.search(r"\b(Rscript|python3|python|R)\b", obj["shell"])
             label = tool.group() if tool else "Bash"
@@ -179,8 +190,8 @@ def turn(prompt, model, name, timeout, stopped, on_live=None):
             if on_live:
                 on_live({"steps": [{"label": f"{label} · {count}/12", "done": True}]})
             if code and re.search(r"(Rscript|R): command not found", output):
-                raise RuntimeError("Missing R · CRAN / Homebrew")
+                raise SandboxError("Ymir cannot find R. Install R from CRAN or Homebrew, then try again.")
             if code and re.search(r"python3?: command not found|xcode-select:|invalid active developer path", output):
-                raise RuntimeError("Missing Python 3 · Command Line Tools / Homebrew")
+                raise SandboxError("Ymir cannot find Python 3. Install Command Line Tools or Homebrew Python. Conda and uv do not work here.")
             prompt += "\n" + json.dumps(dict(shell=obj["shell"], status=code, output=output))
-    raise RuntimeError("Project command limit reached")
+    raise SandboxError("This turn used all 12 commands. Send a new message to continue. Your files stay in the folder.")

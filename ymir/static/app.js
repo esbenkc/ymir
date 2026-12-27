@@ -930,6 +930,9 @@
     if (!m.deleted) for (const b of body.querySelectorAll(".sec")) secMark(b, (meta.secrets || {})[b.dataset.name]);
     const trace = !m.deleted && m.status !== "working" && Array.isArray(meta.trace) && meta.trace.length ? traceEl(meta.trace) : null;
 
+    if (!m.deleted && m.status === "failed" && meta.sandbox_login === true) {
+      body.append(sandboxRetry());
+    }
     const content = h("div", { class: "m-c" }, head, body, threadCard(m), trace, rxEl(m),
       k === "system" ? time : null,
       m.deleted ? null : attsEl(m, ctx),
@@ -1290,6 +1293,16 @@
     return box;
   }
 
+  function sandboxRetry() {
+    return h("button", { type: "button", text: "Sandbox login", onclick: async (e) => {
+      e.stopPropagation();
+      const button = e.currentTarget;
+      button.disabled = true;
+      try { await sandboxLogin(); } catch { toast("Sandbox login unavailable"); }
+      finally { button.disabled = false; }
+    } });
+  }
+
   async function sandboxLogin() {
     const check = (body) => kapi("sandbox/login", { body, headers: { "X-Ymir-Sandbox": "1" } });
     const ready = (await check({})).ready;
@@ -1302,8 +1315,8 @@
     field.placeholder = "claude setup-token";
     field.required = !ready;
     const label = document.createElement("label");
-    label.textContent = ready ? "Sandbox login ✓ · Replace " : "Sandbox login · claude setup-token ";
-    label.append(field);
+    label.textContent = ready ? "Sandbox login saved. Paste a new token to replace it, or leave the field empty." : "Sandbox login · claude setup-token ";
+    label.append(document.createElement("br"), field);
     const save = document.createElement("button"), cancel = document.createElement("button");
     save.textContent = ready ? "Continue" : "Save";
     cancel.textContent = "Cancel";
@@ -1334,7 +1347,7 @@
     const payload = a.payload || {};
     let note = "";
     if (payload.op === "grant_access" && payload.access?.level === "sandboxed") {
-      note = window.prompt(`Name a new folder for this project. It will be created in ~/YmirProjects. Use letters, numbers, _ or -. The agent can read and write only this folder, and it has no network access. Files and command output in it are sent to Claude (Anthropic).\nData → ~/YmirProjects/<name>/`);
+      note = window.prompt(`Name a new folder for this project. It will be created in ~/YmirProjects. Use letters, numbers, _ or -. The agent can read and write only this folder, and it has no network access. Files and command output in it are sent to Claude (Anthropic). Copy your data into this folder before you start.`);
       if (!note || !/^[A-Za-z0-9_-]{1,60}$/.test(note)) return;
       try { if (!await sandboxLogin()) return; } catch { toast("Sandbox login unavailable"); return; }
     } else if (payload.access?.level === "full") {

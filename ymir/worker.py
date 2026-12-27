@@ -214,6 +214,9 @@ def handle_job(c, job: Dict[str, Any], budget: Budget) -> str:
 
 
 def _short(e: BaseException) -> str:
+    from .sandbox import SandboxError
+    if isinstance(e, SandboxError):
+        return str(e)
     s = " ".join(str(e).split())
     return f"{type(e).__name__}: {s[:180]}" if s else type(e).__name__
 
@@ -294,7 +297,10 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
         return f"msg {res['msg_id']}" + (f" ({'; '.join(res['notes'])})" if res["notes"] else "")
     except Exception as e:
         if ph is not None:
-            store.edit(c, ph, text=f"The turn failed: {_short(e)}", status="failed")
+            from .sandbox import LoginError, SandboxError
+            message = _short(e) if isinstance(e, SandboxError) else f"The turn failed: {_short(e)}"
+            store.edit(c, ph, text=message, status="failed",
+                       meta={"sandbox_login": True} if isinstance(e, LoginError) else {})
         raise
     finally:
         if ph is not None:

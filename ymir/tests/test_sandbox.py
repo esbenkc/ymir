@@ -180,5 +180,8 @@ class DriverBoundaryTest(unittest.TestCase):
 
     def test_missing_login(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, YMIR_HOME=tmp, CLAUDE_CODE_OAUTH_TOKEN="ignored"):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaises(sandbox.LoginError) as caught:
                 sandbox.driver_env("/tmp", 1234)
+            from ymir import worker
+            self.assertEqual(worker._short(caught.exception), str(caught.exception))
+            self.assertTrue(worker._short(RuntimeError("other")).startswith("RuntimeError:"))
