@@ -25,7 +25,8 @@ writeLines("ok", "loaded")'""")
         raise SystemExit(output or "tmle failed")
 
     (root / "scenario.R").write_bytes(Path(__file__).with_name("scenario.R").read_bytes())
-    for tier in ("smoke", "real"):
+    tiers = ("heavy",) if os.environ.get("TMLE_HEAVY") == "true" else ("smoke", "real")
+    for tier in tiers:
         result = root / "tmle-result.json"
         result.unlink(missing_ok=True)
         code, output = sandbox.execute(root, f"Rscript --vanilla scenario.R {tier}")
@@ -33,5 +34,6 @@ writeLines("ok", "loaded")'""")
             raise SystemExit(output or "TMLE failed")
         data = json.loads(result.read_text())
         print(tier, data["n"], data["seconds"], flush=True)
-        if data["tier"] != tier or data["close"] is not True:
+        expected = {"smoke": 1000, "real": 5000, "heavy": 20000}
+        if data["tier"] != tier or data["n"] != expected[tier] or data["close"] is not True:
             raise SystemExit("TMLE outside tolerance")

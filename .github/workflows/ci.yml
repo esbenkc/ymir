@@ -4,12 +4,17 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      heavy:
+        description: TMLE 20000
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.heavy || false }}
   cancel-in-progress: true
 
 jobs:
@@ -21,8 +26,11 @@ jobs:
           persist-credentials: false
       - uses: r-lib/actions/setup-r@v2
       - name: Load project-local tmle offline
+        env:
+          TMLE_HEAVY: ${{ inputs.heavy || false }}
         run: python3 scripts/sandbox_r.py
   test:
+    if: ${{ !inputs.heavy }}
     name: test (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -53,6 +61,7 @@ jobs:
         run: ymir --help
 
   lint:
+    if: ${{ !inputs.heavy }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
