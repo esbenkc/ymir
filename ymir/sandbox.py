@@ -120,7 +120,10 @@ def execute(root, command, timeout=600, stopped=lambda: False):
     # Literal paths only. No inherited home, shell startup files, credentials or sockets.
     path = json.dumps(str(root), ensure_ascii=False)
     # R's normalizePath and getcwd stat every ancestor. Metadata only, never list or read.
-    ancestors = " ".join(f"(literal {json.dumps(str(p), ensure_ascii=False)})" for p in root.parents if str(p) != "/")
+    # Homebrew python3/R resolve their own path through /opt and /opt/homebrew (or /usr/local). Same rule: metadata only.
+    brew = Path(prefix)
+    ancestors = " ".join(f"(literal {json.dumps(str(p), ensure_ascii=False)})"
+                         for p in dict.fromkeys([*root.parents, brew, *brew.parents]) if str(p) != "/")
     policy = f"""(version 1)
 (deny default)
 (allow process-fork process-exec sysctl-read)

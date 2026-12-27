@@ -166,6 +166,32 @@ class IsolationTest(unittest.TestCase):
             self.assertNotIn("outside", result)
         self.assertFalse((self.home / "x").exists())
 
+    def test_homebrew_prefix_metadata_only(self):
+        # Homebrew python3 runs realpath on {prefix}/bin, which stats /opt and /opt/homebrew (CI #5794).
+        prefix = self.home / "opt" / "homebrew"
+        (prefix / "bin").mkdir(parents=True)
+        (prefix / "etc").mkdir()
+        (prefix / "etc" / "conf").write_text("outside")
+        chain = [prefix.parent, prefix, prefix / "bin"]
+        probe = "import os; [os.lstat(p) for p in %r]; print('ok')" % [str(p) for p in chain]
+        with patch.object(sandbox, "BREW", str(prefix)):
+            code, result = sandbox.execute(self.root, f"{sandbox.PYTHON}/bin/python3 -c " + shlex.quote(probe))
+            self.assertEqual(code, 0, result)
+            for cmd in (f"ls {prefix}", f"ls {prefix.parent}", f"cat {prefix}/etc/conf", f"touch {prefix}/x"):
+                code, result = sandbox.execute(self.root, cmd)
+                self.assertNotEqual(code, 0, cmd)
+                self.assertNotIn("outside", result)
+        self.assertFalse((prefix / "x").exists())
+
+    def test_both_pythons(self):
+        found = [p for p in (f"{sandbox.BREW}/bin/python3", f"{sandbox.PYTHON}/bin/python3") if os.path.exists(p)]
+        if not found:
+            self.skipTest("no python3")
+        for exe in found:
+            with self.subTest(exe=exe):
+                code, result = sandbox.execute(self.root, exe + """ -c 'import sys; print(sys.version_info[0])'""")
+                self.assertEqual((code, result.strip()), (0, "3"), result)
+
     def test_sh_starts_clean(self):
         code, result = sandbox.execute(self.root, "/bin/sh -c 'echo ok'")
         self.assertEqual(code, 0, result)
