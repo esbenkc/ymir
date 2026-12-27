@@ -70,3 +70,19 @@ class LocalVoice(unittest.TestCase):
             self.assertEqual(voice.whisper_url(), "")
         with patch.dict(os.environ, YMIR_WHISPER_URL="http://127.0.0.1:8080/inference"):
             self.assertTrue(voice.whisper_url())
+
+    def test_cancel_before_install(self):
+        def cancel_at_eof(*args):
+            self.m.status("cancel")
+            return io.BytesIO(b"test")
+        self.fetch.side_effect = cancel_at_eof
+        self.m.status("download")
+        self.assertEqual(self.wait(), "idle")
+        self.assertFalse(self.m.path.exists())
+        self.assertEqual(list(self.m.path.parent.iterdir()), [])
+
+    def test_capacity_and_engine(self):
+        self.assertEqual(self.m.status()["required"], 4 + lv.GIB)
+        with patch.object(lv, "cli", return_value=self.m.path):
+            self.assertEqual(self.m.status("download")["phase"], "missing")
+        self.fetch.assert_not_called()

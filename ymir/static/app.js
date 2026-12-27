@@ -2833,32 +2833,70 @@
   // =====================================================================================================================
   let speech = {}, speechTimer, speechDialog;
   function paintMic(b) {
-    b.hidden = NOTCH || (S.localVoice ? speech.hidden !== false : !S.voice);
+    b.hidden = NOTCH || (S.localVoice ? speech.hidden === true : !S.voice);
     if (!S.localVoice) return;
+    b.classList.toggle("speech-ring", speech.phase === "downloading");
+    b.style.setProperty("--portion", (100 * speech.done / speech.size || 0) + "%");
     const ready = speech.phase === "ready";
     b.title = ready ? "Dictate" : "Voice";
     b.setAttribute("aria-label", b.title);
     b.replaceChildren(icon(ready ? MIC_ICON : [...MIC_ICON, "M3 3L21 21"]));
   }
 
-  function voiceControls(box) {
-    const { phase, size, done, hidden } = speech;
-    const busy = ["checking", "downloading"].includes(phase);
-    const ready = phase === "ready";
-    const labels = {space:"Low disk space", unsupported:"Unsupported device", error:"Verification or download failed",
-      checking:"Checking", downloading:"Downloading", ready:"Ready", idle:"Local dictation"};
+  function speechSize(bytes) {
+    return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB";
+  }
+
+  function voiceControls(box, deleting = false) {
+    const {phase, size, done, hidden, ram, arch, free, required, chip_ok} = speech;
+    const busy = phase === "downloading", ready = phase === "ready";
+    const modal = !!box.closest("dialog");
+    const close = () => speechDialog.close();
     const toggle = btn(hidden ? "Show microphone" : "Hide microphone", async () => {
       await syncSpeech(hidden ? "show" : "hide");
-      if (speech.hidden) speechDialog?.close();
-    });
-    const change = btn(ready ? "Delete model" : "Download model", () => {
-      if (!ready || confirm("Delete model?")) syncSpeech(ready ? "delete" : "download");
-    }, "cs-btn primary");
-    change.disabled = busy || !phase || ["unsupported","space"].includes(phase);
-    box.replaceChildren(h("strong", {text:"Voice"}),
-      h("span", {text:(labels[phase] || "…") + (size ? " · " + Math.ceil(size / 1e6) + " MB" : "")}),
-      ...(busy ? [h("progress", {max:size, value:done, "aria-label":labels[phase]})] : []),
-      h("div", {class:"speech-actions"}, change, toggle));
+      if (speech.hidden && modal) close();
+    }, "cs-btn ghost");
+    const title = ready ? "Ready" : busy ? "Downloading" : phase === "checking" ? "Checking" : "Voice";
+    const heading = h("div", {class:"speech-heading"}, icon(MIC_ICON),
+      h("strong", {text:title + (size ? " · " + speechSize(size) : "")}));
+    if (!modal) {
+      box.replaceChildren(heading, h("div", {class:"speech-actions"}, toggle,
+        btn(ready ? "Delete model" : "Voice", voiceSetup)));
+      return;
+    }
+    const content = [heading];
+    const text = {
+      idle:"Speak instead of typing. Ymir runs on this computer and your audio never leaves it. Keep working while it downloads.",
+      space:"Not enough free disk space. The model needs " + speechSize(required) + " free. Free up space, then try again.",
+      unsupported:"This computer cannot run the speech model. It needs at least 8 GB of memory. You can hide the microphone instead.",
+      error:"The download failed or the file did not pass its check. Nothing was installed. Try again.",
+      missing:"whisper-cli ✕"
+    }[phase];
+    if (text) content.push(h("p", {text}));
+    if (["space","unsupported"].includes(phase)) {
+      const row = (name, value, low) => h("div", {}, name, h("span", {text:value,class:low ? "short" : ""}));
+      content.push(h("div", {class:"speech-spec"},
+        row("Disk", speechSize(free) + " / " + speechSize(required), free < required),
+        row("Memory", ram / 2**30 + " GB / 8 GB", ram < 8 * 2**30),
+        row("Chip", arch || "—", !chip_ok)));
+    }
+    if (busy || phase === "checking") content.push(
+      h("progress", {max:size, value:done, "aria-label":title}),
+      h("div", {class:"speech-count"}, speechSize(done) + " of " + speechSize(size), h("span",{text:"Safe to close."})));
+    const download = phase === "idle" || phase === "error";
+    const dismiss = btn(download || deleting ? "Not now" : "Done", close,
+      download || deleting ? "cs-btn outline" : "cs-btn primary", {autofocus:true});
+    const cancel = btn("Cancel download", () => syncSpeech("cancel"), "cs-btn ghost", {disabled:speech.cancelling});
+    const remove = btn(deleting ? "Delete " + speechSize(size) : "Delete model",
+      () => deleting ? syncSpeech("delete") : voiceControls(box, true), "cs-btn danger");
+    if (deleting) content.push(h("p",{text:"Delete model?"}));
+    content.push(h("div", {class:"speech-actions"}, busy ? cancel : toggle,
+      ready && !deleting && remove, dismiss, deleting && remove,
+      download && btn(phase === "error" ? "Try again" : "Download model", () => syncSpeech("download"), "cs-btn primary")));
+    const focus = box.contains(document.activeElement);
+    const label = focus && document.activeElement.textContent;
+    box.replaceChildren(...content);
+    if (focus) ([...box.querySelectorAll("button")].find(b => !b.disabled && b.textContent === label) || dismiss).focus();
   }
 
   async function syncSpeech(action) {
@@ -2874,11 +2912,18 @@
   function voiceSetup() {
     if (!speechDialog) {
       speechDialog = h("dialog", {class:"speech-dialog","aria-label":"Voice"},
-        h("section", {class:"speech-controls"}), btn("Close", () => speechDialog.close()));
+        h("section", {class:"speech-controls"}), btn("×", () => speechDialog.close(), "speech-close", {"aria-label":"Close"}));
+      speechDialog.addEventListener("click", e => {
+        const r = speechDialog.getBoundingClientRect();
+        if (e.target === speechDialog && (e.clientX < r.left || e.clientX > r.right ||
+            e.clientY < r.top || e.clientY > r.bottom)) speechDialog.close();
+      });
       document.body.append(speechDialog);
     }
     voiceControls(speechDialog.firstChild);
     speechDialog.showModal();
+    speechDialog.querySelector("[autofocus]").focus();
+    if (speech.phase === "space") syncSpeech();
   }
 
   async function speechWav(blob) {

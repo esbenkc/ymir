@@ -767,7 +767,7 @@ async def h_voice_model(req: web.Request) -> web.Response:
         if req.content_type != "application/json" or req.headers.get("X-Ymir-Voice") != "1":
             raise web.HTTPForbidden()
         action = (await jbody(req)).get("action")
-        if action not in ("download", "delete", "hide", "show"):
+        if action not in ("download", "cancel", "delete", "hide", "show"):
             raise web.HTTPBadRequest()
     marker = store.home() / ".hide-mic"
     if action == "hide":

@@ -37,5 +37,5 @@ if sys.platform == "darwin":
     app = BUNDLE(folder, name="Ymir.app", icon=icon, bundle_identifier="com.useymir.desktop", version=__version__,
                  info_plist={"CFBundleExecutable": "ymir-desktop", "LSBackgroundOnly": False,
                              "CFBundleShortVersionString": __version__, "CFBundleVersion": __version__,
-                             "NSMicrophoneUsageDescription": "Dictation", "NSHighResolutionCapable": True, "LSMinimumSystemVersion": "11.0",
+                             "NSMicrophoneUsageDescription": "Ymir uses the microphone only when you press Dictate. Speech turns into text on this computer. The audio is never sent anywhere.", "NSHighResolutionCapable": True, "LSMinimumSystemVersion": "11.0",
                              "LSApplicationCategoryType": "public.app-category.productivity"})

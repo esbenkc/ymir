@@ -948,3 +948,21 @@ html.dark .set-grp{background:#2c2c2e}
 .speech-controls progress{width:100%;accent-color:var(--berry)}
 .speech-actions{display:flex;gap:8px;flex-wrap:wrap}
 .speech-actions button,.speech-dialog button{min-height:44px}
+.speech-dialog{width:min(416px,calc(100vw - 24px));padding:20px;font-size:14px}
+.speech-dialog .speech-controls,.speech-controls p{margin:0;text-wrap:pretty}
+.speech-heading{display:flex;align-items:center;gap:12px;font-size:15px;padding-right:32px}
+.speech-heading .ic{background:var(--cs-faint);width:40px;height:40px;padding:9px;border-radius:11px}
+.speech-close{position:absolute;top:12px;right:12px;width:30px;min-height:30px!important;border:0;border-radius:50%;background:var(--cs-faint);color:var(--moss);font-size:18px;cursor:pointer}
+.speech-actions{align-items:center;justify-content:flex-end;gap:6px}
+.speech-actions .cs-btn{padding:0 9px;font-size:13px;justify-content:center}
+.speech-actions .ghost{margin-right:auto;padding:0;color:var(--ink)}
+.speech-spec{display:grid;gap:5px;padding:12px;border-radius:10px;background:var(--cs-faint)}
+.speech-spec div,.speech-count{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+.speech-count{font-size:13px;color:var(--moss);margin-top:-8px}
+.speech-spec .short{color:var(--cs-bad);font-weight:600}
+.c-mic.speech-ring{position:relative}
+.c-mic.speech-ring::after{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--berry) var(--portion),var(--line) 0);mask:radial-gradient(closest-side,transparent calc(100% - 2px),black calc(100% - 1px));pointer-events:none}
+@media(max-width:410px){
+  .speech-dialog{padding:16px}
+  .speech-actions .ghost{flex-basis:100%;justify-content:flex-start;min-height:32px}
+}

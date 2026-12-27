@@ -58,7 +58,9 @@ class Model:
     def __init__(self):
         self.lock = threading.RLock()
         self.phase, self.done, self.valid = "idle", 0, None
-        self.spec = select(*hardware())
+        self.arch, self.ram = hardware()
+        self.spec = select(self.arch, self.ram)
+        self.cancel = threading.Event()
         self.path = store.home() / "speech" / (self.spec or SMALL)[0]
 
     def stamp(self):
@@ -69,9 +71,15 @@ class Model:
 
     def status(self, action=None):
         with self.lock:
-            if not self.spec or not cli().is_file():
-                return dict(phase="unsupported")
-            size = self.spec[1]
+            size = (self.spec or SMALL)[1]
+            info = dict(arch=self.arch, ram=self.ram, free=shutil.disk_usage(store.home()).free,
+                        required=size + GIB, chip_ok=self.arch in ("arm64", "amd64", "x86_64"))
+            if not self.spec:
+                return dict(phase="unsupported", **info)
+            if not cli().is_file():
+                return dict(phase="missing", **info)
+            if action == "cancel" and self.phase == "downloading":
+                self.cancel.set()
             if self.phase not in ("checking", "downloading"):
                 stamp = self.stamp()
                 if action == "delete":
@@ -81,15 +89,16 @@ class Model:
                     self.phase = "ready"
                 elif stamp and self.phase != "error":
                     self.start(False)
-                elif shutil.disk_usage(store.home()).free < size + GIB:
+                elif info["free"] < info["required"]:
                     self.phase = "space"
                 elif action == "download":
                     self.start(True)
                 elif self.phase != "error":
                     self.phase = "idle"
-            return dict(phase=self.phase, size=size, done=self.done)
+            return dict(phase=self.phase, size=size, done=self.done, cancelling=self.cancel.is_set(), **info)
 
     def start(self, download):
+        self.cancel.clear()
         self.phase, self.done = ("downloading" if download else "checking"), 0
         threading.Thread(target=self.transfer, args=(download,), daemon=True).start()
 
@@ -104,6 +113,8 @@ class Model:
                 with (fetch(name) if download else self.path.open("rb")) as src, \
                         (part.open("wb") if download else open(os.devnull, "wb")) as dst:
                     while block := src.read(1024 * 1024):
+                        if self.cancel.is_set():
+                            raise InterruptedError
                         self.done += len(block)
                         if self.done > size:
                             raise ValueError
@@ -111,15 +122,18 @@ class Model:
                         dst.write(block)
                 if self.done != size or digest.hexdigest() != expected:
                     raise ValueError
-                if download:
-                    part.replace(self.path)
-                elif not before or before != self.stamp():
-                    raise ValueError
                 with self.lock:
+                    if self.cancel.is_set():
+                        raise InterruptedError
+                    if download:
+                        part.replace(self.path)
+                    elif not before or before != self.stamp():
+                        raise ValueError
                     self.valid, self.phase = self.stamp(), "ready"
         except Exception:
             with self.lock:
-                self.phase = "error"
+                self.phase = "idle" if self.cancel.is_set() else "error"
+                self.cancel.clear()
 
 
 _instance = None
