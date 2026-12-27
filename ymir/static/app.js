@@ -1290,14 +1290,53 @@
     return box;
   }
 
+  async function sandboxLogin() {
+    const check = (body) => kapi("sandbox/login", { body, headers: { "X-Ymir-Sandbox": "1" } });
+    const ready = (await check({})).ready;
+    const dialog = document.createElement("dialog");
+    dialog.style.maxWidth = "90vw";
+    const form = document.createElement("form");
+    const field = document.createElement("input");
+    field.type = "password";
+    field.autocomplete = "off";
+    field.placeholder = "claude setup-token";
+    field.required = !ready;
+    const label = document.createElement("label");
+    label.textContent = ready ? "Sandbox login ✓ · Replace " : "Sandbox login · claude setup-token ";
+    label.append(field);
+    const save = document.createElement("button"), cancel = document.createElement("button");
+    save.textContent = ready ? "Continue" : "Save";
+    cancel.textContent = "Cancel";
+    cancel.type = "button";
+    cancel.onclick = () => dialog.close();
+    form.append(label, save, cancel);
+    dialog.append(form);
+    document.body.append(dialog);
+    return new Promise(resolve => {
+      dialog.onclose = () => { field.value = ""; dialog.remove(); resolve(dialog.returnValue === "ok"); };
+      form.onsubmit = async e => {
+        e.preventDefault();
+        save.disabled = true;
+        try {
+          if ((ready && !field.value) || (await check({ value: field.value })).ready) dialog.close("ok");
+        } catch { /* retry locally */ }
+        field.value = "";
+        save.disabled = false;
+        save.textContent = "Try again";
+      };
+      dialog.showModal();
+    });
+  }
+
   async function clickAction(m, a, box) {
     const cur = S.msgs.get(m.id) || m;
     if ((cur.meta || {}).chosen) return;
     const payload = a.payload || {};
     let note = "";
     if (payload.op === "grant_access" && payload.access?.level === "sandboxed") {
-      note = window.prompt(`Name a new folder for this project. It will be created in ~/YmirProjects. Use letters, numbers, _ or -. The agent can read and write only this folder, and it has no network access. Files and command output in it are sent to Claude (Anthropic).`);
+      note = window.prompt(`Name a new folder for this project. It will be created in ~/YmirProjects. Use letters, numbers, _ or -. The agent can read and write only this folder, and it has no network access. Files and command output in it are sent to Claude (Anthropic).\nData → ~/YmirProjects/<name>/`);
       if (!note || !/^[A-Za-z0-9_-]{1,60}$/.test(note)) return;
+      try { if (!await sandboxLogin()) return; } catch { toast("Sandbox login unavailable"); return; }
     } else if (payload.access?.level === "full") {
       if (!window.confirm(`Give full access to @${payload.agent || payload.handle}? It runs commands as you, with no sandbox, and can read all your files, including keys and work documents. The sandbox button is the safer choice.`)) return;
     } else if (payload.op === "grant_access" || payload.access) {

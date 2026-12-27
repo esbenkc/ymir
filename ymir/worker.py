@@ -273,7 +273,7 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
             out = {"reply": "Choose a new project folder.", "actions": [agents.project_button(agent)]}
         elif profile["level"] == "sandboxed":
             from . import sandbox
-            out = sandbox.turn(prompt, agent["model"], profile["project"], TURN_TIMEOUT, kill_switch)
+            out = sandbox.turn(prompt, agent["model"], profile["project"], FULL_TURN_TIMEOUT, kill_switch, on_live)
         else:
             trace = {"tag": f"{h}-{ph or job['msg_id'] or 'sched'}", "agent": h, "model": agent["model"],
                              "job": job["id"], "kind": job["kind"], "trigger_msg": job["msg_id"],

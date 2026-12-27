@@ -34,6 +34,42 @@ PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 MAX_VALUE = 16384
 
 
+def sandbox_login(value=None):
+    """A fixed private slot. Never expose its value via chat or the HTTP response."""
+    import stat
+    import tempfile
+
+    from . import store
+    base = store.home()
+    if base.is_symlink() or base.stat().st_uid != os.getuid() or base.stat().st_mode & 0o022:
+        raise ValueError("Sandbox login permissions")
+    base = base / "credentials"
+    base.mkdir(mode=0o700, exist_ok=True)
+    if base.is_symlink() or base.stat().st_uid != os.getuid() or stat.S_IMODE(base.stat().st_mode) != 0o700:
+        raise ValueError("Sandbox login permissions")
+    path = base / "sandbox-login"
+    if value is not None:
+        if not isinstance(value, str) or not re.fullmatch(r"[!-~]{1,16384}", value.strip()):
+            raise ValueError("Sandbox login")
+        with tempfile.NamedTemporaryFile(dir=base, delete=False) as tmp:
+            try:
+                os.fchmod(tmp.fileno(), 0o600)
+                tmp.write(value.strip().encode())
+                tmp.flush()
+                os.replace(tmp.name, path)
+            finally:
+                Path(tmp.name).unlink(missing_ok=True)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ValueError("Sandbox login permissions")
+        data = stream.read(MAX_VALUE + 1)
+        if not re.fullmatch(rb"[!-~]{1,16384}", data):
+            raise ValueError("Sandbox login")
+        return data.decode()
+
+
 def root() -> Path:
     return Path(os.environ.get("YMIR_KEYBOX_ROOT") or (Path.home() / ".config"))
 

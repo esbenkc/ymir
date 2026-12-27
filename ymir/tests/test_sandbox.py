@@ -60,7 +60,7 @@ class IsolationTest(unittest.TestCase):
             self.assertEqual(code, 0, result)
 
     def test_private_files(self):
-        for folder in (".ssh", "Documents"):
+        for folder in (".ssh", "Documents", ".ymir"):
             parent = self.home / folder
             parent.mkdir()
             (parent / "sample").write_text("outside")
@@ -117,8 +117,9 @@ class DriverTest(WorkerCase):
             self.assertEqual(agents.access("odin")["level"], "scoped")
             self.assertEqual(agents.access("lab" + str(reply["id"]))["project"], "Study")
 
-    def test_text_only(self):
-        with patch.dict(os.environ, YMIR_DRIVER="claude", CLAUDE_CODE_OAUTH_TOKEN="fixture"), patch("ymir.stream.claude_bin", return_value="/bin/sh"), \
+    @patch("ymir.keybox.sandbox_login", return_value="fixture")
+    def test_text_only(self, login):
+        with patch.dict(os.environ, YMIR_DRIVER="claude", CLAUDE_CODE_OAUTH_TOKEN="fixture"), patch("ymir.stream.claude_bin", return_value=sys.executable), \
                 patch("ymir.sandbox.subprocess.run") as run:
             run.return_value.stdout = '{"reply":"ok"}'
             self.assertEqual(sandbox.turn("task", "model", "test", 10, lambda: False), {"reply": "ok"})
@@ -178,6 +179,6 @@ class DriverBoundaryTest(unittest.TestCase):
                 self.assertEqual(connect(other.getsockname()[1]).returncode, 7)
 
     def test_missing_login(self):
-        with patch.dict(os.environ, {}, clear=True):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, YMIR_HOME=tmp, CLAUDE_CODE_OAUTH_TOKEN="ignored"):
             with self.assertRaises(RuntimeError):
                 sandbox.driver_env("/tmp", 1234)

@@ -1,4 +1,6 @@
 """Required macOS integration check. Provision packages before entering the offline shell."""
+import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -11,8 +13,8 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     (root / "Rlib").mkdir()
     subprocess.run([str(Path(sandbox.R) / "Resources/bin/Rscript"), "--vanilla", "-e",
-                    'install.packages("tmle", lib="Rlib", repos="https://cloud.r-project.org", type="binary")'],
-                   cwd=root, check=True)
+                    'install.packages(c("tmle","SuperLearner","glmnet","dbarts","gam","ltmle"), lib="Rlib", repos="https://cloud.r-project.org", type="binary")'],
+                   cwd=root, env=dict(os.environ, R_LIBS_USER=str(root / "Rlib")), check=True)
     code, output = sandbox.execute(root, """Rscript --vanilla -e '
 lib <- Sys.getenv("R_LIBS_USER")
 stopifnot(normalizePath(lib) == normalizePath("Rlib"))
@@ -21,3 +23,15 @@ stopifnot(normalizePath(find.package("tmle")) == normalizePath("Rlib/tmle"))
 writeLines("ok", "loaded")'""")
     if code or (root / "loaded").read_text().strip() != "ok":
         raise SystemExit(output or "tmle failed")
+
+    (root / "scenario.R").write_bytes(Path(__file__).with_name("scenario.R").read_bytes())
+    for tier in ("smoke", "real"):
+        result = root / "tmle-result.json"
+        result.unlink(missing_ok=True)
+        code, output = sandbox.execute(root, f"Rscript --vanilla scenario.R {tier}")
+        if code or not result.exists():
+            raise SystemExit(output or "TMLE failed")
+        data = json.loads(result.read_text())
+        print(tier, data["n"], data["seconds"], flush=True)
+        if data["tier"] != tier or data["close"] is not True:
+            raise SystemExit("TMLE outside tolerance")
