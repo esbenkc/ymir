@@ -77,6 +77,8 @@ def mac(dist: Path, out: Path) -> None:
             HERE / "entitlements.plist", "-s", ident, app])
     else:
         sh(["codesign", "--force", "--deep", "-s", "-", app])
+    engine = app / "Contents" / "Frameworks" / "speech" / "whisper-cli"
+    sh(["codesign", "--verify", "--strict", engine])
     sh(["codesign", "--verify", "--deep", "--strict", app])
     with tempfile.TemporaryDirectory() as stage:
         sh(["ditto", app, Path(stage) / "Ymir.app"])
