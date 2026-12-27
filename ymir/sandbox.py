@@ -52,7 +52,7 @@ def execute(root, command, timeout=60):
 (allow file-read* file-write* (literal "/dev/null") (subpath {path}))
 (deny network*)"""
     env = dict(HOME=str(root), TMPDIR=str(root), PATH=f"{R}/Resources/bin:{PYTHON}/bin:/bin:/usr/bin",
-               LANG="en_US.UTF-8", PYTHONNOUSERSITE="1", R_ENVIRON_USER="/dev/null", R_PROFILE_USER="/dev/null")
+               R_LIBS_USER=str(root / "Rlib"), LANG="en_US.UTF-8", PYTHONNOUSERSITE="1", R_ENVIRON_USER="/dev/null", R_PROFILE_USER="/dev/null")
     with tempfile.TemporaryFile() as output:
         proc = subprocess.Popen([EXEC, "-p", policy, "/bin/bash", "--noprofile", "--norc", "-c", command],
                                 cwd=root, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
@@ -108,7 +108,7 @@ def turn(prompt, model, name, timeout, stopped):
                 raise RuntimeError("Sandbox stopped")
             args = ["-p", "--model", model, "--tools", "", "--strict-mcp-config",
                     "--disable-slash-commands", "--setting-sources", "", "--no-session-persistence",
-                    "--settings", '{"disableAllHooks":true,"sandbox":{"enabled":false},"permissions":{"deny":["Read","Bash","Write","Edit","Grep","Glob","WebFetch"]}}', "--output-format", "text"]
+                    "--settings", '{"disableAllHooks":true,"sandbox":{"enabled":false},"permissions":{"deny":["Read","Bash","Write","Edit","Grep","Glob","WebFetch","WebSearch"]}}', "--output-format", "text"]
             with tunnel() as port:
                 cmd = driver_command(stream.claude_bin(), wd, port) + args
                 response = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=wd,

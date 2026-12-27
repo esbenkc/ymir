@@ -186,9 +186,10 @@ def denial(agent, profile, denied):
     message = f"Ymir: {tools} denied by Claude Code during a {level} turn."
     actions = []
     if "Bash" in denied and level in ("read", "scoped"):
-        if agent["handle"] == store.ODIN:
-            message += " This creates a separate project agent."
-        actions.append(agents.project_button(agent))
+        message = "Ymir blocked Bash for this agent. This agent's access profile has no shell. It is not your Claude plan or your Claude login. The button below gives a new project agent a shell inside a macOS sandbox, in one new folder, offline."
+        button = agents.project_button(agent)
+        button["payload"]["new_project_agent"] = True
+        actions.append(button)
     return {"useful": True, "reply": message, "actions": actions}
 
 

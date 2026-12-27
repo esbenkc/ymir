@@ -10,6 +10,7 @@ Every agent has an access profile in `~/.ymir/access/<handle>.json`. It sits out
 |---|---|---|
 | `read` | Read files, search and fetch the web. Its only effects are the fields of its JSON answer. | `--permission-mode dontAsk --allowedTools <read tools>` |
 | `scoped` | `read`, plus writes in its own folder (`~/.ymir/agents/<handle>/`), plus the tools listed in `tools`. | `--permission-mode dontAsk --allowedTools <read tools + its folder + tools>` |
+| `sandboxed` | macOS · `~/YmirProjects/<project>` · offline shell | `sandbox-exec` · `--tools ""` · Claude API |
 | `full` | Everything your shell can do. | `--dangerously-skip-permissions` |
 
 - `tools` uses Claude Code's permission rule syntax, for example `Bash(git status)` or `WebFetch(domain:example.com)`.
@@ -33,9 +34,18 @@ not have, counts as more.
 - The scoped CEO may run only these CLI commands: `read`, `agents`, `jobs`, `charter`, `access` and
   `context`. It cannot run `post` or `create-agent`.
 
+## macOS · `sandboxed` · package setup outside Ymir before the run
+
+```sh
+cd "$HOME/YmirProjects/<project>" || exit 1
+mkdir -p Rlib
+R_LIBS_USER="$PWD/Rlib" Rscript --vanilla -e 'install.packages("tmle", lib=Sys.getenv("R_LIBS_USER"), repos="https://cloud.r-project.org")'
+python3 -m pip install --target "$PWD" "<package>"
+```
+
 ## Limits you should know
 
-- The levels come from Claude Code's permission system. Ymir adds no OS sandbox, container or separate user.
+- `read`, `scoped`, `full` — The levels come from Claude Code's permission system. Ymir adds no OS sandbox, container or separate user.
 - Agents run as your user. A `full` agent can read every file you can, including other agents' files and saved
   secrets.
 - Prompts can contain text from web pages, files and other agents (prompt injection). Access levels limit what an

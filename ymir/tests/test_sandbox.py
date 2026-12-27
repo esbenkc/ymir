@@ -13,7 +13,8 @@ from ymir.tests.test_worker import WorkerCase
 class DenialTest(unittest.TestCase):
     def test_denied(self):
         obj = worker.denial({"handle": "lab", "name": "Lab"}, {"level": "scoped"}, ["Bash"])
-        self.assertIn("scoped", obj["reply"])
+        self.assertIn("Ymir blocked Bash", obj["reply"])
+        self.assertTrue(obj["actions"][0]["payload"]["new_project_agent"])
         self.assertEqual(obj["actions"][0]["payload"]["access"], {"level": "sandboxed"})
 
 
@@ -47,6 +48,17 @@ class IsolationTest(unittest.TestCase):
         self.root = self.home / "project"
         self.root.mkdir()
 
+    def test_folder_and_env(self):
+        with patch.dict(os.environ, HOME=str(self.home), PRIVATE_TEST_VALUE="fixture"):
+            for name in ("/", "..", "../x", str(self.home), "~/Documents", "~/Library"):
+                with self.assertRaises(ValueError):
+                    sandbox.project(name, create=True)
+            (self.home / "YmirProjects").symlink_to(self.root)
+            with self.assertRaises(ValueError):
+                sandbox.project("study", create=True)
+            code, result = sandbox.execute(self.root, 'test -z "$PRIVATE_TEST_VALUE" && test "$HOME" = "$PWD"')
+            self.assertEqual(code, 0, result)
+
     def test_private_files(self):
         for folder in (".ssh", "Documents"):
             parent = self.home / folder
@@ -64,6 +76,17 @@ class IsolationTest(unittest.TestCase):
         code, result = sandbox.execute(self.root, """python3 -c 'open("ok","w").write("42")'""")
         self.assertEqual(code, 0, result)
         self.assertEqual((self.root / "ok").read_text(), "42")
+
+    def test_loopback_connect(self):
+        import socket
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            command = f"""python3 -c 'import socket; socket.create_connection(("127.0.0.1",{port}), 2)'"""
+            code, result = sandbox.execute(self.root, command)
+            self.assertNotEqual(code, 0)
+            self.assertIn("Operation not permitted", result)
 
     def test_socket(self):
         code, result = sandbox.execute(self.root, """python3 -c 'import socket; socket.socket().bind(("127.0.0.1",0))'""")
@@ -106,6 +129,8 @@ class DriverTest(WorkerCase):
             self.assertNotIn("USER", run.call_args.kwargs["env"])
             self.assertEqual(cmd[cmd.index("--tools")+1], "")
             self.assertIn("--strict-mcp-config", cmd)
+            for tool in ("WebFetch", "WebSearch", "Grep", "Glob"):
+                self.assertIn(tool, cmd[cmd.index("--settings")+1])
             self.assertNotIn("--dangerously-skip-permissions", cmd)
             run.return_value.stdout = '{"files":["outside"]}'
             with self.assertRaises(ValueError):

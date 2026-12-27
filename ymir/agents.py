@@ -1018,7 +1018,7 @@ def run_op(c, clicked: Dict[str, Any], action: Dict[str, Any]) -> str:
             store.enqueue(c, a["handle"], None, "scheduled", {"run_now": True})
             return f"{a['name']} runs now."
         if op == "grant_access":
-            if agent == store.ODIN and (p.get("access") or {}).get("level") == "sandboxed":
+            if (agent == store.ODIN or p.get("new_project_agent")) and (p.get("access") or {}).get("level") == "sandboxed":
                 name = p["access"].get("project")
                 if not name or not re.fullmatch("[A-Za-z0-9_-]{1,60}", name):
                     raise ValueError("Choose a project")

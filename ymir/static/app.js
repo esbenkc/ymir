@@ -1296,10 +1296,12 @@
     const payload = a.payload || {};
     let note = "";
     if (payload.op === "grant_access" && payload.access?.level === "sandboxed") {
-      note = window.prompt(`New folder for @${payload.agent} in ~/YmirProjects (letters, numbers, _ or -). Shell output goes to Claude.`);
+      note = window.prompt(`Name a new folder for this project. It will be created in ~/YmirProjects. Use letters, numbers, _ or -. The agent can read and write only this folder, and it has no network access. Files and command output in it are sent to Claude (Anthropic).`);
       if (!note || !/^[A-Za-z0-9_-]{1,60}$/.test(note)) return;
+    } else if (payload.access?.level === "full") {
+      if (!window.confirm(`Give full access to @${payload.agent || payload.handle}? It runs commands as you, with no sandbox, and can read all your files, including keys and work documents. The sandbox button is the safer choice.`)) return;
     } else if (payload.op === "grant_access" || payload.access) {
-      if (!window.confirm(`Grant ${payload.access?.level} to @${payload.agent || payload.handle}? Full access can read private files and run commands as you.`)) return;
+      if (!window.confirm(`Grant ${payload.access?.level} to @${payload.agent || payload.handle}?`)) return;
     }
     for (const b of box.querySelectorAll("button")) b.disabled = true;
     try {
