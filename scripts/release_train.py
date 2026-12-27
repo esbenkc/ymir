@@ -27,12 +27,21 @@ def app(path):
 
 
 def candidate(base):
+    """Return HEAD after validating every app commit since the last tag."""
     commits = git("rev-list", "--reverse", "--first-parent", f"{base}..HEAD").splitlines()
+    app_commits = []
     for sha in commits:
         paths = git("diff", "--no-renames", "--name-only", "-z", sha + "^", sha)
         if any(map(app, paths.split("\0"))):
-            return sha
-    return None
+            app_commits.append(sha)
+    if not app_commits:
+        return None
+    for sha in app_commits:
+        prs = json.loads(run("gh", "api", f"repos/{REPO}/commits/{sha}/pulls"))
+        if not any(p.get("base", {}).get("ref") == "main" and p.get("merged_at")
+                   and p.get("merge_commit_sha") == sha for p in prs):
+            raise ValueError("unmerged or non-squash app commit on main: " + sha[:8])
+    return "HEAD"
 
 
 def bump(sha, version):

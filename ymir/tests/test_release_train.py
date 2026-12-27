@@ -13,9 +13,25 @@ class Train(unittest.TestCase):
             self.assertTrue(train.app(path))
 
     def test_order(self):
-        with patch.object(train, "git", side_effect=["one\ntwo\nthree", "web-demo/a", "ymir/app.py"]) as git:
-            self.assertEqual(train.candidate("base"), "two")
-            self.assertEqual(git.call_count, 3)
+        with patch.object(train, "git", side_effect=["one\ntwo", "web-demo/a", "ymir/app.py"]), \
+             patch.object(train, "run", return_value=json.dumps([{"base": {"ref": "main"},
+                                                                     "merged_at": "now",
+                                                                     "merge_commit_sha": "two"}])):
+            self.assertEqual(train.candidate("base"), "HEAD")
+
+    def test_unmerged_app_commit_stops(self):
+        with patch.object(train, "git", side_effect=["one", "ymir/app.py"]), \
+             patch.object(train, "run", return_value="[]"):
+            with self.assertRaises(ValueError):
+                train.candidate("base")
+
+    def test_pre_squash_commit_stops(self):
+        with patch.object(train, "git", side_effect=["one", "ymir/app.py"]), \
+             patch.object(train, "run", return_value=json.dumps([{"base": {"ref": "main"},
+                                                                     "merged_at": "now",
+                                                                     "merge_commit_sha": "other"}])):
+            with self.assertRaises(ValueError):
+                train.candidate("base")
 
     def simulate(self, conclusion, reject=False, latest="v0.1.2"):
         self.state = {"pending": ["v0.1.3", "abc"], "base": "v0.1.2"}
