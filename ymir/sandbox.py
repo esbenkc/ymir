@@ -89,7 +89,7 @@ def driver_env(wd, port):
     if not token:
         raise RuntimeError("Missing sandbox login")
     return dict(HOME=wd, TMPDIR=wd, PATH="/usr/bin:/bin", LANG="en_US.UTF-8",
-                CLAUDE_CONFIG_DIR=wd, CLAUDE_CODE_OAUTH_TOKEN=token,
+                CLAUDE_CONFIG_DIR=wd, CLAUDE_CODE_TMPDIR=wd, CLAUDE_CODE_OAUTH_TOKEN=token,
                 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
                 HTTPS_PROXY=f"http://127.0.0.1:{port}")
 

@@ -127,6 +127,7 @@ class DriverTest(WorkerCase):
             self.assertIn("(deny default)", cmd[2])
             self.assertNotIn("fixture", str(cmd))
             self.assertNotIn("USER", run.call_args.kwargs["env"])
+            self.assertEqual(run.call_args.kwargs["env"]["CLAUDE_CODE_TMPDIR"], run.call_args.kwargs["cwd"])
             self.assertEqual(cmd[cmd.index("--tools")+1], "")
             self.assertIn("--strict-mcp-config", cmd)
             for tool in ("WebFetch", "WebSearch", "Grep", "Glob"):
