@@ -109,6 +109,7 @@ js=js.replace('async send() {','''async send() {
       if(this.ta.value.trim()){
         this.ta.value=""; this.onInput(); cue(0);
         $("#fallback span").textContent='''+json.dumps(story['unscripted'])+''';
+        $("#fallback").dataset.origin=this.ta.closest(".compose-w").id;
         $("#fallback").hidden=false; schedule();
       }
       return;
@@ -122,6 +123,22 @@ host=(here/'host.html').read_text()
 page=(src/'index.html').read_text()
 page=page[:page.index('<section class="scroller"')]+host+page[page.index('<div class="steps"'):]
 page=page[:page.index('var game=$(".game")')]+ 'var sc=$("#day");\n'+page[page.index('var dock=$(".dock")'):]
+def mac_guide(match):
+    group = match[0]
+    steps = re.findall('<p class="step">.*?</p>', group)
+    if not steps:
+        return group
+    assert len(steps) == 4
+    group = re.sub('<span class="no".*?</span>', '', group)
+    group = re.sub('</div><div class="n" style="--i:[123]"><button.*?</button>', '', group)
+    group = re.sub('<p class="step">.*?</p>', '', group)
+    items = ''.join(steps).replace('<p ', '<li ').replace('</p>', '</li>')
+    return group.replace('</p>', '</p><ol class="guide">'+items+'</ol>', 1)
+
+
+page = re.sub(r'@media\(max-height:820px\) and \(min-width:1000px\)\{html.js .steps.*?\n', '', page)
+page = page.replace('from=a||null;steps.scrollTop=0;', 'from=a||null;steps.scrollTop=0;$(".n",$("#"+k)).scrollTop=0;')
+page = re.sub('<section class="grp" id="mac_.*?</section>', mac_guide, page)
 (out/'index.html').write_text(page)
 
 
