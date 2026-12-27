@@ -43,7 +43,7 @@ class LoginTest(unittest.TestCase):
             live = []
             self.assertEqual(sandbox.turn("", "test", "test", 3600, lambda: False, live.append), {"reply": "ok"})
             self.assertEqual(execute.call_count, 12)
-            self.assertEqual(execute.call_args.args[2], 600)
+            self.assertTrue(3590 < execute.call_args.args[2] <= sandbox.COMMAND_LIMIT)
             self.assertEqual(live[-1]["steps"][0]["label"], "Rscript · 12/12")
             run.side_effect = [SimpleNamespace(stdout="bad")] * 2
             with self.assertRaises(ValueError):

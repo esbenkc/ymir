@@ -276,7 +276,10 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
             out = {"reply": "Choose a new project folder.", "actions": [agents.project_button(agent)]}
         elif profile["level"] == "sandboxed":
             from . import sandbox
-            out = sandbox.turn(prompt, agent["model"], profile["project"], FULL_TURN_TIMEOUT, kill_switch, on_live)
+            stop = store.flag_path(f"stop-{ph}") if ph is not None else None
+            # FULL_TURN_TIMEOUT stays under STALE_S: a longer turn would be requeued while it still runs.
+            out = sandbox.turn(prompt, agent["model"], profile["project"], FULL_TURN_TIMEOUT,
+                               lambda: kill_switch() or bool(stop and stop.exists()), on_live)
         else:
             trace = {"tag": f"{h}-{ph or job['msg_id'] or 'sched'}", "agent": h, "model": agent["model"],
                              "job": job["id"], "kind": job["kind"], "trigger_msg": job["msg_id"],
@@ -304,6 +307,7 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
         raise
     finally:
         if ph is not None:
+            store.flag_path(f"stop-{ph}").unlink(missing_ok=True)
             try:
                 trace = [x.get("label", "") for x in seen.get("steps", [])]
                 store.edit(c, ph, meta={"live": None, "trace": trace} if trace else {"live": None})

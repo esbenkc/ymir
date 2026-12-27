@@ -130,7 +130,7 @@ class IsolationTest(unittest.TestCase):
                     if mode in ("exit", "clean", "open"):
                         self.assertEqual(sandbox.execute(self.root, cmd, timeout=5)[0], 0)
                     else:
-                        with self.assertRaisesRegex(RuntimeError, "Sandbox stopped"):
+                        with self.assertRaisesRegex(sandbox.SandboxError, "Stopped" if mode == "stop" else "was stopped"):
                             sandbox.execute(self.root, cmd, timeout=2 if mode == "timeout" else 5,
                                             stopped=lambda: mode == "stop" and pidfile.exists())
                     pid = int(pidfile.read_text())
@@ -191,6 +191,9 @@ class IsolationTest(unittest.TestCase):
             with self.subTest(exe=exe):
                 code, result = sandbox.execute(self.root, exe + """ -c 'import sys; print(sys.version_info[0])'""")
                 self.assertEqual((code, result.strip()), (0, "3"), result)
+                print(f"\nsandbox python ran: {exe}", file=sys.__stderr__, flush=True)  # CI evidence (#5799)
+        print(f"\nsandbox pythons not present: {[p for p in (f'{sandbox.BREW}/bin/python3', f'{sandbox.PYTHON}/bin/python3') if p not in found]}",
+              file=sys.__stderr__, flush=True)
 
     def test_sh_starts_clean(self):
         code, result = sandbox.execute(self.root, "/bin/sh -c 'echo ok'")
@@ -265,6 +268,25 @@ class DriverTest(WorkerCase):
                 sandbox.turn("task", "model", "test", 10, lambda: False)
 
 
+    @patch("ymir.keybox.sandbox_login", return_value="fixture")
+    def test_live_status_has_time_and_stop(self, login):
+        views = []
+
+        def fake_execute(root, command, timeout, stopped, tick):
+            self.assertLessEqual(timeout, sandbox.COMMAND_LIMIT)
+            tick(75)
+            return 0, "done"
+        with patch.dict(os.environ, YMIR_DRIVER="claude"), patch("ymir.stream.claude_bin", return_value=sys.executable), \
+                patch("ymir.sandbox.subprocess.run") as run, patch("ymir.sandbox.execute", side_effect=fake_execute), \
+                patch("ymir.sandbox.project", return_value=Path("/nonexistent")):
+            run.side_effect = [type("R", (), {"stdout": '{"shell":"Rscript scenario.R real"}'})(),
+                               type("R", (), {"stdout": '{"reply":"ok"}'})()]
+            self.assertEqual(sandbox.turn("task", "model", "test", 3600, lambda: False, views.append), {"reply": "ok"})
+        labels = [v["steps"][0]["label"] for v in views]
+        self.assertEqual(labels, ["Rscript · 1/12 · 0:00", "Rscript · 1/12 · 1:15", "Rscript · 1/12"])
+        self.assertTrue(all(v["stop"] for v in views))
+
+
 @unittest.skipUnless(sys.platform == "darwin", "macOS only")
 class DriverBoundaryTest(unittest.TestCase):
     def test_files_and_network(self):
@@ -311,3 +333,9 @@ class DriverBoundaryTest(unittest.TestCase):
             from ymir import worker
             self.assertEqual(worker._short(caught.exception), str(caught.exception))
             self.assertTrue(worker._short(RuntimeError("other")).startswith("RuntimeError:"))
+
+
+class LimitTest(unittest.TestCase):
+    def test_limit_and_status(self):
+        self.assertEqual(sandbox.COMMAND_LIMIT, 3600)
+        self.assertEqual([sandbox.elapsed(x) for x in (0, 59, 61, 825.4, 3600)], ["0:00", "0:59", "1:01", "13:45", "60:00"])

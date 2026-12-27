@@ -111,7 +111,11 @@ def _reap_detached(run, root, probe):
     raise RuntimeError("Sandbox cleanup failed")
 
 
-def execute(root, command, timeout=600, stopped=lambda: False):
+COMMAND_LIMIT = 3600  # one TMLE fit with the default learners took 825 s on a 3-core runner (#5835)
+TIMEOUT_TEXT = "The command ran for 10 minutes and was stopped. Split the work into smaller steps, or use a smaller sample."  # new text from Blaek pending (#5835)
+
+
+def execute(root, command, timeout=COMMAND_LIMIT, stopped=lambda: False, tick=None):
     prefix = BREW
     run = uuid.uuid4().hex
     mounts = " ".join(f'(subpath "{prefix}/{d}")' for d in ("opt", "Cellar", "bin", "lib", "share"))
@@ -146,20 +150,23 @@ def execute(root, command, timeout=600, stopped=lambda: False):
                                 cwd=root, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
                                 stdout=output, stderr=subprocess.STDOUT)
         try:
-            end = time.monotonic() + min(timeout, 600)
+            start = time.monotonic()
+            end = start + min(timeout, COMMAND_LIMIT)
+            shown = 0
             while True:
                 if output.tell() > 8 * 1024 * 1024 or shutil.disk_usage(root).free < 1024**3:
                     raise SandboxError("Ymir stopped the command to protect your disk. The output passed 8 MB, or less than 1 GB of disk space was free.")
                 if stopped():
-                    raise RuntimeError("Sandbox stopped")
+                    raise SandboxError("Stopped")
+                if tick and time.monotonic() - shown >= 15:
+                    shown = time.monotonic()
+                    tick(shown - start)
                 try:
-                    code = proc.wait(timeout=min(1, end - time.monotonic()))
+                    code = proc.wait(timeout=max(0, min(1, end - time.monotonic())))
                     break
                 except subprocess.TimeoutExpired:
                     if time.monotonic() >= end:
-                        if timeout < 600:
-                            raise RuntimeError("Sandbox stopped") from None
-                        raise SandboxError("The command ran for 10 minutes and was stopped. Split the work into smaller steps, or use a smaller sample.") from None
+                        raise SandboxError(TIMEOUT_TEXT) from None
         finally:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -214,6 +221,11 @@ def action(text):
     return obj
 
 
+def elapsed(seconds):
+    m, s = divmod(int(seconds), 60)
+    return f"{m}:{s:02d}"
+
+
 def turn(prompt, model, name, timeout, stopped, on_live=None):
     from . import llm, stream
     if llm.driver_name() != "claude":
@@ -227,7 +239,7 @@ def turn(prompt, model, name, timeout, stopped, on_live=None):
         count = 0
         while True:
             if stopped() or deadline <= time.monotonic():
-                raise RuntimeError("Sandbox stopped")
+                raise SandboxError("Stopped")
             args = ["-p", "--model", model, "--tools", "", "--strict-mcp-config",
                     "--disable-slash-commands", "--setting-sources", "", "--no-session-persistence",
                     "--settings", '{"disableAllHooks":true,"sandbox":{"enabled":false},"permissions":{"deny":["Read","Bash","Write","Edit","Grep","Glob","WebFetch","WebSearch"]}}', "--output-format", "text"]
@@ -260,11 +272,15 @@ def turn(prompt, model, name, timeout, stopped, on_live=None):
             count += 1
             tool = re.search(r"\b(Rscript|python3|python|R)\b", obj["shell"])
             label = tool.group() if tool else "Bash"
+            step = f"{label} · {count}/12"
+
+            def tick(seconds, step=step):
+                if on_live:
+                    on_live({"steps": [{"label": f"{step} · {elapsed(seconds)}"}], "stop": True})
+            tick(0)
+            code, output = execute(project(name), obj["shell"], min(COMMAND_LIMIT, deadline-time.monotonic()), stopped, tick)
             if on_live:
-                on_live({"steps": [{"label": f"{label} · {count}/12"}]})
-            code, output = execute(project(name), obj["shell"], min(600, deadline-time.monotonic()), stopped)
-            if on_live:
-                on_live({"steps": [{"label": f"{label} · {count}/12", "done": True}]})
+                on_live({"steps": [{"label": step, "done": True}], "stop": True})
             if code and re.search(r"(Rscript|R): command not found", output):
                 raise SandboxError("Ymir cannot find R. Install R from CRAN or Homebrew, then try again.")
             if code and re.search(r"python3?: command not found|xcode-select:|invalid active developer path", output):

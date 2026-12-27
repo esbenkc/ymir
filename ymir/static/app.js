@@ -790,7 +790,7 @@
   // A running agent turn, streamed from the worker (meta.live): tool steps like omp's rows, the tail of the
   // current thinking, and the reply as far as it is written.
   const LIVE_ROWS = 8;
-  function liveEl(live) {
+  function liveEl(live, mid) {
     const dots = () => h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
     if (!live || (!(live.steps || []).length && !live.reply && !live.think)) {
       return h("div", { class: "m-b work" }, dots(), "working");
@@ -805,7 +805,13 @@
         h("span", { class: "lv-l", text: s.label }))));
     const think = live.think && !live.reply ? h("div", { class: "lv-think", text: `thinking … ${live.think}` }) : null;
     const reply = live.reply ? h("div", { class: "m-b md lv-reply", html: md(live.reply) }) : null;
-    return h("div", { class: "lv" }, steps.length ? rows : null, think, reply || (think ? null : h("div", { class: "m-b work" }, dots(), "working")));
+    const stop = live.stop && mid ? btn("Stop", async (e) => {
+      e.stopPropagation();
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await kapi(`messages/${mid}/stop`, { body: {} }); } catch { b.disabled = false; }
+    }, "cs-btn outline sm lv-stop") : null;
+    return h("div", { class: "lv" }, steps.length ? rows : null, think, reply || (think ? null : h("div", { class: "m-b work" }, dots(), "working")), stop);
   }
 
   // After the turn: how the agent got there, folded away.
@@ -925,7 +931,7 @@
     let body;
     if (m.deleted) body = h("div", { class: "m-b", text: "This message was deleted." });
     else if (k === "hook") body = hookBody(m);
-    else if (m.status === "working" && !String(m.text || "").trim()) body = liveEl(meta.live);
+    else if (m.status === "working" && !String(m.text || "").trim()) body = liveEl(meta.live, m.id);
     else body = h("div", { class: "m-b md", html: md(m.text, mentionNames(m)) });
     if (!m.deleted) for (const b of body.querySelectorAll(".sec")) secMark(b, (meta.secrets || {})[b.dataset.name]);
     const trace = !m.deleted && m.status !== "working" && Array.isArray(meta.trace) && meta.trace.length ? traceEl(meta.trace) : null;

@@ -231,6 +231,18 @@ class MessageTests(ServerCase):
         self.assertEqual([m["text"] for m in r["messages"]], ["cracked screen in Austin"])
 
 
+class StopTests(ServerCase):
+    async def test_stop_running_sandbox_command(self):
+        m = self.agent_post("")
+        await self.call("POST", f"/api/messages/{m['id']}/stop", 409, json={})
+        store.edit(self.c, m["id"], status="working", meta={"live": {"steps": [{"label": "Rscript · 1/12 · 0:15"}], "stop": True}})
+        self.assertFalse(store.flag_path(f"stop-{m['id']}").exists())
+        await self.call("POST", f"/api/messages/{m['id']}/stop", json={})
+        self.assertTrue(store.flag_path(f"stop-{m['id']}").exists())
+        store.edit(self.c, m["id"], meta={"live": None})
+        await self.call("POST", f"/api/messages/{m['id']}/stop", 409, json={})
+
+
 class ThreadTests(ServerCase):
     async def test_children_repliers_path_and_paging(self):
         for h, n in (("forge", "Forge"), ("sol", "Sol"), ("echo", "Echo")):

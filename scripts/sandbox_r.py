@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ymir import sandbox  # noqa: E402
 
 RSCRIPT = str(Path(sandbox.R) / "Resources/bin/Rscript")
-EXPECTED = {"smoke": 1000, "real": 5000, "heavy": 20000}
+EXPECTED = {"smoke": 1000, "real": 5000}
 
 
 def progress(root):
@@ -24,27 +24,6 @@ def check(root, tier, where, seconds):
     print(f"{tier} {where}: n={data['n']} r_seconds={data['seconds']} wall={seconds:.1f}", flush=True)
     if data["tier"] != tier or data["n"] != EXPECTED[tier] or data["close"] is not True:
         raise SystemExit(f"TMLE outside tolerance ({where})")
-
-
-def outside(root, tier):
-    # Same command and R_LIBS_USER, no sandbox. Separates a slow runner from a hang in the profile.
-    for f in ("tmle-result.json", "progress.log"):
-        (root / f).unlink(missing_ok=True)
-    start = time.monotonic()
-    env = dict(os.environ, R_LIBS_USER=str(root / "Rlib"), R_ENVIRON_USER="/dev/null", R_PROFILE_USER="/dev/null")
-    try:
-        proc = subprocess.run([RSCRIPT, "--vanilla", "scenario.R", tier], cwd=root, env=env,
-                              capture_output=True, text=True, timeout=1800)
-    except subprocess.TimeoutExpired:
-        print(f"{tier} outside: TIMEOUT after 1800 s\n" + progress(root), flush=True)
-        return False
-    seconds = time.monotonic() - start
-    print(f"--- {tier} outside progress ---\n" + progress(root), flush=True)
-    if proc.returncode or not (root / "tmle-result.json").exists():
-        print(proc.stdout[-4000:] + proc.stderr[-4000:], flush=True)
-        raise SystemExit(f"{tier} failed outside the sandbox")
-    check(root, tier, "outside", seconds)
-    return True
 
 
 def denials(since):
@@ -93,8 +72,5 @@ writeLines("ok", "loaded")'""")
         raise SystemExit(output or "tmle failed")
 
     (root / "scenario.R").write_bytes(Path(__file__).with_name("scenario.R").read_bytes())
-    tiers = ("heavy",) if os.environ.get("TMLE_HEAVY") == "true" else ("smoke", "real")
-    for tier in tiers:
-        if tier != "smoke":
-            outside(root, tier)
+    for tier in ("smoke", "real"):  # heavy (n=20,000) is not run in CI (#5835)
         inside(root, tier)
