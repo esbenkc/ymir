@@ -2,23 +2,28 @@
 <style>
 #day{width:min(1180px,100% - 32px);margin:32px auto 68px;scroll-margin-top:70px}
 #day iframe{display:block;width:100%;height:min(760px,100svh - 140px);border:0;border-radius:16px;background:#fafaf8}
-#chapters{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;justify-content:center}
-#chapters button{font:500 14px/1.3 system-ui;color:inherit;background:transparent;border:1px solid #8888;border-radius:14px;padding:7px 12px;min-height:44px;cursor:pointer}
-#chapters button[aria-current=true]{background:#d9eddb;color:#1e392b}
-@media(hover:hover){#chapters button:hover{background:#d9eddb;color:#1e392b}}
-@media(min-width:1100px){
-#chapters{flex-wrap:nowrap}
-#chapters button{flex:1 1 auto;min-width:0;padding:7px 10px;font-size:13px}
-}
+#day iframe{border-radius:16px 16px 0 0}
+#timeline{position:relative;height:12px;background:#f6f6f1;border-radius:0 0 16px 16px;--y:3px}
+#scrub{position:absolute;inset:0 14px auto;height:44px;touch-action:none;cursor:pointer;z-index:5;outline:none}
+#scrub:focus-visible::after{content:"";position:absolute;inset:0 -2px auto;height:11px;box-sizing:border-box;border:2px solid #173e2b;border-radius:8px;pointer-events:none}
+#scrub i{position:absolute;top:5px;transform:translateY(-50%);height:var(--y);transition:height 120ms;background:#27292026;border-radius:6px;overflow:hidden}
+#scrub i:before{content:"";display:block;height:100%;background:#31744f;width:var(--fill)}
+#scrub b{display:none;position:absolute;top:-1px;width:12px;height:12px;background:#31744f;border-radius:50%;transform:translateX(-50%)}
+#scrub span{position:absolute;bottom:49px;white-space:nowrap;border-radius:16px;background:#272920;color:white;font:13px system-ui;padding:5px 10px;pointer-events:none}
+#scrub:is(:focus-visible,.drag){--y:6px}
+#scrub.drag b{display:block}
+@media(hover:hover){#scrub:hover{--y:6px}#scrub:hover b{display:block}}
+@media(pointer:coarse){#scrub span{bottom:67px}}
+@media(prefers-reduced-motion:reduce){#scrub i{transition:none}}
 html.demo-open .dock{visibility:hidden!important;pointer-events:none!important}
-@media(max-width:600px){#day{width:calc(100% - 16px)}#day iframe{height:calc(100svh - 120px)}#chapters button{width:calc(50% - 4px);font-size:12px}}
+@media(max-width:600px){#day{width:calc(100% - 16px)}#day iframe{height:calc(100svh - 120px)}}
 </style>
 <iframe title="Juno Runs a Game Studio" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
-<div id="chapters">STEPS<button data-jump="1">Replay</button></div>
+<div id="timeline"><div id="scrub" role="slider" aria-label="Juno Runs a Game Studio" tabindex="0" aria-valuenow="0"><b></b><span hidden></span></div></div>
 <script>
 (()=>{
-const frame=document.querySelector('#day iframe'),buttons=document.querySelectorAll('#chapters button');
-let active=false,jump=0;
+const frame=document.querySelector('#day iframe');
+let active=false;
 const send=data=>frame.contentWindow.postMessage(data,'*');
 function update(){
  const r=frame.getBoundingClientRect(),h=Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));
@@ -28,17 +33,64 @@ function update(){
  if(frame.hasAttribute('src'))send({visible:active&&!document.hidden});
 }
 const lazy=new IntersectionObserver(([e])=>{if(e.isIntersecting){lazy.disconnect();frame.src='/demo/'}},{rootMargin:'800px'});
-frame.onload=()=>{update();if(jump)send({jump})};
+frame.onload=()=>{update();};
 lazy.observe(frame);
 addEventListener('scroll',update,{passive:true});addEventListener('resize',update);
 document.addEventListener('visibilitychange',update);
 addEventListener('message',e=>{
  if(e.source!==frame.contentWindow||!e.data)return;
  if(e.data.download)document.querySelector('#download').scrollIntoView();
- if(e.data.scene)buttons.forEach((b,i)=>b.setAttribute('aria-current',String(i+1===e.data.scene)));
+ if(e.data.chapters){
+   chapters=e.data.chapters;total=e.data.duration;
+   bars=chapters.map(({start},i)=>{
+     const bar=document.createElement('i');
+     bar.style.left=100*start/total+'%';
+     bar.style.width='calc('+100*((chapters[i+1]?.start??total)-start)/total+'% - 2px)';
+     rail.prepend(bar);return bar;
+   });
+ }
+ if(Number.isFinite(e.data.position)&&!rail.classList.contains('drag'))draw(e.data.position);
 });
-buttons.forEach(b=>b.onclick=()=>{
- jump=Number(b.dataset.jump);send({jump});frame.scrollIntoView({block:'center',behavior:'instant'});
-});
+const rail=document.querySelector('#scrub'),tip=rail.querySelector('span'),dot=rail.querySelector('b');
+let chapters=[],bars=[],total=1,time=0,hide,origin;
+const index=t=>chapters.findLastIndex(c=>c.start<=t);
+function draw(t){
+ time=t;
+ dot.style.left=100*t/total+'%';
+ bars.forEach((bar,i)=>{
+   const a=chapters[i].start,b=chapters[i+1]?.start??total;
+   bar.style.setProperty('--fill',Math.max(0,Math.min(100,100*(t-a)/(b-a)))+'%');
+ });
+ rail.setAttribute('aria-valuenow',Math.round(t*100/total));
+ rail.setAttribute('aria-valuetext',chapters[index(t)]?.title||'');
+}
+function preview(e){
+ if(!bars.length)return;
+ clearTimeout(hide);hide=null;
+ const r=rail.getBoundingClientRect(),x=Math.min(r.width,Math.max(0,e.clientX-r.left)),t=x/r.width*total;
+ tip.textContent=chapters[index(t)].title;tip.hidden=false;
+ tip.style.left=Math.min(r.width-tip.offsetWidth,Math.max(0,x-tip.offsetWidth/2))+'px';
+ if(rail.classList.contains('drag'))draw(t);
+}
+rail.onpointerdown=e=>{
+ if(!bars.length)return;
+ origin=[time,e.clientX];rail.setPointerCapture(e.pointerId);
+ rail.classList.add('drag');send({drag:true});preview(e);
+};
+rail.onpointermove=preview;
+rail.onpointerleave=()=>{if(!origin&&!hide)tip.hidden=true};
+rail.onpointerup=e=>{
+ if(!origin)return;
+ preview(e);
+ const restart=origin[0]===total&&Math.abs(origin[1]-e.clientX)<4;
+ origin=null;rail.classList.remove('drag');send({drag:false,seek:restart?0:time});
+ hide=setTimeout(()=>{tip.hidden=true;hide=null},e.pointerType==='touch'?600:0);
+};
+rail.onpointercancel=()=>{origin=null;rail.classList.remove('drag');tip.hidden=true;send({drag:false})};
+rail.onkeydown=e=>{
+ const i=index(time);
+ const t={Home:0,End:total,ArrowLeft:chapters[i-1]?.start??0,ArrowRight:chapters[i+1]?.start??total}[e.key];
+ if(Number.isFinite(t)){e.preventDefault();draw(t);send({seek:t})}
+};
 })();
 </script></section>

@@ -1,11 +1,12 @@
-"""python web-demo/build.py existing-public new-stage"""
+"""python -m web-demo.build existing-public new-stage"""
 import hashlib
 import json
 import re
 import shutil
 import sys
-from html import escape
 from pathlib import Path
+
+from ymir.stream import partial_reply
 
 src,out=map(Path,sys.argv[1:])
 here=Path(__file__).parent
@@ -17,6 +18,45 @@ assert len(frames)==sum('pause' not in step for s in story['scenes'] for step in
 assert all(step['secret'] not in raw for s in story['scenes'] for step in s['steps'] if 'secret' in step)
 assert '/Users/' not in raw and '/tmp/' not in raw
 # Store each unique version once. Rebuild lists from their original ordering.
+# Mirror demo.main, Script and llm.mock. Keep only offsets into the captured messages.
+clock = 1500
+seen = 0
+pending = iter(frames)
+frame = None
+for scene in story['scenes']:
+    for action in scene['steps']:
+        if 'pause' in action:
+            clock += action['pause'] * 1000
+            frame['end'] = clock
+            continue
+        frame = next(pending)
+        frame['events'] = []
+        for mid in range(seen+1, len(frame['lists'])):
+            msg = frame['lists'][str(mid)]['node']
+            body = msg['text']
+            events = frame['events']
+            if msg['author'] == 'you':
+                # Mac posts atomically. Reveal the question during the lead-in.
+                start = 500 if mid == 1 else clock
+                clock = 1500 if mid == 1 else clock + 960
+                for i in range(8):
+                    events.append([start+(clock-start)*i/8, mid, max(1,len(body)*(i+1)//8), []])
+            else:
+                turn = next(t for t in story['turns'] if t['reply'].get('reply','')[:50] == body[:50])
+                live = turn.get('live', [])
+                for j in range(len(live)):
+                    events.append([clock, mid, 0, live[:j+1]])
+                    clock += turn.get('delay_s', .6)*1000
+                words = json.dumps(turn['reply'], ensure_ascii=False).split(' ')
+                stride = max(1,len(words)//6)
+                for j in range(stride,len(words),stride):
+                    length = len(partial_reply(' '.join(words[:j])))
+                    events.append([clock, mid, min(length,len(body)), live])
+                    clock += 120
+            events.append([clock, mid, None, []])
+            seen = mid
+        clock += 250
+        frame['end'] = clock
 pool={}
 def ref(m):
     if not m:
@@ -69,7 +109,7 @@ for name,body in [('lib.js',lib),('app.js',js),('index.html',html)]:
     (demo/name).write_text(body)
 for path in [app/'app.css',here/'player.css',*here.glob('*.wav')]:
     shutil.copy(path,demo)
-host=(here/'host.html').read_text().replace('STEPS',''.join(f'<button data-jump="{i}">{escape(s["title"])}</button>' for i,s in enumerate(story['scenes'],1)))
+host=(here/'host.html').read_text()
 page=(src/'index.html').read_text()
 page=page[:page.index('<section class="scroller"')]+host+page[page.index('<div class="steps"'):]
 page=page[:page.index('var game=$(".game")')]+ 'var sc=$("#day");\n'+page[page.index('var dock=$(".dock")'):]
