@@ -4,7 +4,8 @@
 #day iframe{display:block;width:100%;height:min(760px,100svh - 140px);border:0;border-radius:16px;background:#fafaf8}
 #day iframe{border-radius:16px 16px 0 0}
 #timeline{position:relative;height:12px;background:#f6f6f1;border-radius:0 0 16px 16px;--y:3px}
-#scrub{position:absolute;inset:0 14px auto;height:44px;touch-action:none;cursor:pointer;z-index:5;outline-offset:2px}
+#scrub{position:absolute;inset:0 14px auto;height:44px;touch-action:none;cursor:pointer;z-index:5;outline:none}
+#scrub:focus-visible::after{content:"";position:absolute;inset:0 -2px auto;height:11px;box-sizing:border-box;border:2px solid #173e2b;border-radius:8px;pointer-events:none}
 #scrub i{position:absolute;top:5px;transform:translateY(-50%);height:var(--y);transition:height 120ms;background:#27292026;border-radius:6px;overflow:hidden}
 #scrub i:before{content:"";display:block;height:100%;background:#31744f;width:var(--fill)}
 #scrub b{display:none;position:absolute;top:-1px;width:12px;height:12px;background:#31744f;border-radius:50%;transform:translateX(-50%)}

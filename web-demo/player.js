@@ -53,11 +53,10 @@
     if(!m)return m;
     if(m.id>limit)return null;
     if(m.id===limit)m.rev=1000000+(event?.[0]||0);
-    if(event && m.id===limit && event[2]!=null){
+    if(event && m.id===event[1] && event[2]!=null){
       const reply=m.text.slice(0,event[2]);
       m.actions=[];m.attachments=[];
-      if(m.author==='you')m.text=reply;
-      else {
+      {
         m.text='';m.status='working';
         m.meta={live:{reply,steps:event[3].map((label,i)=>({label,done:!!reply||i<event[3].length-1}))}};
       }
@@ -69,7 +68,20 @@
     }
     return m;
   }
-  async function renderFrame(n){
+  let simulated;
+  function compose(text){
+    if(simulated){
+      const {ta,value}=simulated;
+      if(ta.value===value)ta.value='';
+      simulated=null;
+    }
+    const ta=[...document.querySelectorAll('#pane-compose textarea,#main-compose textarea')].find(t=>t.offsetWidth);
+    if(!ta || !text || ta.value || ta===document.activeElement)return;
+    ta.value=text;
+    simulated={ta,value:text};
+    ta.scrollTop=ta.scrollHeight;
+  }
+  async function renderFrame(n,draft){
     const f=frames[n];
     stepIndex=n;
     $('#chapter').textContent=f.scene+' · '+f.title;
@@ -84,6 +96,7 @@
     }else demoHash='#general';
     await route();
     renderAll();
+    compose(draft);
     requestAnimationFrame(()=>{for(const el of document.querySelectorAll('.feed')) el.scrollTop=el.scrollHeight});
   }
   function paint(t,force=false){
@@ -93,9 +106,12 @@
     const id=next?.[1]??(Object.keys(frames[n-1]?.lists||{}).length-1);
     parent.postMessage({position,duration,scene:frames[n].scene},'*');
     if(!force && n===stepIndex && next===event)return;
-    if(!force && next && id!==limit)cue(pool[frames[n].lists[id].node].author==='you'?0:1);
-    event=next;limit=Math.max(0,id);
-    renderFrame(n);
+    const msg=next && pool[frames[n].lists[id].node];
+    const typing=msg?.author==='you' && next[2]!=null;
+    const shown=Math.max(0,typing?id-1:id);
+    if(!force && msg && shown>limit)cue(typing||msg.author==='you'?0:1);
+    event=next;limit=shown;
+    renderFrame(n,typing?msg.text.slice(0,next[2]):'');
   }
   function tick(now){
     if(lastTick)paint(Math.min(position<choice?choice:duration,position+now-lastTick));

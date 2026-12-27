@@ -1,7 +1,7 @@
 const {chromium,devices}=require('playwright-core'),assert=require('node:assert/strict');
 (async()=>{
 const b=await chromium.launch({executablePath:process.env.CHROME});
-try{for(const width of [1280,390,1440]){
+try{await Promise.all([1280,390,1440].map(async width=>{
 const p=await b.newPage(width===390?devices['iPhone 13']:{viewport:{width,height:width===1280?800:900}});
 p.setDefaultTimeout(4500);
 const errors=[];
@@ -22,7 +22,10 @@ const rail=p.locator('#scrub'),body=()=>f.locator('body').innerText();
 await step(1);
 assert(!(await body()).includes('What do players'));
 await p.waitForTimeout(850);
-assert.match(await body(),/What do/);assert(!(await body()).includes('our game?'));
+const ta=f.locator('textarea:visible').last();
+assert.match(await ta.inputValue(),/What do/);assert(!(await body()).includes('What do'));
+assert(await ta.evaluate(t=>document.activeElement!==t));
+assert(!(await body()).includes('our game?'));
 await f.locator('#sound').click();
 await f.locator('.lv-reply').last().waitFor({timeout:5000});
 await f.getByText('Players love the dog.',{exact:true}).last().waitFor({timeout:3000});
@@ -36,6 +39,8 @@ await step(9);
 const action=f.locator('.m-acts button:enabled').last();
 await action.waitFor({timeout:9000});
 await p.waitForTimeout(2100);await step(9);
+assert(await rail.evaluate(e=>getComputedStyle(e,'::after').borderRadius==='8px'));
+
 await action.click();await step(10);
 const r=await rail.boundingBox();
 assert(r.height>=44);assert.equal(await rail.locator('i').count(),8);
@@ -50,5 +55,5 @@ assert((await body()).includes('412 reviews.'));
 await rail.press('ArrowRight');await step(3);
 await p.waitForTimeout(1200);await step(3);
 assert.deepEqual(errors,[]);console.log(width,'OK');await p.close();
-}}finally{await b.close()}
+}))}finally{await b.close()}
 })()
