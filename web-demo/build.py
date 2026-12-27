@@ -37,26 +37,38 @@ html=re.sub(r'<link rel="manifest".*?>','',html)
 html=html.replace('<head>','''<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; frame-src 'self' about:; connect-src 'none'; form-action 'none'; base-uri 'none'">''')
 html=html.replace('</head>','<link rel="stylesheet" href="player.css"></head>').replace('<body>', '<body>'+(here/'controls.html').read_text())
 assert 'id="tour"' in html
-from base64 import b64encode
 from html import escape
-sounds={w.stem:'data:audio/wav;base64,'+b64encode(w.read_bytes()).decode() for w in here.glob('*.wav')}
-js=js.replace("new Audio(name+'.wav')","new Audio("+json.dumps(sounds)+"[name])")
 js=js.replace("if (location.hash === hash) route();","demoHash=hash; route();").replace("else location.hash = hash;","").replace('let hs = location.hash','let hs = demoHash')
 js=js.replace('if (d.ymirWidget === "h")', 'if (d.ymirWidget === "tap") cue(1); else if (d.ymirWidget === "h")')
 js=js.replace('if (text && m) widgetAsk(f, m, text);','if (text && m && [11,28].includes(stepIndex)) show(stepIndex+1);')
-html=re.sub(r'<link [^>]+>','',html).replace("media-src 'self'","media-src data:").replace("script-src 'self'","script-src")
-html=html.replace('</head>','<style>'+(app/'app.css').read_text()+(here/'player.css').read_text()+'</style></head>')
 lib=(app/'lib.js').read_text()
 lib=lib.replace('WIDGET_SHELL + s', """WIDGET_SHELL + `<script>addEventListener('click',()=>parent.postMessage({ymirWidget:'tap'},'*'))</script>` + s""")
 lib=lib[:lib.index('    let d = null;',lib.index('function secretHtml'))]+"    return '';\n  }\n"+lib[lib.index('  function widgetHtml'):]
-for name,body in [('lib',lib),('app',js)]:
-    html=html.replace(f'<script src="static/{name}.js"></script>','<script>'+body.replace('</script',r'<\/script')+'</script>')
-# Keep complete, readable inputs next to the stage for editorial review.
-(out.parent/'juno-review.html').write_text(html)
-(out.parent/'juno-scenes.json').write_text(json.dumps([s['title'] for s in story['scenes']]))
-page=(out/'index.html').read_text()
-i=page.index('<section class="scroller"')
-j=page.index('<div class="steps"',i)
-page=page[:i]+'''<section id="day" style="max-width:1160px;margin:32px auto 68px;padding:0 10px;scroll-margin-top:70px"><iframe title="Juno Runs a Game Studio" sandbox="allow-scripts" referrerpolicy="no-referrer" loading="lazy" srcdoc="'''+escape(html,quote=True)+'''"  style="display:block;width:100%;height:clamp(425px,69svh,745px);border:1px solid #cfcfc8;border-radius:16px;box-shadow:0 14px 40px #25251a14"></iframe></section>'''+page[j:]
+demo=out/'demo'
+demo.mkdir()
+js=js.replace('localStorage.', 'volatileStore.').replace('    await show(0);','    selectScene(1);')
+js="const volatileStore={getItem:()=>null,setItem(){},removeItem(){}};\n"+js
+js=js.replace('const p = m.preview;',"""const p = m.preview && {...m.preview,text:m.preview.text?.replaceAll('(widget)','').trim()};""")
+js=js.replace('async send() {','''async send() {
+      if(this.ta.value.trim()){
+        this.ta.value=""; this.onInput(); cue(0);
+        $("#fallback span").textContent='''+json.dumps(story['unscripted'])+''';
+        $("#fallback").hidden=false; schedule();
+      }
+      return;
+''').replace('this.ta.focus({ preventScroll: true });','')
+html=re.sub('<link rel="(icon|apple-touch-icon)"[^>]*>','',html).replace('static/','')
+for name,body in [('lib.js',lib),('app.js',js),('index.html',html)]:
+    (demo/name).write_text(body)
+for path in [app/'app.css',here/'player.css',*here.glob('*.wav')]:
+    shutil.copy(path,demo)
+host=(here/'host.html').read_text().replace('STEPS',''.join(f'<button data-jump="{i}">{escape(s["title"])}</button>' for i,s in enumerate(story['scenes'],1)))
+page=(src/'index.html').read_text()
+page=page[:page.index('<section class="scroller"')]+host+page[page.index('<div class="steps"'):]
 page=page[:page.index('var game=$(".game")')]+ 'var sc=$("#day");\n'+page[page.index('var dock=$(".dock")'):]
 (out/'index.html').write_text(page)
+import hashlib
+def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+manifest=json.loads((src.parent/'code-sources.json').read_text())
+manifest['juno']={'source':'ymir/demo/story.json','sha256':sha(Path('ymir/demo/story.json')),'files':{str(p.relative_to(out)):sha(p) for p in sorted(demo.iterdir())},'homepage':sha(out/'index.html')}
+(out.parent/'code-sources.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2))

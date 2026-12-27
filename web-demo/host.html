@@ -1,0 +1,39 @@
+<section id="day">
+<style>
+#day{width:min(1180px,100% - 32px);margin:32px auto 68px;scroll-margin-top:70px}
+#day iframe{display:block;width:100%;height:min(760px,100svh - 140px);border:0;border-radius:16px;background:#fafaf8}
+#chapters{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;justify-content:center}
+#chapters button{font:500 14px/1.3 system-ui;color:inherit;background:transparent;border:1px solid #8888;border-radius:14px;padding:7px 12px;min-height:44px;cursor:pointer}
+#chapters button:is(:hover,[aria-current=true]){background:#d9eddb;color:#1e392b}
+html.demo-open .dock{visibility:hidden!important;pointer-events:none!important}
+@media(max-width:600px){#day{width:calc(100% - 16px)}#day iframe{height:calc(100svh - 120px)}#chapters button{width:calc(50% - 4px);font-size:12px}}
+</style>
+<iframe title="Juno Runs a Game Studio" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+<div id="chapters">STEPS<button data-jump="1">Replay</button></div>
+<script>
+(()=>{
+const frame=document.querySelector('#day iframe'),buttons=document.querySelectorAll('#chapters button');
+let active=false,jump=0;
+const send=data=>frame.contentWindow.postMessage(data,'*');
+function update(){
+ const r=frame.getBoundingClientRect(),h=Math.max(0,Math.min(innerHeight,r.bottom)-Math.max(0,r.top));
+ document.documentElement.classList.toggle('demo-open',h>innerHeight/2);
+ if(h>=.6*r.height)active=true;
+ if(h<.2*r.height)active=false;
+ if(frame.hasAttribute('src'))send({visible:active&&!document.hidden});
+}
+const lazy=new IntersectionObserver(([e])=>{if(e.isIntersecting){lazy.disconnect();frame.src='/demo/'}},{rootMargin:'800px'});
+frame.onload=()=>{update();if(jump)send({jump})};
+lazy.observe(frame);
+addEventListener('scroll',update,{passive:true});addEventListener('resize',update);
+document.addEventListener('visibilitychange',update);
+addEventListener('message',e=>{
+ if(e.source!==frame.contentWindow||!e.data)return;
+ if(e.data.download)document.querySelector('#download').scrollIntoView();
+ if(e.data.scene)buttons.forEach((b,i)=>b.setAttribute('aria-current',String(i+1===e.data.scene)));
+});
+buttons.forEach(b=>b.onclick=()=>{
+ jump=Number(b.dataset.jump);send({jump});frame.scrollIntoView({block:'center',behavior:'instant'});
+});
+})();
+</script></section>

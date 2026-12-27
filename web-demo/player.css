@@ -6,11 +6,14 @@
 #tour #sound{font-size:17px}
 #tour button:disabled{opacity:.35}
 #tour #next{background:#213f35;color:white}
-#count{font:12px system-ui;font-variant-numeric:tabular-nums}
 body #app{height:calc(100dvh - 68px);transform:translateZ(0);position:relative;inset:auto;min-height:0}
-.compose-w,.m-tools,.sec,.nav-more,.cs-menu,#search{display:none!important}
+.m-tools,.sec,.nav-more,.cs-menu,#search{display:none!important}
 @media(max-width:500px){#tour{padding:0 6px;gap:3px;font-size:12px}#chapter{white-space:normal;line-height:1.1}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
 #tour{position:relative;z-index:1000}.m-acts:not(.chosen) button:disabled{opacity:.52}
-.m-rep0,.m-rx{display:none!important}
+.m-rep0,.c-bar .icon{display:none!important}
+#sound{display:grid;place-items:center;color:#535956!important}
+#sound[aria-pressed=false] .on,#sound[aria-pressed=true] .off{display:none}
+#fallback{position:fixed;bottom:6px;left:5%;right:5%;padding:16px;border-radius:12px;background:#253b32;color:white;z-index:1100}
+#fallback button{background:white;color:#253b32;border-radius:8px;padding:10px}
