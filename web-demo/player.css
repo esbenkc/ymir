@@ -18,3 +18,10 @@ body #app{height:calc(100dvh - 68px);transform:translateZ(0);position:relative;i
 #fallback{position:fixed;bottom:6px;left:5%;right:5%;padding:16px;border-radius:12px;background:#253b32;color:white;z-index:1100}
 #fallback button{background:white;color:#253b32;border-radius:8px;padding:10px}
 .empty.first{display:none}
+
+#feed .thead + .tcount{display:none}
+@media(max-width:600px){
+  #feed .thead{padding:0;margin:0}
+  #feed .thead .msg,#feed .thead + .tcount + .msg{padding-block:4px}
+  #feed .thead .m-rx:empty{display:none}
+}

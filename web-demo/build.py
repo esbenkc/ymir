@@ -54,6 +54,8 @@ for scene in story['scenes']:
                     events.append([clock, mid, min(length,len(body)), live])
                     clock += 120
             events.append([clock, mid, None, []])
+            if msg['author'] == 'you' and msg['parent_id'] is None:
+                clock += 350  # Show the sent request before the first reply starts.
             seen = mid
         clock += 250
         frame['end'] = clock
@@ -75,6 +77,13 @@ j=js.index('  function locked()',i)
 js=js[:i]+data+(here/'player.js').read_text()+js[j:]
 js=js.replace('onclick: () => openAgent(a),','onclick: () => go(a.home_msg_id ? "#t"+a.home_msg_id : "#general"),')
 js=js.replace('clickAction(m, a, box);','if (matchesNext(m,a)) show(stepIndex+1);').replace('disabled: chosen ? true : null','disabled: chosen || !matchesNext(m,a) ? true : null')
+# Keep the original request in the feed when a thread becomes a channel.
+assert js.count('renderFeed(feed, String(v.id), { where: "main" });') == 1
+js=js.replace('renderFeed(feed, String(v.id), { where: "main" });',
+              'renderFeed(feed, String(v.id), { where: "main", head: root?.author === "you" ? v.id : null });')
+assert js.count('root ? excerpt(root, 140) : ""') == 1
+js=js.replace('root ? excerpt(root, 140) : ""',
+              'root && root.author !== "you" ? excerpt(root, 140) : ""')
 i=js.index('    poll();' ,js.index('async function boot()'))
 js=js[:i]+'    await show(0);'+js[js.index('\n  }',i):]
 

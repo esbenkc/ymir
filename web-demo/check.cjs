@@ -29,7 +29,7 @@ assert(!(await body()).includes('our game?'));
 await f.locator('#sound').click();
 await f.locator('.lv-reply').last().waitFor({timeout:5000});
 await f.getByText('Players love the dog.',{exact:true}).last().waitFor({timeout:3000});
-await p.waitForTimeout(500);
+await f.getByText(/412 reviews\./).last().waitFor({timeout:3000});
 assert((await body()).includes('412 reviews.'));
 assert((await f.locator('body').evaluate(()=>window.plays.length))>=2);
 await step(2);
