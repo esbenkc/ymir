@@ -1,4 +1,9 @@
   let demoHash='#general';
+  // Follow the live step until the visitor moves on their own. The demo keeps playing.
+  let follow=true, lastInput=-Infinity;
+  for(const ev of ['pointerdown','keydown'])document.addEventListener(ev,e=>{if(e.isTrusted && !e.target.closest('#tour'))lastInput=performance.now()},true);
+  function leaveLive(){if(performance.now()-lastInput<1500 && follow){follow=false;$('#live').hidden=false}}
+  function backToLive(){follow=true;$('#live').hidden=true}
   document.addEventListener('click',e=>{
     const a=e.target.closest('a[href]');
     if(!a)return;
@@ -89,15 +94,20 @@
     S.lists.clear(); S.msgs.clear(); S.work.clear();
     applyState(await kapi('state'));
     await loadList('general');
-    if(limit){
+    if(!follow){
+      const id=demoHash.match(/^#[ct](\d+)$/)?.[1];
+      if(id)try{await loadList(id)}catch{}
+    }else if(limit){
       const root=pool[f.lists[limit].node].parent_id || limit;
       demoHash=(S.channels.has(root)?'#c':'#t')+root;
       await loadList(String(root));
     }else demoHash='#general';
+    const side=!follow && document.body.classList.contains('side-open');
     await route();
+    if(side)document.body.classList.add('side-open');
     renderAll();
-    compose(draft);
-    requestAnimationFrame(()=>{for(const el of document.querySelectorAll('.feed')) el.scrollTop=el.scrollHeight});
+    compose(follow?draft:'');
+    if(follow)requestAnimationFrame(()=>{for(const el of document.querySelectorAll('.feed')) el.scrollTop=el.scrollHeight});
   }
   function paint(t,force=false){
     position=Math.max(0,Math.min(duration,t));
@@ -151,6 +161,7 @@
       animation=requestAnimationFrame(tick);
   }
   function seek(t){
+    backToLive();
     $('#fallback').hidden=true;
     if(!t)reactions.clear();
     if(reduce.matches && t<duration){
@@ -177,6 +188,8 @@
   document.addEventListener('focusin',schedule);
   document.addEventListener('focusout',()=>setTimeout(schedule,0));
   reduce.addEventListener('change',()=>selectScene(frames[stepIndex].scene));
+  $('#burger')?.addEventListener('click',leaveLive);
+  $('#live').onclick=()=>{backToLive();paint(position,true)};
   $('#dismiss').onclick=()=>{document.activeElement.blur();$('#fallback').hidden=true;schedule()};
   $('#fallback button').onclick=()=>{$('#fallback').hidden=true;parent.postMessage({download:true},'*');schedule()};
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#fallback').hidden=true;schedule()}});
