@@ -31,3 +31,6 @@ body:has(#hint:not([hidden])) :is(#pane-feed,#feed){padding-top:46px}
   #feed .thead .msg,#feed .thead + .tcount + .msg{padding-block:4px}
   #feed .thead .m-rx:empty{display:none}
 }
+#tour #live{width:auto;height:32px;padding:0 12px;border-radius:99px;border:0;background:#213f35;color:white;font:600 12px system-ui;white-space:nowrap}
+#tour #live[hidden]{display:none}
+#tour #live:focus-visible{outline:2px solid #213f35;outline-offset:2px}
