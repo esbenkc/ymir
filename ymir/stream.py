@@ -408,6 +408,11 @@ def run(prompt: str, *, tag: str, model: str = "opus", extra_tools=(), timeout: 
     env["PATH"] = os.pathsep.join([str(osdep.cli_dir() or Path(sys.executable).parent), env.get("PATH", "")])
     rc, live, err = _once(cmd, prompt, wd, env, timeout, on_live, trace, steer)
     res = live.result or {}
+    if trace is not None:
+        trace["denied"] = sorted({d["tool_name"] for d in res.get("permission_denials") or []
+                                  if isinstance(d, dict) and d.get("tool_name") in ("Bash", "Read", "Write", "Edit")})
+    if trace and trace.get("denied"):
+        return ""
     text = str(res.get("result") or "")
     if rc != 0 or res.get("is_error") or not text.strip():
         raise RuntimeError(f"claude rc={rc}: {(err or text)[-400:]}")

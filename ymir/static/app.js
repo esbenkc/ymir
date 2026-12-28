@@ -790,7 +790,7 @@
   // A running agent turn, streamed from the worker (meta.live): tool steps like omp's rows, the tail of the
   // current thinking, and the reply as far as it is written.
   const LIVE_ROWS = 8;
-  function liveEl(live) {
+  function liveEl(live, mid) {
     const dots = () => h("span", { class: "dots", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
     if (!live || (!(live.steps || []).length && !live.reply && !live.think)) {
       return h("div", { class: "m-b work" }, dots(), "working");
@@ -805,7 +805,13 @@
         h("span", { class: "lv-l", text: s.label }))));
     const think = live.think && !live.reply ? h("div", { class: "lv-think", text: `thinking … ${live.think}` }) : null;
     const reply = live.reply ? h("div", { class: "m-b md lv-reply", html: md(live.reply) }) : null;
-    return h("div", { class: "lv" }, steps.length ? rows : null, think, reply || (think ? null : h("div", { class: "m-b work" }, dots(), "working")));
+    const stop = live.stop && mid ? btn("Stop", async (e) => {
+      e.stopPropagation();
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await kapi(`messages/${mid}/stop`, { body: {} }); } catch { b.disabled = false; }
+    }, "cs-btn outline sm lv-stop") : null;
+    return h("div", { class: "lv" }, steps.length ? rows : null, think, reply || (think ? null : h("div", { class: "m-b work" }, dots(), "working")), stop);
   }
 
   // After the turn: how the agent got there, folded away.
@@ -925,11 +931,14 @@
     let body;
     if (m.deleted) body = h("div", { class: "m-b", text: "This message was deleted." });
     else if (k === "hook") body = hookBody(m);
-    else if (m.status === "working" && !String(m.text || "").trim()) body = liveEl(meta.live);
+    else if (m.status === "working" && !String(m.text || "").trim()) body = liveEl(meta.live, m.id);
     else body = h("div", { class: "m-b md", html: md(m.text, mentionNames(m)) });
     if (!m.deleted) for (const b of body.querySelectorAll(".sec")) secMark(b, (meta.secrets || {})[b.dataset.name]);
     const trace = !m.deleted && m.status !== "working" && Array.isArray(meta.trace) && meta.trace.length ? traceEl(meta.trace) : null;
 
+    if (!m.deleted && m.status === "failed" && meta.sandbox_login === true) {
+      body.append(sandboxRetry());
+    }
     const content = h("div", { class: "m-c" }, head, body, threadCard(m), trace, rxEl(m),
       k === "system" ? time : null,
       m.deleted ? null : attsEl(m, ctx),
@@ -1290,12 +1299,71 @@
     return box;
   }
 
+  function sandboxRetry() {
+    return h("button", { type: "button", text: "Sandbox login", onclick: async (e) => {
+      e.stopPropagation();
+      const button = e.currentTarget;
+      button.disabled = true;
+      try { await sandboxLogin(); } catch { toast("Sandbox login unavailable"); }
+      finally { button.disabled = false; }
+    } });
+  }
+
+  async function sandboxLogin() {
+    const check = (body) => kapi("sandbox/login", { body, headers: { "X-Ymir-Sandbox": "1" } });
+    const ready = (await check({})).ready;
+    const dialog = document.createElement("dialog");
+    dialog.style.maxWidth = "90vw";
+    const form = document.createElement("form");
+    const field = document.createElement("input");
+    field.type = "password";
+    field.autocomplete = "off";
+    field.placeholder = "claude setup-token";
+    field.required = !ready;
+    const label = document.createElement("label");
+    label.textContent = ready ? "Sandbox login saved. Paste a new token to replace it, or leave the field empty." : "Sandbox login: run claude setup-token in Terminal, paste the token here. Ymir keeps it in a file only you can read; sandboxed agents cannot see it.";
+    label.append(document.createElement("br"), field);
+    const save = document.createElement("button"), cancel = document.createElement("button");
+    save.textContent = ready ? "Continue" : "Save";
+    cancel.textContent = "Cancel";
+    cancel.type = "button";
+    cancel.onclick = () => dialog.close();
+    form.append(label, save, cancel);
+    dialog.append(form);
+    document.body.append(dialog);
+    return new Promise(resolve => {
+      dialog.onclose = () => { field.value = ""; dialog.remove(); resolve(dialog.returnValue === "ok"); };
+      form.onsubmit = async e => {
+        e.preventDefault();
+        save.disabled = true;
+        try {
+          if ((ready && !field.value) || (await check({ value: field.value })).ready) dialog.close("ok");
+        } catch { /* retry locally */ }
+        field.value = "";
+        save.disabled = false;
+        save.textContent = "Try again";
+      };
+      dialog.showModal();
+    });
+  }
+
   async function clickAction(m, a, box) {
     const cur = S.msgs.get(m.id) || m;
     if ((cur.meta || {}).chosen) return;
+    const payload = a.payload || {};
+    let note = "";
+    if (payload.op === "grant_access" && payload.access?.level === "sandboxed") {
+      note = window.prompt(`Name a new folder for this project. It will be created in ~/YmirProjects. Use letters, numbers, _ or -. The agent can read and write only this folder, and it has no network access. Files and command output in it are sent to Claude (Anthropic). Copy your data into this folder before you start.`);
+      if (!note || !/^[A-Za-z0-9_-]{1,60}$/.test(note)) return;
+      try { if (!await sandboxLogin()) return; } catch { toast("Sandbox login unavailable"); return; }
+    } else if (payload.access?.level === "full") {
+      if (!window.confirm(`Give full access to @${payload.agent || payload.handle}? It runs commands as you, with no sandbox, and can read all your files, including keys and work documents. The sandbox button is the safer choice.`)) return;
+    } else if (payload.op === "grant_access" || payload.access) {
+      if (!window.confirm(`Grant ${payload.access?.level} to @${payload.agent || payload.handle}?`)) return;
+    }
     for (const b of box.querySelectorAll("button")) b.disabled = true;
     try {
-      const posted = await kapi(`messages/${m.id}/click`, { body: { action_id: a.id } });
+      const posted = await kapi(`messages/${m.id}/click`, { body: { action_id: a.id, note } });
       cur.meta = { ...(cur.meta || {}), chosen: { action_id: a.id, label: a.label } };
       bump(cur);
       putMsg(posted);

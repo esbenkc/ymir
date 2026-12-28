@@ -673,6 +673,32 @@ async def h_click(req: web.Request) -> web.Response:
     return jresp(await db(lambda c: store.click(c, mid, aid, by=store.USER, note=note)))
 
 
+async def h_sandbox_login(req: web.Request) -> web.Response:
+    import sys
+
+    from . import keybox
+    if (sys.platform != "darwin" or not is_loopback(req) or not is_local_page(req)
+            or req.headers.get("X-Ymir-Sandbox") != "1" or req.content_type != "application/json"):
+        raise ApiError("Local sandbox only", 403)
+    body = await jbody(req)
+    value = body.get("value")
+    try:
+        keybox.sandbox_login(value)
+    except (ValueError, OSError):
+        return jresp({"ready": False})
+    return jresp({"ready": True})
+
+
+async def h_stop(req: web.Request) -> web.Response:
+    """The user's Stop on a running sandbox command: the worker sees the flag within a second and ends the turn."""
+    mid = path_id(req)
+    m = await db(lambda c: store.get(c, mid))
+    if not m or m.get("status") != "working" or not ((m.get("meta") or {}).get("live") or {}).get("stop"):
+        raise ApiError("Nothing to stop", 409)
+    store.flag_path(f"stop-{mid}").touch()
+    return jresp({"ok": True})
+
+
 async def h_secret(req: web.Request) -> web.Response:
     """The user's Save on a ```secret box: the value goes to its file (keybox.py). Never logged or stored in the db."""
     from ymir import keybox
@@ -996,8 +1022,8 @@ GETS = [
 ]
 POSTS = [
     ("/api/onboarding/{what}", h_onboarding_do),
-    ("/api/messages", h_post), ("/api/messages/{id}/click", h_click), ("/api/messages/{id}/react", h_react),
-    ("/api/messages/{id}/secret", h_secret), ("/api/upload", h_upload), ("/api/voice", h_voice),
+    ("/api/messages", h_post), ("/api/messages/{id}/click", h_click), ("/api/messages/{id}/react", h_react), ("/api/messages/{id}/stop", h_stop),
+    ("/api/sandbox/login", h_sandbox_login), ("/api/messages/{id}/secret", h_secret), ("/api/upload", h_upload), ("/api/voice", h_voice),
     ("/api/voice/clean", h_voice_clean), ("/api/avatar", h_set_avatar),
     ("/api/read", h_read), ("/api/focus/{id}", h_focus), ("/api/opened/{id}", h_opened),
     ("/api/shelf/{id}", h_shelf_mark), ("/api/channels/{msg_id}/demote", h_demote),

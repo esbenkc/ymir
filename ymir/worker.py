@@ -180,6 +180,19 @@ def run_job(job: Dict[str, Any], budget: Budget) -> None:
         c.close()
 
 
+def denial(agent, profile, denied):
+    tools = ", ".join(denied)
+    level = profile["level"]
+    message = f"Ymir: {tools} denied by Claude Code during a {level} turn."
+    actions = []
+    if "Bash" in denied and level in ("read", "scoped"):
+        message = "Ymir blocked Bash for this agent. This agent's access profile has no shell. It is not your Claude plan or your Claude login. The button below gives a new project agent a shell inside a macOS sandbox, in one new folder, offline."
+        button = agents.project_button(agent)
+        button["payload"]["new_project_agent"] = True
+        actions.append(button)
+    return {"useful": True, "reply": message, "actions": actions}
+
+
 def handle_job(c, job: Dict[str, Any], budget: Budget) -> str:
     p = job.get("payload") or {}
     if job["kind"] == "action":
@@ -201,6 +214,9 @@ def handle_job(c, job: Dict[str, Any], budget: Budget) -> str:
 
 
 def _short(e: BaseException) -> str:
+    from .sandbox import SandboxError
+    if isinstance(e, SandboxError):
+        return str(e)
     s = " ".join(str(e).split())
     return f"{type(e).__name__}: {s[:180]}" if s else type(e).__name__
 
@@ -253,16 +269,26 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
             def on_live(view: Dict[str, Any]) -> None:
                 seen["steps"] = view.get("steps") or []
                 store.edit(c, ph, meta={"live": view})
-        full = agents.full_access(agent)
+        profile = agents.access(h)
+        full = profile["level"] == "full"
         steer = _steerer(job, trigger, ph) if trigger is not None and not scheduled else None
-        raw = llm.run(prompt, tag=f"ymir.{h}", model=agent["model"], tools=agents.tools(agent),
-                      timeout=FULL_TURN_TIMEOUT if full else TURN_TIMEOUT, cwd=store.agent_dir(h),
-                      on_live=on_live, full=full,
-                      trace={"tag": f"{h}-{ph or job['msg_id'] or 'sched'}", "agent": h, "model": agent["model"],
+        if profile["level"] == "sandboxed" and not profile["project"]:
+            out = {"reply": "Choose a new project folder.", "actions": [agents.project_button(agent)]}
+        elif profile["level"] == "sandboxed":
+            from . import sandbox
+            stop = store.flag_path(f"stop-{ph}") if ph is not None else None
+            # FULL_TURN_TIMEOUT stays under STALE_S: a longer turn would be requeued while it still runs.
+            out = sandbox.turn(prompt, agent["model"], profile["project"], FULL_TURN_TIMEOUT,
+                               lambda: kill_switch() or bool(stop and stop.exists()), on_live)
+        else:
+            trace = {"tag": f"{h}-{ph or job['msg_id'] or 'sched'}", "agent": h, "model": agent["model"],
                              "job": job["id"], "kind": job["kind"], "trigger_msg": job["msg_id"],
-                             "reply_msg": ph, "full_access": full},
-                      steer=steer)
-        out = agents.parse(raw, h)
+                             "reply_msg": ph, "full_access": full}
+            raw = llm.run(prompt, tag=f"ymir.{h}", model=agent["model"], tools=agents.tools(agent),
+                          timeout=FULL_TURN_TIMEOUT if full else TURN_TIMEOUT, cwd=store.agent_dir(h),
+                          on_live=on_live, full=full, trace=trace, steer=steer)
+            out = (denial(agent, profile, trace["denied"]) if trace.get("denied")
+                   else agents.parse(raw, h))
         res = agents.apply(c, agent, job, out, placeholder=ph, trigger=trigger)
         useful = res["useful"]
         if res["msg_id"]:
@@ -274,10 +300,14 @@ def llm_turn(c, job: Dict[str, Any], agent: Dict[str, Any], budget: Budget) -> s
         return f"msg {res['msg_id']}" + (f" ({'; '.join(res['notes'])})" if res["notes"] else "")
     except Exception as e:
         if ph is not None:
-            store.edit(c, ph, text=f"The turn failed: {_short(e)}", status="failed")
+            from .sandbox import LoginError, SandboxError
+            message = _short(e) if isinstance(e, SandboxError) else f"The turn failed: {_short(e)}"
+            store.edit(c, ph, text=message, status="failed",
+                       meta={"sandbox_login": True} if isinstance(e, LoginError) else {})
         raise
     finally:
         if ph is not None:
+            store.flag_path(f"stop-{ph}").unlink(missing_ok=True)
             try:
                 trace = [x.get("label", "") for x in seen.get("steps", [])]
                 store.edit(c, ph, meta={"live": None, "trace": trace} if trace else {"live": None})
