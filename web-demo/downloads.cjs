@@ -17,6 +17,11 @@ if(!live) await p.route('**/*',r=>{
 await p.addInitScript(()=>{window.plays=[];const play=Audio.prototype.play;Audio.prototype.play=async function(){await play.call(this);window.plays.push(performance.now())}});
 await p.goto(live?'https://useymir.com/':'http://localhost/');
 {
+for(const [key,file] of Object.entries({mac_arm:'mac-arm64.dmg',mac_intel:'mac-x64.dmg',win:'win-x64.exe'})){
+ const expected='https://github.com/esbenkc/ymir/releases/latest/download/Ymir-'+file;
+ assert.equal(await p.locator('.pl[data-dl='+key+']').getAttribute('href'),expected);
+}
+assert.equal(await p.locator('a[href*="/ymir/releases/download/"]').count(),0);
 await p.waitForTimeout(650);
 await p.screenshot({path:'proof-buttons'+width+'.png'});
 

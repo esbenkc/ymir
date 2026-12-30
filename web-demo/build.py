@@ -139,6 +139,9 @@ def mac_guide(match):
 page = re.sub(r'@media\(max-height:820px\) and \(min-width:1000px\)\{html.js .steps.*?\n', '', page)
 page = page.replace('from=a||null;steps.scrollTop=0;', 'from=a||null;steps.scrollTop=0;$(".n",$("#"+k)).scrollTop=0;')
 page = re.sub('<section class="grp" id="mac_.*?</section>', mac_guide, page)
+page = re.sub(r'https://github\.com/esbenkc/ymir/releases/download/v[\d.]+/Ymir-[\d.]+-'
+              r'(mac-arm64\.dmg|mac-x64\.dmg|win-x64\.exe)',
+              r'https://github.com/esbenkc/ymir/releases/latest/download/Ymir-\1', page)
 (out/'index.html').write_text(page)
 
 
