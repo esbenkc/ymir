@@ -28,6 +28,8 @@ Ymir needs no config file. Everything has a default; environment variables chang
 | `YMIR_MOCK_SCRIPT` | unset | Mock driver: a JSON list of scripted turns (see [drivers](drivers.md)). |
 | `YMIR_MOCK_FILE` | unset | Mock driver: a JSON file `{tag: text}` with scripted answers (tests). |
 | `YMIR_MOCK_SPEED` | `0` | Mock driver: scale of the live-trace delays (0 = instant, 1 = readable). |
+| `YMIR_UPDATE_CHECK` | unset | `1` = the update check is on, `0` = off. Default: on in the desktop app, off for `ymir serve`. `"update_check": false` in `settings.json` also switches it off. |
+| `YMIR_UPDATE_FEED` | unset | Another address for the version feed, for a test or a mirror. `https` only; plain `http` only for this computer (`localhost`). Default: GitHub's `releases/latest` of `esbenkc/ymir`. |
 
 ## Files in `YMIR_HOME`
 
